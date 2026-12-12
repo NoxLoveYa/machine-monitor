@@ -5,7 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { helpers } from '../src/quote.mjs';
@@ -223,11 +223,48 @@ test('sh: a hung nvidia-smi ends after its time limit and the next section is co
     assert.equal(hung.next.complete, true);
     assert.match(hung.next.text, /after/);
     assert.deepEqual(gpu.parseLinux(hung.gpu.text).filter((g) => g.vendor === 'nvidia' && g.util !== undefined), []);
-    // a pgrep that finds a running nvidia-smi: the fake one (which would print a GPU) is not started
+    // a pgrep that finds a running copy of OUR query (only `-f` with the start of its command line): the fake nvidia-smi (which
+    // would print a GPU) is not started; any other running nvidia-smi (`-x`, `-l 1`, dmon) does not stop the read
     fake('nvidia-smi', 'echo "NVIDIA Fake, 1, 2, 3, 4, 5, 6, 7, 8"');
     assert.equal(gpu.parseLinux(splitSections(run(), nonce).gpu.text).length, 1, 'without a running one, nvidia-smi is read');
-    fake('pgrep', 'exit 0');
-    assert.deepEqual(gpu.parseLinux(splitSections(run(), nonce).gpu.text), []);
+    fake('pgrep', 'case "$*" in "-x nvidia-smi") exit 0;; esac\nexit 1');
+    assert.equal(gpu.parseLinux(splitSections(run(), nonce).gpu.text).length, 1, 'another nvidia-smi (-x) is running: still read');
+    fake('pgrep', 'case "$*" in "-f ^nvidia-smi --query-gpu=name,utilization.gpu,memory.used") exit 0;; esac\nexit 1');
+    assert.deepEqual(gpu.parseLinux(splitSections(run(), nonce).gpu.text), [], 'our own query is running: not started again');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('sh: timeout flavours: GNU (-k), old BusyBox (-t SECS, no -k), none', { skip: skipSh }, () => {
+  const root = tmp();
+  try {
+    const fake = (name, body) => writeFileSync(path.join(root, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+    const log = path.join(root, 'timeout.log');
+    // `timeout` is a shell function put before the script (Git's bash finds its own /usr/bin/timeout before any file on PATH)
+    const withTimeout = (body) => `timeout() {\necho "$*" >> "$MM_LOG"\n${body}\n}\n${gpu.script('linux', {}, helpers)}`;
+    let script;
+    const run = () => execFileSync(SH, ['-c', minify(script)], { encoding: 'utf8', timeout: 60_000, windowsHide: true, env: { ...process.env, PATH: `${root}${path.delimiter}${process.env.PATH}`, MM_LOG: posix(log) } });
+    const read = () => gpu.parseLinux(run()).filter((g) => g.vendor === 'nvidia' && g.util !== undefined);
+    fake('nvidia-smi', 'echo "NVIDIA Fake, 1, 2, 3, 4, 5, 6, 7, 8"');
+    writeFileSync(log, '');
+    // old BusyBox: `timeout -t SECS cmd`, any other option is an error
+    script = withTimeout('case "$1" in -t) shift 2; "$@"; return;; esac\nreturn 1');
+    assert.equal(read().length, 1, 'read through timeout -t');
+    const calls = readFileSync(log, 'utf8').split('\n');
+    assert.ok(calls.some((l) => l.startsWith('-k 1 1 true')), 'the -k probe was tried first');
+    assert.ok(calls.some((l) => l.startsWith('-t 3 nvidia-smi --query-gpu=')), 'then timeout -t 3 ran nvidia-smi');
+    assert.ok(!calls.some((l) => l.startsWith('-k 1 3 ')), 'no timeout -k call ran nvidia-smi');
+    // a timeout that knows neither: nvidia-smi runs without it
+    writeFileSync(log, '');
+    script = withTimeout('return 1');
+    assert.equal(read().length, 1, 'read without timeout');
+    assert.ok(!readFileSync(log, 'utf8').split('\n').some((l) => / nvidia-smi /.test(l)), 'timeout never ran nvidia-smi');
+    // GNU: -k works
+    script = withTimeout('case "$1" in -k) shift 3; "$@"; return;; esac\nreturn 1');
+    writeFileSync(log, '');
+    assert.equal(read().length, 1, 'read through timeout -k');
+    assert.ok(readFileSync(log, 'utf8').split('\n').some((l) => l.startsWith('-k 1 3 nvidia-smi --query-gpu=')));
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -253,12 +290,18 @@ test('gpu (PowerShell): the nvidia-smi path and the CIM path run to their end; a
     const viaQuick = run(withSmi(quick), 'quick.ps1');
     assert.match(viaQuick, /^#smi\r?$/m);
     assert.deepEqual(gpu.parseWindows(viaQuick)[0].name, 'NVIDIA Fake GPU');
-    // one that answers after the limit: killed, so its line never reaches the output, and the script goes on to #vc
+    // one that answers after the limit: killed, so its line never reaches the output, and the script goes on to #vc. It also
+    // leaves a `done` file when it ends: a live one after the kill would write it (ping is its child: killing the .cmd leaves ping)
     const slow = path.join(root, 'slow.cmd');
-    writeFileSync(slow, '@echo off\r\nping -n 8 127.0.0.1 >nul\r\necho NVIDIA Fake GPU, 1, 2, 3, 4, 5, 6, 7, 8\r\n');
+    writeFileSync(slow, '@echo off\r\nping -n 5 127.0.0.1 >nul & echo x> "%~dp0done"\r\necho NVIDIA Fake GPU, 1, 2, 3, 4, 5, 6, 7, 8\r\n');
     const viaSlow = run(withSmi(slow), 'slow.ps1');
     assert.doesNotMatch(viaSlow, /NVIDIA Fake GPU/);
     assert.match(viaSlow, /^#vc\r?$/m);
+    // an unkilled one is still running when the script ends (about 3 s in, it needs 4 s): wait until it would have written `done`
+    const done = path.join(root, 'done');
+    const until = Date.now() + 4000;
+    while (!existsSync(done) && Date.now() < until) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+    assert.equal(existsSync(done), false, 'the slow nvidia-smi was killed before it finished');
     for (const out of [viaCim, viaReal, viaQuick, viaSlow]) {
       assert.ok(Buffer.byteLength(out) < 4000, `${Buffer.byteLength(out)} bytes`);
       for (const g of gpu.parseWindows(out)) assert.ok(g.name && g.vendor);

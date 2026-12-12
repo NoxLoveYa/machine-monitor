@@ -1,11 +1,11 @@
 // GPU load: name, vendor, utilization, memory, temperature, power, encoder/decoder load. Read-only; fills `health.gpus`.
 //
-// NVIDIA (any OS): `nvidia-smi --query-gpu=...` (CSV), limited to 3 s and not started while another nvidia-smi runs. On Windows
+// NVIDIA (any OS): `nvidia-smi --query-gpu=...` (CSV), limited to 3 s and not started while a stale copy of our own query still runs (other nvidia-smi runs do not block it). On Windows
 // nvidia-smi is looked up by full path (System32, Program Files\NVIDIA Corporation\NVSMI, the folder of the loaded driver
-// from the nvlddmkm service): nothing is taken from PATH or the current folder. PCI adapters of other vendors (an iGPU) are
+// from the nvlddmkm service): nothing is taken from PATH or the current folder. Hardware adapters of other vendors (an iGPU) are
 // listed by name next to it.
-// Windows without nvidia-smi output: Win32_VideoController names (PCI adapters only), plus (for a machine with ONE PCI
-// adapter) the 3D engine load and the dedicated memory in use from the GPU performance counters. Only the `3D` engines are
+// Windows without nvidia-smi output: Win32_VideoController names (PCI and ACPI hardware adapters only), plus (for a machine with
+// ONE hardware adapter) the 3D engine load and the dedicated memory in use from the GPU performance counters. Only the `3D` engines are
 // read: the counters of all engine types take about 2 s per query on a desktop, the 3D ones about 0.35 s; the first query
 // after boot or a long idle can take 5 s (each query is limited to 3 s). With several adapters the counters cannot be matched
 // to a name (they carry a LUID, the controller does not), so only names are shown. AdapterRAM is a 32-bit value that stops
@@ -29,22 +29,28 @@ const MAX_GPUS = 8;
 const MIB = 1024 * 1024;
 const SMI_FIELDS = 'name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw,power.limit,utilization.encoder,utilization.decoder';
 const SMI = `--query-gpu=${SMI_FIELDS} --format=csv,noheader,nounits`;
+const SMI_PGREP = '^nvidia-smi --query-gpu=name,utilization.gpu,memory.used'; // the command line of our own query, for pgrep -f
 const VIRTUAL = /^microsoft (basic|remote|hyper-v)|virtual|mirror|indirect display|parsec|vmware|virtualbox|qxl/i;
 const SMI_SECONDS = 3; // a hung nvidia-smi (driver reset) must not hold the combined script
 const CIM_SECONDS = 3; // time limit of each GPU counter query
 
 export function script(osName) {
   if (osName === 'windows') {
-    // nvidia-smi: started as a process that is killed after SMI_SECONDS (a driver reset can hang it) and not started while another
-    // one is running (a hung one would pile up). Then the adapters (#vc); the GPU counters (#eng, #mem) only when nvidia-smi gave
-    // nothing and there is exactly one PCI adapter. Each counter query has a time limit: the first one after boot can take seconds.
+    // nvidia-smi: started as a process that is killed after SMI_SECONDS (a driver reset can hang it) and not started while a stale
+    // copy of our own query is still running (older than SMI_SECONDS: a hung one would pile up; another nvidia-smi, such as
+    // `-l 1` or `dmon`, or a fresh copy from another monitor does not block the read). A nvidia-smi that survives Kill() (driver
+    // call in D state) still costs the poll that started it, because it holds the stdout pipe of the script; the guard only stops
+    // the next polls from starting more. Then the adapters (#vc); the GPU counters (#eng, #mem) only when nvidia-smi gave nothing
+    // and there is exactly one hardware adapter. Each counter query has a time limit: the first one after boot can take seconds.
     return `
 $c = @("$env:SystemRoot\\System32\\nvidia-smi.exe", "$env:ProgramFiles\\NVIDIA Corporation\\NVSMI\\nvidia-smi.exe")
 $drv = (Get-ItemProperty HKLM:\\SYSTEM\\CurrentControlSet\\Services\\nvlddmkm -ErrorAction SilentlyContinue).ImagePath
 if ($drv -match '^\\\\SystemRoot\\\\(.+)$') { $c += Join-Path (Split-Path (Join-Path $env:SystemRoot $Matches[1])) 'nvidia-smi.exe' }
 $smi = $c | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
 $out = @()
-if ($smi -and -not (Get-Process nvidia-smi -ErrorAction SilentlyContinue)) {
+$stale = $false
+if (Get-Process nvidia-smi -ErrorAction SilentlyContinue) { $stale = [bool](Get-CimInstance Win32_Process -Filter "Name='nvidia-smi.exe'" | Where-Object { $_.CommandLine -like '*--query-gpu=name,utilization.gpu,*' -and $_.CreationDate -lt (Get-Date).AddSeconds(-${SMI_SECONDS}) }) }
+if ($smi -and -not $stale) {
 $psi = New-Object Diagnostics.ProcessStartInfo
 $psi.FileName = $smi
 $psi.Arguments = '${SMI}'
@@ -62,9 +68,9 @@ if ($out.Count) {
 $out
 }
 '#vc'
-$vc = @(Get-CimInstance Win32_VideoController | ForEach-Object { $v = ''; if ($_.PNPDeviceID -match 'VEN_([0-9A-Fa-f]{4})') { $v = $Matches[1] }; $k = '-'; if ($_.PNPDeviceID -like 'PCI\\*') { $k = 'PCI' }; $_.Name + '|' + $v + '|' + $_.AdapterRAM + '|' + $k })
+$vc = @(Get-CimInstance Win32_VideoController | ForEach-Object { $v = ''; if ($_.PNPDeviceID -match 'VEN_([0-9A-Fa-f]{4})') { $v = $Matches[1] }; $k = '-'; if ($_.PNPDeviceID -like 'PCI\\*' -or $_.PNPDeviceID -like 'ACPI\\*') { $k = 'HW' }; $_.Name + '|' + $v + '|' + $_.AdapterRAM + '|' + $k })
 $vc
-if ($out.Count -or @($vc | Where-Object { $_ -like '*|PCI' }).Count -ne 1) {
+if ($out.Count -or @($vc | Where-Object { $_ -like '*|HW' }).Count -ne 1) {
 return
 }
 '#eng'
@@ -82,19 +88,28 @@ Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUAdapterMemory 
 ioreg -r -d 1 -c IOAccelerator | grep -E '^[ |]*([+]-o |"(model|PerformanceStatistics)" =)'
 `;
   }
-  // nvidia-smi is not started when every NVIDIA card is runtime-suspended (RTD3: it would wake the card), nor while another
-  // nvidia-smi runs (a hung one would pile up), and gets SMI_SECONDS (killed after one more second if it ignores TERM).
-  // A suspended card is not read at all (sysfs and lspci reads wake it): it is listed by its vendor.
+  // nvidia-smi is not started when every NVIDIA card is runtime-suspended (RTD3: it would wake the card), nor while a copy of our
+  // own query runs (pgrep -f on its command line: another nvidia-smi, such as `-l 1` or `dmon`, does not block the read; the `^`
+  // keeps the `sh -c` that holds this script from matching). It gets SMI_SECONDS (killed after one more second if it ignores
+  // TERM). A nvidia-smi that survives that (D state) still costs the poll that started it, because it holds the stdout pipe;
+  // the guard only stops the next polls from starting more. `timeout` comes in three flavours: GNU/new BusyBox (-k), old BusyBox
+  // (-t SECS), none. A suspended card is not read at all (sysfs and lspci reads wake it): it is listed by its vendor.
   return `
 echo '#smi'
+mm_smi() {
+if timeout -k 1 1 true >/dev/null 2>&1; then timeout -k 1 ${SMI_SECONDS} nvidia-smi ${SMI} 2>/dev/null
+elif command -v timeout >/dev/null 2>&1 && timeout -t 1 true >/dev/null 2>&1; then timeout -t ${SMI_SECONDS} nvidia-smi ${SMI} 2>/dev/null
+else nvidia-smi ${SMI} 2>/dev/null
+fi
+}
 nv=0; asleep=0
 for d in /sys/class/drm/card[0-9]/device /sys/class/drm/card[0-9][0-9]/device; do
 [ "$(cat "$d/vendor" 2>/dev/null)" = 0x10de ] || continue
 nv=$((nv+1))
 [ "$(cat "$d/power/runtime_status" 2>/dev/null)" = suspended ] && asleep=$((asleep+1))
 done
-if { [ "$nv" = 0 ] || [ "$nv" != "$asleep" ]; } && command -v nvidia-smi >/dev/null 2>&1 && ! pgrep -x nvidia-smi >/dev/null 2>&1; then
-if command -v timeout >/dev/null 2>&1; then timeout -k 1 ${SMI_SECONDS} nvidia-smi ${SMI} 2>/dev/null; else nvidia-smi ${SMI} 2>/dev/null; fi
+if { [ "$nv" = 0 ] || [ "$nv" != "$asleep" ]; } && command -v nvidia-smi >/dev/null 2>&1 && ! pgrep -f '${SMI_PGREP}' >/dev/null 2>&1; then
+mm_smi
 fi
 echo '#drm'
 for d in /sys/class/drm/card[0-9]/device /sys/class/drm/card[0-9][0-9]/device; do
@@ -152,13 +167,14 @@ export function parseNvidiaCsv(text) {
   return out.slice(0, MAX_GPUS);
 }
 
-// Windows: "name|pciVendor|AdapterRAM|PCI or -" (#vc), "luid|busiest 3D engine %" (#eng), "luid|dedicated bytes" (#mem).
-// Only PCI adapters count (a virtual display adapter or a remote one is not on the bus); a virtual name is dropped too.
-// With nvidia-smi lines, the PCI adapters of other vendors (an iGPU) follow by name only.
+// Windows: "name|pciVendor|AdapterRAM|HW or -" (#vc), "luid|busiest 3D engine %" (#eng), "luid|dedicated bytes" (#mem).
+// Only hardware adapters count (HW: PCI\ or ACPI\ device ids, the latter for ARM SoC GPUs; ROOT\, SWD\, VMBUS\ and USB\ display
+// adapters are virtual, remote or a dock); a virtual name is dropped too.
+// With nvidia-smi lines, the hardware adapters of other vendors (an iGPU) follow by name only.
 export function parseWindows(text) {
   const b = blocks(text);
   const smi = parseNvidiaCsv((b.smi || []).join('\n'));
-  const cards = (b.vc || []).map((l) => l.split('|')).filter((p) => p.length >= 4 && p.at(-1).trim() === 'PCI' && p[0].trim() && !VIRTUAL.test(p[0])).slice(0, MAX_GPUS)
+  const cards = (b.vc || []).map((l) => l.split('|')).filter((p) => p.length >= 4 && p.at(-1).trim() === 'HW' && p[0].trim() && !VIRTUAL.test(p[0])).slice(0, MAX_GPUS)
     .map((p) => ({ name: p.slice(0, -3).join('|').trim(), vendor: vendorOf(p.slice(0, -3).join('|'), p.at(-3)), ram: number(p.at(-2)) }));
   if (smi.length) return [...smi, ...cards.filter((c) => c.vendor !== 'nvidia').map(({ name, vendor }) => ({ name, vendor }))].slice(0, MAX_GPUS);
   const pairs = (lines) => (lines || []).map((l) => l.split('|')).filter((p) => p.length === 2 && number(p[1]) !== undefined);

@@ -27,7 +27,7 @@ test('nvidia-smi: a comma in the name, errors and noise, [Not Supported] and ove
 });
 
 const WIN_CIM = `#vc
-Intel(R) UHD Graphics 770|8086|1073741824|PCI
+Intel(R) UHD Graphics 770|8086|1073741824|HW
 Microsoft Remote Display Adapter||0|-
 #eng
 0x00000000_0x0000AB12|42.5
@@ -45,16 +45,26 @@ test('windows without nvidia-smi: one real adapter gets the busiest 3D engine an
 });
 
 test('windows without nvidia-smi: several adapters are listed by name only (a LUID cannot be matched to a name); no counters is names only', () => {
-  const two = gpu.parseWindows(`#vc\nAMD Radeon(TM) Graphics|1002|536870912|PCI\nAMD Radeon RX 7600M|1002|4293918720|PCI\n#eng\n0x0_0x1|10\n#mem\n0x0_0x1|100\n`);
+  const two = gpu.parseWindows(`#vc\nAMD Radeon(TM) Graphics|1002|536870912|HW\nAMD Radeon RX 7600M|1002|4293918720|HW\n#eng\n0x0_0x1|10\n#mem\n0x0_0x1|100\n`);
   assert.deepEqual(two, [{ name: 'AMD Radeon(TM) Graphics', vendor: 'amd' }, { name: 'AMD Radeon RX 7600M', vendor: 'amd' }]);
-  assert.deepEqual(gpu.parseWindows('#vc\nOther Vendor Card||1|PCI\n#eng\n#mem\n'), [{ name: 'Other Vendor Card', vendor: 'other' }]);
+  assert.deepEqual(gpu.parseWindows('#vc\nOther Vendor Card||1|HW\n#eng\n#mem\n'), [{ name: 'Other Vendor Card', vendor: 'other' }]);
   assert.deepEqual(gpu.parseWindows('#vc\nOther Vendor Card||1|-\n#eng\n#mem\n'), [], 'not on the PCI bus: not a GPU, whatever its name');
 });
 
 // Captured on a laptop (RTX 5070 Ti Laptop) with the LUIDs replaced; the #vc lines carry the PCI flag the script prints now.
 const LAPTOP_SMI = 'NVIDIA GeForce RTX 5070 Ti Laptop GPU, 0, 585, 12227, 45.84, 4.99, [N/A], 0, 0';
-const LAPTOP_VC = 'NVIDIA GeForce RTX 5070 Ti Laptop GPU|10DE|4293918720|PCI\nSudoMaker Virtual Display Adapter|||-';
+const LAPTOP_VC = 'NVIDIA GeForce RTX 5070 Ti Laptop GPU|10DE|4293918720|HW\nSudoMaker Virtual Display Adapter|||-';
 const LAPTOP_CIM = `#vc\n${LAPTOP_VC}\n#eng\n0x00000000_0x0000AAA1|0\n0x00000000_0x0000BBB2|0\n#mem\n0x00000000_0x0000AAA1|622551040\n0x00000000_0x0000BBB2|0\n`;
+
+test('windows ARM: an ACPI adapter (tag HW) is a GPU, alone and with counters; the script tags PCI and ACPI ids and no others', () => {
+  const adreno = 'Qualcomm(R) Adreno(TM) X1-85 GPU||0|HW';
+  assert.deepEqual(gpu.parseWindows(`#vc\n${adreno}\n`), [{ name: 'Qualcomm(R) Adreno(TM) X1-85 GPU', vendor: 'other' }]);
+  assert.deepEqual(gpu.parseWindows(`#vc\n${adreno}\n#eng\n0x0_0x1|12\n#mem\n0x0_0x1|5000\n`), [{ name: 'Qualcomm(R) Adreno(TM) X1-85 GPU', vendor: 'other', util: 12, memUsed: 5000 }]);
+  const win = gpu.script('windows', {}, helpers);
+  assert.match(win, /PNPDeviceID -like 'PCI\\\*' -or \$_\.PNPDeviceID -like 'ACPI\\\*'/);
+  assert.match(win, /\*\|HW'/);
+  assert.doesNotMatch(win, /ROOT|SWD|VMBUS|USB/);
+});
 
 test('windows laptop captures: the virtual display (no vendor, no RAM) is dropped; AdapterRAM capped at 4 GB is no total', () => {
   assert.deepEqual(gpu.parseWindows(LAPTOP_CIM), [{ name: 'NVIDIA GeForce RTX 5070 Ti Laptop GPU', vendor: 'nvidia', util: 0, memUsed: 622551040 }]);
@@ -67,7 +77,7 @@ test('windows with nvidia-smi: its lines win, CIM is not read; PCI adapters of o
   const g = gpu.parseWindows(`#smi\n${SMI_TWO}`);
   assert.equal(g.length, 2);
   assert.equal(g[0].util, 37);
-  const hybrid = gpu.parseWindows(`#smi\n${LAPTOP_SMI}\n#vc\nIntel(R) Arc(TM) Graphics|8086|134217728|PCI\n${LAPTOP_VC}\n`);
+  const hybrid = gpu.parseWindows(`#smi\n${LAPTOP_SMI}\n#vc\nIntel(R) Arc(TM) Graphics|8086|134217728|HW\n${LAPTOP_VC}\n`);
   assert.deepEqual(hybrid.map((x) => [x.name, x.vendor]), [['NVIDIA GeForce RTX 5070 Ti Laptop GPU', 'nvidia'], ['Intel(R) Arc(TM) Graphics', 'intel']]);
   assert.deepEqual(Object.keys(hybrid[1]), ['name', 'vendor']);
 });
@@ -75,7 +85,7 @@ test('windows with nvidia-smi: its lines win, CIM is not read; PCI adapters of o
 test('windows: nothing, or only virtual adapters, is no GPU', () => {
   assert.deepEqual(gpu.parseWindows(''), []);
   assert.deepEqual(gpu.parseWindows('#vc\nMicrosoft Basic Display Adapter||0|-\nMicrosoft Remote Display Adapter||0|-\n'), []);
-  assert.deepEqual(gpu.parseWindows('#vc\nVMware SVGA 3D|15AD|134217728|PCI\n'), [], 'a virtual name on the bus is dropped too');
+  assert.deepEqual(gpu.parseWindows('#vc\nVMware SVGA 3D|15AD|134217728|HW\n'), [], 'a virtual name on the bus is dropped too');
   assert.deepEqual(gpu.parse('', {}, { os: 'windows' }), {});
 });
 
@@ -185,11 +195,15 @@ test('scripts: fixed text with no option in it, minifier-safe, no exit on Window
   assert.doesNotMatch(win, /FileRepository|Sort-Object LastWriteTime/, 'the driver folder comes from the loaded driver, not the newest file');
   assert.match(win, /Services\\nvlddmkm/);
   assert.match(win, /WaitForExit\(3000\)/);
-  assert.match(win, /Get-Process nvidia-smi/);
+  assert.match(win, /Get-Process nvidia-smi[^\n]*\n?[^\n]*Get-CimInstance Win32_Process -Filter "Name='nvidia-smi\.exe'"/);
+  assert.match(win, /CommandLine -like '\*--query-gpu=name,utilization\.gpu,\*' -and \$_\.CreationDate -lt \(Get-Date\)\.AddSeconds\(-3\)/);
   assert.match(gpu.script('macos', {}, helpers), /ioreg -r -d 1 -c IOAccelerator/);
   const linux = gpu.script('linux', {}, helpers);
   assert.match(linux, /timeout -k 1 3 nvidia-smi --query-gpu=name,utilization\.gpu/);
-  assert.match(linux, /pgrep -x nvidia-smi/);
+  assert.match(linux, /timeout -t 3 nvidia-smi --query-gpu=name,utilization\.gpu/, 'old BusyBox: timeout -t SECS');
+  assert.match(linux, /timeout -t 1 true/);
+  assert.match(linux, /pgrep -f '\^nvidia-smi --query-gpu=name,utilization\.gpu,memory\.used'/);
+  assert.doesNotMatch(linux, /pgrep -x/);
   assert.match(linux, /runtime_status/);
   assert.match(linux, /power1_average[^\n]*\n[^\n]*power1_input/, 'power1_input when there is no power1_average');
 });
