@@ -4,8 +4,10 @@
 // per-frame randomness, so it drifts without grain. The only noise is a STATIC ±1.5/255 dither that keeps the dark gradients
 // from banding.
 // Uniforms: `mood` (0..1) brightens and warms the beams when something failed or is offline; `energy` (0..1) is how many jobs
-// run (the page turns it into the drift speed through the clock `t`, see startShader's `speed`). `g` (coverage) and `core` are
-// both at most 1, which is what the contrast test in ui-static.test.mjs relies on.
+// run (the page turns it into the drift speed through the clock `t`, see startShader's `speed`); `ax`, `ay`: the top centre of the
+// window in `p` space (the page measures it and the shader module eases to it): the beams and the vignette are drawn relative to
+// it, so on any screen they come in at the window's lit top edge ((0, .33) is where they were drawn before it was a uniform).
+// `g` (coverage) and `core` are both at most 1, which is what the contrast test in ui-static.test.mjs relies on.
 
 import { GLSL_HEAD } from './shader.js';
 
@@ -14,15 +16,16 @@ import { GLSL_HEAD } from './shader.js';
 export const BEAMS_PERIOD_S = 400 * Math.PI;
 
 export const BEAMS_FRAG = `${GLSL_HEAD}
-uniform float mood; uniform float energy;
+uniform float mood; uniform float energy; uniform float ax; uniform float ay;
 void main(){
   vec2 fc=gl_FragCoord.xy; vec2 p=(fc-.5*r)/r.y;
+  vec2 anchor=vec2(ax,ay);
   float across=(p.x+p.y)*.7071, along=(p.x-p.y)*.7071;
   float tt=t*.05;
   float acc=0., halo=0.;
   for(int i=0;i<5;i++){
     float fi=float(i);
-    float c=.12+fi*.09+.035*sin(tt*2.3+fi*1.9)+.03*sin(tt*.9+1.)+(m.x-.5)*.05;
+    float c=.12+fi*.09+.035*sin(tt*2.3+fi*1.9)+.03*sin(tt*.9+1.)+(m.x-.5)*.05+dot(anchor-vec2(0.,.33),vec2(.7071));
     float s=.016+.005*sin(fi*2.1+tt*1.3);
     float d=across-c;
     float a0=.12*sin(fi*1.3+tt*1.7)+.08*(fi-2.)-.05;
@@ -41,7 +44,7 @@ void main(){
   col+=blue*halo*(1.-g)*(1.-g)*.02;
   vec2 mp=(m*r-.5*r)/r.y; float ml=exp(-dot(p-mp,p-mp)*5.);
   col+=vec3(1.,.5,.55)*ml*.045;
-  col*=mix(.12,1.,smoothstep(1.,.15,length(p-vec2(.2,.3))));
+  col*=mix(.12,1.,smoothstep(1.,.15,length(p-anchor-vec2(.22,.1))));
   col+=(hash(fc)-.5)*(3./255.);
   gl_FragColor=vec4(col,1.);
 }`;

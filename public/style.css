@@ -50,10 +50,18 @@ code { font-size: inherit; }
 
 /* icons */
 .i { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex: none; }
-.ico { --c: var(--gray); width: 28px; height: 28px; flex: none; border-radius: var(--r-1); display: grid; place-items: center; color: var(--c);
+/* One meaning per colour: the tint of an icon is what KIND of thing it is (build blue, test green, analysis and projects violet; machines
+   and the Overview are neutral glass), and how it is doing is the dot in its corner (data-st: ok, warn, bad, stale). */
+.ico { --c: var(--gray); position: relative; width: 28px; height: 28px; flex: none; border-radius: var(--r-1); display: grid; place-items: center; color: var(--c);
   background: linear-gradient(180deg, color-mix(in oklab, var(--c) 26%, transparent), color-mix(in oklab, var(--c) 9%, transparent));
   box-shadow: inset 0 1px 0 rgb(255 255 255 / .12), inset 0 0 0 1px color-mix(in oklab, var(--c) 28%, transparent); }
+.ico[data-tone="neutral"] { color: var(--text-2); background: linear-gradient(180deg, rgb(255 255 255 / .09), rgb(255 255 255 / .03)); box-shadow: inset 0 1px 0 rgb(255 255 255 / .12), inset 0 0 0 1px rgb(255 255 255 / .08); }
 .ico .i { width: 15px; height: 15px; stroke-width: 1.7; }
+.ico[data-st]::after { content: ""; position: absolute; right: -2px; bottom: -2px; width: 9px; height: 9px; border-radius: 50%; background: var(--st); box-shadow: 0 0 0 2px #131317, 0 0 8px var(--st); }
+.ico[data-st="ok"] { --st: var(--green); } .ico[data-st="warn"] { --st: var(--amber); } .ico[data-st="bad"] { --st: var(--red); } .ico[data-st="stale"] { --st: var(--gray); }
+.ico.lg { width: 40px; height: 40px; border-radius: 11px; }
+.ico.lg .i { width: 20px; height: 20px; }
+.ico.lg[data-st]::after { right: -3px; bottom: -3px; width: 11px; height: 11px; }
 
 /* rolling digits: a digit cell holds the ten glyphs 0-9 stacked in one grid cell; only the one at --d is opaque. A change is a cross-fade with a short
    vertical slide (the old glyph leaves upwards or downwards, the new one arrives from the other side), so mid-change there are never two cut glyphs and
@@ -131,11 +139,13 @@ kbd, .kbd { font: var(--w-med) var(--fs-0)/1 var(--font); min-width: 20px; heigh
 /* status colours: one data-tone sets --c for the element and everything inside that reads it (after the components, so it wins) */
 [data-tone="blue"] { --c: var(--blue); } [data-tone="green"] { --c: var(--green); } [data-tone="red"] { --c: var(--red); }
 [data-tone="orange"] { --c: var(--amber); } [data-tone="violet"] { --c: var(--violet); } [data-tone="cyan"] { --c: var(--cyan); }
-[data-tone="gray"] { --c: var(--gray); } [data-tone="accent"] { --c: var(--accent); }
+[data-tone="gray"] { --c: var(--gray); } [data-tone="accent"] { --c: var(--accent); } [data-tone="neutral"] { --c: var(--text-2); }
 
 /* ===== the window ===== */
-.stage { min-height: 100vh; min-height: 100dvh; display: grid; grid-template-columns: minmax(0, 1fr); place-items: center; padding: 28px; }
-.win { position: relative; width: min(1240px, 100%); height: min(880px, calc(100vh - 80px)); height: min(880px, calc(100dvh - 80px)); min-height: 440px; border-radius: 18px; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto auto minmax(0, 1fr) auto;
+.stage { position: relative; min-height: 100vh; min-height: 100dvh; display: grid; grid-template-columns: minmax(0, 1fr); place-items: center; padding: 28px; transition: transform .1s ease-in; }
+/* the command palette grows out of the command bar: the page behind it steps back a little (quick out, a touch slower in) */
+html:has(.palette[open]) .stage { transform: scale(.985); transition: transform .26s var(--ease-out); }
+.win { position: relative; z-index: 1; width: min(1240px, 100%); height: min(880px, calc(100vh - 80px)); height: min(880px, calc(100dvh - 80px)); min-height: 440px; border-radius: 18px; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto auto minmax(0, 1fr) auto;
   background: linear-gradient(180deg, rgb(24 24 29 / .92), rgb(12 12 16 / .92)); /* glass: with the hottest beam (mood 1) behind it, --text-3 text has 4.5:1 or more (ui-static.test.mjs) */
   /* a double shell (two hairlines 7px apart), the top light, a black drop and the mood-coloured light above */
   box-shadow: 0 0 0 1px rgb(255 255 255 / .07), 0 0 0 7px rgb(255 255 255 / .018), 0 0 0 8px rgb(255 255 255 / .05), inset 0 1px 0 rgb(255 255 255 / .06), 0 50px 120px -20px rgb(0 0 0 / .85), 0 -10px 90px -40px var(--glow);
@@ -168,7 +178,8 @@ html[data-stale] .bar[data-running] > i::after, html[data-stale] .fx { animation
 .cmd input { flex: 1; min-width: 0; height: 100%; background: none; border: 0; outline: 0; color: var(--text); font: var(--w-text) var(--fs-4)/1 var(--font); letter-spacing: 0; text-overflow: ellipsis; }
 .cmd input::placeholder { color: var(--text-3); }
 .cmd:has(input:focus-visible) { box-shadow: inset 0 -2px 0 color-mix(in oklab, var(--accent) 60%, transparent); }
-.clock { font: var(--w-med) var(--fs-3)/1 var(--font); color: var(--text-2); min-width: 72px; text-align: right; white-space: nowrap; }
+.clock { font: var(--w-med) var(--fs-2)/1 var(--font); color: var(--text-3); min-width: 44px; text-align: right; white-space: nowrap; } /* to the minute, quiet: nothing in the bar ticks */
+.kbtn > .i { display: none; }
 .kbtn { display: inline-flex; align-items: center; gap: 4px; height: 30px; padding: 0 6px 0 10px; border-radius: var(--r-1); color: var(--text-2); font-size: var(--fs-2); white-space: nowrap;
   background: rgb(255 255 255 / .04); box-shadow: inset 0 1px 0 rgb(255 255 255 / .08), 0 0 0 1px rgb(255 255 255 / .07); transition: background .2s, transform .08s; }
 .kbtn:hover { background: rgb(255 255 255 / .08); }
@@ -193,7 +204,7 @@ html[data-stale] .bar[data-running] > i::after, html[data-stale] .fx { animation
 
 /* the list and the detail */
 .split { display: grid; grid-template-columns: minmax(380px, 460px) minmax(0, 1fr); min-height: 0; }
-.list { position: relative; overflow: auto; padding: 4px 10px 16px; box-shadow: inset -1px 0 0 rgb(255 255 255 / .06); outline: none; }
+.list { position: relative; overflow: auto; padding: 10px 10px 16px; box-shadow: inset -1px 0 0 rgb(255 255 255 / .06); outline: none; }
 /* scrollbars: no arrow buttons, no track, a faint round thumb that shows only while the pointer is over the area. Chromium and Safari are drawn with
    the ::-webkit-scrollbar parts (scrollbar-width would keep their arrow buttons, and a standard property turns the parts off, so each engine gets one
    of the two); Firefox gets the standard properties. */
@@ -222,7 +233,7 @@ html[data-stale] .bar[data-running] > i::after, html[data-stale] .fx { animation
 .row { position: relative; z-index: 1; display: flex; align-items: center; gap: 12px; height: 56px; padding: 0 12px; border-radius: 10px; cursor: pointer; user-select: none; -webkit-tap-highlight-color: transparent; }
 .row .rt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .row .t { font-size: var(--fs-3); line-height: var(--lh-3); font-weight: var(--w-med); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.row .s { font-size: var(--fs-1); line-height: var(--lh-1); color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.row .rt > .s { font-size: var(--fs-1); line-height: var(--lh-1); color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .row .acc { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex: none; max-width: 45%; font-size: var(--fs-1); line-height: var(--lh-1); color: var(--text-2); white-space: nowrap; }
 .row .acc .tx { overflow: hidden; text-overflow: ellipsis; }
 .row .lbl { color: var(--text-3); }
@@ -238,15 +249,25 @@ html[data-stale] .bar[data-running] > i::after, html[data-stale] .fx { animation
 .dv h2:focus { outline: none; } /* the title takes the focus after a choice made in the pane; it is not a control */
 
 /* the detail pane */
-.detail { position: relative; overflow: auto; padding: 30px 36px 40px; }
+.detail { position: relative; overflow: auto; padding: 30px 36px 40px; container-type: inline-size; } /* the job cards of the Overview ask how wide the pane is */
 .dv { min-width: 0; }
-/* a new pane rises 4px and fades in, the first three blocks 25 ms apart: quick enough for browsing with the arrow keys */
-.dv > * { animation: rise .24s var(--ease-out) both; }
+/* a new pane rises and fades in, the first three blocks 25 ms apart: quick enough for browsing with the arrow keys. It comes from the side
+   the arrow key went (view-detail.js sets data-dir): down the list it rises from below, up the list it settles from above. */
+.dv > * { --ry: 6px; animation: rise .24s var(--ease-out) both; }
+.detail[data-dir="up"] .dv > * { --ry: -6px; }
 .dv > :nth-child(2) { animation-delay: 25ms; } .dv > :nth-child(n+3) { animation-delay: 50ms; }
-@keyframes rise { from { opacity: 0; transform: translateY(4px); } }
+@keyframes rise { from { opacity: 0; transform: translateY(var(--ry)); } }
+@keyframes fade { from { opacity: 0; } }
 .back { display: none; align-items: center; gap: 6px; color: var(--text-2); font-size: var(--fs-3); margin-bottom: 16px; height: 36px; }
-.d-head { display: flex; align-items: flex-start; gap: 16px; }
+.d-head { display: flex; align-items: flex-start; gap: 14px; }
+.d-head .ico.lg { margin-top: 1px; }
 .d-head .hx { flex: 1; min-width: 0; }
+/* the Overview's heading is an eyebrow, and its lede is the one bright fact (28/36) with the rest muted (Raycast's headline rule) */
+.d-head h2.eb { margin: 0; font: var(--w-med) var(--fs-0)/var(--lh-1) var(--font); letter-spacing: var(--ls-label); text-transform: uppercase; color: var(--text-3); }
+.lede { margin: 10px 0 0; font: var(--w-bold) var(--fs-6)/36px var(--font); letter-spacing: var(--ls-display); text-wrap: balance; }
+.lede .hi { background: linear-gradient(180deg, #fff 35%, #c3c3cf); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.lede .lo { display: block; color: var(--text-3); }
+.lede .lo em { font-style: normal; color: var(--red); }
 .d-head .pill { flex: none; margin-top: 5px; gap: 7px; }
 .d-head .pill::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 .d-head h2 { margin: 0; font: var(--w-bold) var(--fs-6)/var(--lh-6) var(--font); letter-spacing: var(--ls-display); overflow-wrap: anywhere; text-wrap: balance; }
@@ -258,16 +279,16 @@ html[data-stale] .bar[data-running] > i::after, html[data-stale] .fx { animation
 .hero[data-plain] { margin-top: 24px; }
 /* the big number: metallic digits (a light gradient per glyph, so it also works on a rolling strip), a quiet unit; a tone colours the gradient */
 .big { font: var(--w-heavy) var(--fs-8)/var(--lh-8) var(--font); letter-spacing: var(--ls-big); }
-.big .s > span { background: linear-gradient(180deg, #fff 35%, #c3c3cf); -webkit-background-clip: text; background-clip: text; color: transparent; }
-.big[data-tone] .s > span { background: linear-gradient(180deg, color-mix(in oklab, var(--c), #fff 45%), var(--c)); -webkit-background-clip: text; background-clip: text; }
-.big.tk > .u, .tiles.gauges .tv .tk > .u { height: auto; align-self: flex-end; font-size: .55em; line-height: 1; padding-bottom: .26em; letter-spacing: 0; }
+.big .s > span, .metal .s > span { background: linear-gradient(180deg, #fff 35%, #c3c3cf); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.big[data-tone] .s > span, .metal[data-tone] .s > span { background: linear-gradient(180deg, color-mix(in oklab, var(--c), #fff 45%), var(--c)); -webkit-background-clip: text; background-clip: text; }
+.big.tk > .u, .metal.tk > .u, .tiles.gauges .tv .tk > .u { height: auto; align-self: flex-end; font-size: .55em; line-height: 1; padding-bottom: .26em; letter-spacing: 0; }
 .hero .side { min-width: 0; flex: 1 1 280px; }
 .hero .l1 { font-size: var(--fs-3); line-height: var(--lh-3); font-weight: var(--w-text); color: var(--text-2); overflow-wrap: anywhere; text-wrap: pretty; }
 .hero .l1 b { color: var(--text); font-weight: var(--w-med); }
 .hero .l2 { font-size: var(--fs-1); line-height: var(--lh-1); color: var(--text-3); margin-top: 2px; overflow-wrap: anywhere; }
 .bar.xl { margin: 18px 0 28px; }
 .tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-top: 24px; }
-.tiles.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.tiles.two, .tiles[data-two] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .hero + .bar + .tiles, .bar.xl + .tiles { margin-top: 0; }
 .bar.xl[hidden] + .tiles { margin-top: 24px; }
 /* a tile is a key cap: a lit top edge, a hairline ring, a soft shadow under it */
@@ -279,6 +300,9 @@ html[data-stale] .bar[data-running] > i::after, html[data-stale] .fx { animation
 .tile .tv small { font: var(--w-med) var(--fs-2) var(--font); color: var(--text-3); margin-left: 4px; letter-spacing: 0; }
 .tile .ts { flex: 1; font-size: var(--fs-1); line-height: var(--lh-1); color: var(--text-3); margin-top: 4px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
 .tile .bar { margin-top: 14px; height: 4px; }
+.tile { overflow: hidden; }
+.tile .spark { margin: 12px -16px -16px; height: 44px; } /* the last minutes of the load, bled to the edges of the tile in a row of its own (never under the text) */
+.tile[data-zero] .tv { color: var(--text-3); } /* a zero is quiet */
 .tiles.gauges .tv { font-size: var(--fs-7); line-height: var(--lh-7); letter-spacing: var(--ls-big); }
 .tiles[data-dim] .tv { color: var(--text-3); }
 .dsec { margin-top: 28px; }
@@ -305,21 +329,56 @@ html[data-stale] .bar[data-running] > i::after, html[data-stale] .fx { animation
 .messages li { padding: 12px 16px; border-radius: var(--r-2); font-size: var(--fs-3); line-height: var(--lh-3); overflow-wrap: anywhere; background: rgba(0, 0, 0, .3); box-shadow: inset 3px 0 0 var(--c, var(--gray)), inset 0 0 0 1px var(--line); }
 .empty .muted { margin: 12px 0 0; }
 
-/* Overview: one card per machine with its meters */
-.mcards { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
-.mcard { display: flex; flex-direction: column; gap: 12px; width: 100%; min-width: 0; padding: 16px 20px 18px; text-align: left; border-radius: var(--r-2);
-  background: linear-gradient(180deg, rgba(255, 255, 255, .03), rgba(255, 255, 255, .015)); box-shadow: inset 0 0 0 1px var(--line), inset 0 1px 0 rgba(255, 255, 255, .05); transition: background .25s, box-shadow .25s, transform .08s; }
-.mcard:hover { background: linear-gradient(180deg, rgba(255, 255, 255, .04), rgba(255, 255, 255, .025)); box-shadow: inset 0 0 0 1px var(--line-2), inset 0 1px 0 rgba(255, 255, 255, .08), 0 12px 30px -12px rgb(0 0 0 / .7); transform: translateY(-1px); }
-.mcard .top { display: flex; align-items: center; gap: 12px; min-width: 0; }
+/* Overview: a card per machine (CPU as a number, its last minutes as a sparkline bled to the edges, memory and GPU as small meters
+   pinned to the bottom) and a card per running job. Neither card has a pill: the corner dot of the icon is the state. */
+.mcards { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; }
+.mcard { display: flex; flex-direction: column; width: 100%; min-width: 0; padding: 14px 16px 0; overflow: hidden; text-align: left; border-radius: var(--r-2);
+  background: linear-gradient(180deg, rgba(255, 255, 255, .035), rgba(255, 255, 255, .015)); box-shadow: inset 0 1px 0 rgb(255 255 255 / .06), inset 0 0 0 1px var(--line), 0 8px 24px -12px rgb(0 0 0 / .6); transition: background .25s, box-shadow .25s, transform .08s; }
+.mcard:hover { background: linear-gradient(180deg, rgba(255, 255, 255, .04), rgba(255, 255, 255, .025)); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .08), inset 0 0 0 1px var(--line-2), 0 12px 30px -12px rgb(0 0 0 / .7); transform: translateY(-1px); }
+.mcard .top { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .mcard .nm { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-.mcard .nm b { font: var(--w-bold) var(--fs-4)/var(--lh-4) var(--font); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mcard .nm b { font: var(--w-bold) 15px/20px var(--font); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mcard .os { font-size: var(--fs-1); line-height: var(--lh-1); color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.mrow { display: grid; grid-template-columns: 56px minmax(0, 1fr) 40px; align-items: center; gap: 12px; font-size: var(--fs-1); line-height: var(--lh-1); color: var(--text-3); }
-.mrow b { font: var(--w-bold) var(--fs-2)/1 var(--font); color: var(--text); text-align: right; }
-.mcard .mrow .bar { height: 4px; margin: 0; }
-.mcard .why { display: block; font-size: var(--fs-1); line-height: var(--lh-1); color: var(--text-3); overflow-wrap: anywhere; }
+.mcard .val { display: flex; align-items: baseline; gap: 8px; margin-top: 12px; }
+.mcard .metal { font: var(--w-bold) 34px/36px var(--font); letter-spacing: var(--ls-big); }
+.mcard .lab { font-size: var(--fs-1); line-height: var(--lh-1); color: var(--text-3); }
+.mcard .why { display: block; padding: 4px 0 10px; font-size: var(--fs-1); line-height: var(--lh-1); color: var(--text-3); overflow-wrap: anywhere; }
 .mcard .why[data-tone] { color: var(--c); }
-.mcard[data-dim] .nm b, .mcard[data-dim] .mrow b { color: var(--text-2); }
+.mcard .mm { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 14px; margin: auto -16px 0; padding: 10px 16px 12px; box-shadow: inset 0 1px 0 rgb(255 255 255 / .05); }
+.mrow { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: var(--fs-1); line-height: var(--lh-1); color: var(--text-3); }
+.mrow .bar { flex: 1; min-width: 0; height: 4px; margin: 0; }
+.mrow b { font: var(--w-bold) var(--fs-1)/1 var(--font); color: var(--text); text-align: right; }
+.mcard[data-dim] .nm b, .mcard[data-dim] .mrow b, .mcard[data-dim] .metal { color: var(--text-2); }
+/* the sparkline: a stroke of constant width (the viewBox is stretched to the card) and a faded area; the colour is the load's tone */
+:where(.spark) { --c: var(--blue); } /* no specificity: the tone of the load (data-tone) wins */
+.spark { display: block; width: calc(100% + 32px); margin: 8px -16px 0; height: 52px; flex: none; }
+.spark .ln { fill: none; stroke: var(--c); stroke-width: 1.5; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.spark .ar { stroke: none; }
+.spark stop { stop-color: var(--c); }
+.jc { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+@container (max-width: 640px) { .jc { grid-template-columns: minmax(0, 1fr); } }
+.jcard { display: flex; flex-direction: column; width: 100%; min-width: 0; padding: 14px 16px 16px; text-align: left; border-radius: var(--r-2);
+  background: linear-gradient(180deg, rgba(255, 255, 255, .035), rgba(255, 255, 255, .012)); box-shadow: inset 0 0 0 1px var(--line), inset 0 1px 0 rgb(255 255 255 / .05); transition: background .25s, box-shadow .25s, transform .08s; }
+.jcard:hover { background: linear-gradient(180deg, rgba(255, 255, 255, .04), rgba(255, 255, 255, .025)); box-shadow: inset 0 0 0 1px var(--line-2), inset 0 1px 0 rgba(255, 255, 255, .08), 0 12px 30px -12px rgb(0 0 0 / .7); transform: translateY(-1px); }
+.jcard .jh { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.jcard .nm { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.jcard .t { font-weight: var(--w-med); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.jcard .sb { font-size: var(--fs-1); line-height: var(--lh-1); color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.jcard .pc { flex: none; font: var(--w-bold) 22px/24px var(--font); letter-spacing: -.04em; }
+.jcard .pc.tk > .u { height: auto; align-self: flex-end; font-size: .6em; line-height: 1; padding-bottom: .3em; letter-spacing: 0; }
+.jcard .ph { flex: none; max-width: 40%; font-size: var(--fs-1); line-height: var(--lh-1); color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.jcard .bar.xl { display: block; height: 4px; margin: 14px 0 0; }
+.jcard .bar.xl > i::before { right: -4px; width: 8px; height: 8px; }
+.jcard .bar[data-indet] > i { background: repeating-linear-gradient(-45deg, rgb(255 255 255 / .07) 0 5px, transparent 5px 10px), linear-gradient(90deg, transparent, color-mix(in oklab, var(--c) 40%, transparent)); box-shadow: none; }
+.jcard .bar[data-indet] > i::before { display: none; } /* no total, no head */
+.jcard .ft { display: flex; justify-content: space-between; gap: 12px; margin-top: 10px; font-size: var(--fs-1); line-height: var(--lh-1); color: var(--text-3); white-space: nowrap; }
+.jcard .ft span:empty { display: none; }
+.more { margin: 10px 2px 0; font-size: var(--fs-1); line-height: var(--lh-1); }
+/* nothing running: a quiet box, not a bare line */
+.empty-box { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; min-height: 88px; padding: 16px; border-radius: var(--r-2); text-align: center; box-shadow: inset 0 0 0 1px rgb(255 255 255 / .06); }
+.empty-box .i { width: 18px; height: 18px; color: var(--text-3); margin-bottom: 4px; }
+.empty-box .say { color: var(--text-2); font-size: var(--fs-2); line-height: var(--lh-2); overflow-wrap: anywhere; }
+.empty-box .last { color: var(--text-3); font-size: var(--fs-1); line-height: var(--lh-1); overflow-wrap: anywhere; }
 
 /* a job of a machine that is offline or paused: grey, no motion, but every value stays readable */
 .dv[data-stale] .tile .tv { color: var(--text-2); }
@@ -335,6 +394,7 @@ html[data-stale] .bar[data-running] > i::after, html[data-stale] .fx { animation
 .foot .l b { font-weight: var(--w-bold); color: var(--text); flex: none; }
 .foot .l #fstat { color: var(--text-3); }
 .foot #fstat { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.eyebrow { display: none; }
 .logo { width: 22px; height: 22px; flex: none; border-radius: 6px; display: grid; place-items: center; background: linear-gradient(135deg, #ff6b7d, #ff3d57 50%, #b3263c); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .35), 0 0 16px rgba(255, 80, 100, .5); }
 .logo .i { width: 14px; height: 14px; color: #fff; stroke-width: 2.4; }
 .foot .r button { display: inline-flex; align-items: center; gap: 4px; color: var(--text); padding: 4px 6px; border-radius: var(--r-1); transition: background .2s, transform .08s; }
@@ -344,7 +404,9 @@ html[data-stale] .bar[data-running] > i::after, html[data-stale] .fx { animation
 .foot .sep { width: 1px; height: 16px; background: var(--line-2); flex: none; }
 
 /* ===== command palette: a native dialog (Raycast: it rises and scales in from the top edge, leaves faster) ===== */
-.palette { padding: 0; border: 0; background: none; color: inherit; width: min(680px, calc(100vw - 24px)); max-width: none; max-height: 76vh; margin: 11vh auto 0; overflow: visible; transform-origin: 50% 0; }
+/* its search row lands on the window's own command bar (the window is centred, min(880px, 100dvh - 80px) tall; the large-screen queries below
+   say the same for their sizes): Raycast replaces its bar, two live search fields would read as a bug */
+.palette { padding: 0; border: 0; background: none; color: inherit; width: min(760px, calc(100vw - 24px)); max-width: none; max-height: 76vh; margin: max(12px, calc((100dvh - min(880px, 100dvh - 80px)) / 2 - 4px)) auto 0; overflow: visible; transform-origin: 50% 0; }
 .palette::backdrop { background: rgb(3 3 8 / .6); }
 .palette { opacity: 0; transform: translateY(-4px) scale(.98); transition: opacity 100ms ease-in, transform 100ms ease-in, overlay 100ms allow-discrete, display 100ms allow-discrete; }
 .palette[open] { opacity: 1; transform: none; transition-duration: .26s; transition-timing-function: var(--ease-out); }
@@ -392,9 +454,47 @@ html[data-hidden] *, html[data-hidden] *::before, html[data-hidden] *::after { a
 /* the shader cost readout of ?perf */
 .perf { position: fixed; left: 12px; bottom: 12px; z-index: 99; font: var(--fs-1)/1.4 var(--font); color: #cfe; background: rgb(0 0 0 / .75); padding: 8px 10px; border-radius: var(--r-1); white-space: pre; pointer-events: none; }
 
+/* ===== tall screens: the stage frames the window. A badge with the brand sits 28px above it (the footer gives up its logo and name), a faint
+   horizon runs across the page at its top edge and two guides fall from its sides (Reflect's horizon, Raycast's centred badge). The
+   window's size is two custom properties here (--ww, --wh, --z), so the horizon, the guides and the palette are placed from the same numbers. ===== */
+@media (min-width: 1280px) and (min-height: 1000px) {
+  .stage { --ww: min(1240px, calc(100vw - 56px)); --wh: min(880px, calc(100dvh - 160px)); --z: 1; }
+  .win { width: var(--ww); height: var(--wh); }
+  .eyebrow { position: absolute; left: 50%; bottom: calc(100% + 28px); translate: -50% 0; display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 16px 0 6px; border-radius: 99px; white-space: nowrap; font-size: var(--fs-2); line-height: 1;
+    background: rgb(14 14 18 / .88); box-shadow: inset 0 1px 0 rgb(255 255 255 / .12), 0 0 0 1px rgb(255 255 255 / .08), 0 10px 30px -10px rgb(0 0 0 / .8); } /* a solid enough ground for --text-3 over the brightest beam (ui-static.test.mjs) */
+  .eyebrow .logo { width: 24px; height: 24px; }
+  .eyebrow b { font-weight: var(--w-bold); }
+  .eyebrow .sep { width: 1px; height: 14px; background: rgb(255 255 255 / .14); }
+  .eyebrow #estat { color: var(--text-3); }
+  .foot .l .logo, .foot .l b, .foot .l .sep { display: none; }
+  .stage::before, .stage::after { content: ""; position: absolute; pointer-events: none; z-index: 0; }
+  .stage::before { left: 0; right: 0; top: calc((100dvh - var(--wh) * var(--z)) / 2); height: 1px;
+    background: linear-gradient(90deg, transparent, rgb(255 140 160 / .22) 30%, rgb(255 170 182 / .35) 50%, rgb(255 140 160 / .22) 70%, transparent); }
+  .stage::after { left: calc(50% - var(--ww) * var(--z) / 2 - 1px); width: calc(var(--ww) * var(--z) + 2px); top: calc((100dvh - var(--wh) * var(--z)) / 2 - 160px); height: calc(var(--wh) * var(--z) + 320px);
+    background: linear-gradient(180deg, transparent, rgb(255 255 255 / .07) 160px, rgb(255 255 255 / .07) calc(100% - 160px), transparent) left / 1px 100% no-repeat,
+      linear-gradient(180deg, transparent, rgb(255 255 255 / .07) 160px, rgb(255 255 255 / .07) calc(100% - 160px), transparent) right / 1px 100% no-repeat; }
+  .palette { margin-top: max(12px, calc((100dvh - min(880px, 100dvh - 160px)) / 2 - 4px)); }
+}
+/* ===== large screens: a bigger window (the same layout, more room for the list and the cards) ===== */
+@media (min-width: 1800px) and (min-height: 1000px) {
+  .stage { --ww: min(1400px, calc(100vw - 56px)); --wh: min(960px, calc(100dvh - 200px)); }
+  .split { grid-template-columns: minmax(400px, 480px) minmax(0, 1fr); }
+  .palette { margin-top: max(12px, calc((100dvh - min(960px, 100dvh - 200px)) / 2 - 4px)); }
+}
+/* and on a huge one it is drawn at 1.15: `zoom` lays the text out at the larger size (a transform would blur the glyphs); motion.js divides
+   the pointer position by the zoom (currentCSSZoom) for the spotlight */
+@media (min-width: 2200px) and (min-height: 1300px) {
+  .stage { --ww: 1440px; --wh: min(980px, calc((100dvh - 230px) / 1.15)); --z: 1.15; }
+  .win { zoom: 1.15; }
+  .palette { zoom: 1.15; max-height: calc(76vh / 1.15); margin-top: max(12px, calc(((100dvh - min(1127px, 100dvh - 230px)) / 2 - 4px) / 1.15)); }
+  .pal { max-height: calc(76vh / 1.15); }
+  .pal-list { max-height: min(440px, calc(56vh / 1.15)); }
+}
+
 /* ===== short screens (1280 x 720): the window takes the whole height and gets tighter; the list and the detail scroll inside it ===== */
 @media (min-width: 901px) and (max-height: 800px) {
   .stage { padding: 16px 28px; }
+  .palette { margin-top: 12px; }
   .win { height: calc(100vh - 32px); height: calc(100dvh - 32px); border-radius: 16px; }
   .foot { border-radius: 0 0 16px 16px; }
 }
@@ -435,6 +535,8 @@ html[data-hidden] *, html[data-hidden] *::before, html[data-hidden] *::after { a
   .foot .hide-s, .foot .r button.hide-s { display: none; } .foot #openBtn { display: inline-flex; } .win[data-detail] .foot #openBtn { visibility: hidden; }
   /* the counters scroll sideways: the edge that has more is faded (view-glance.js sets data-more-l / data-more-r) */
   .glance { display: flex; overflow-x: auto; scrollbar-width: none; scroll-snap-type: x proximity; overscroll-behavior-x: contain; }
+  .win[data-detail] .glance { display: none; } /* the counters belong to the list: with the detail open they are 64px the detail can have */
+  .lede { font-size: var(--fs-5); line-height: var(--lh-5); }
   .chip { flex: 0 0 auto; width: auto; min-width: 168px; max-width: 240px; padding: 20px 16px 0; scroll-snap-align: start; } .chip b { font-size: var(--fs-5); line-height: var(--lh-5); }
   .glance[data-more-r] { -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 44px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 44px), transparent); }
   .glance[data-more-l] { -webkit-mask-image: linear-gradient(270deg, #000 calc(100% - 44px), transparent); mask-image: linear-gradient(270deg, #000 calc(100% - 44px), transparent); }
@@ -443,16 +545,30 @@ html[data-hidden] *, html[data-hidden] *::before, html[data-hidden] *::after { a
   .pal-help dl > div { grid-template-columns: 1fr; }
 }
 @media (max-width: 640px) { .pal .foot .prefixes { display: none; } }
+/* a touch screen has no keyboard: the palette button is only its icon, with no key caps */
+@media (pointer: coarse) {
+  .kbtn { padding: 0 8px; }
+  .kbtn > .i { display: block; color: var(--text-2); }
+  .kbtn > span, .kbtn .kbd { display: none; }
+}
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 1ms !important; animation-iteration-count: 1 !important; animation-delay: 0ms !important; transition-duration: 1ms !important; }
   .bar[data-running] > i::after, .conn .dot::after { animation: none !important; display: none; }
+  .dv > * { animation-name: fade; } /* a pane only fades: no travel */
+  html:has(.palette[open]) .stage { transform: none; }
 }
 @media (forced-colors: active) {
-  .gb, .spot::before, .spot::after, .fx, #bg, .win::before, .win::after, .pal::before, .pal::after { display: none; }
+  .gb, .spot::before, .spot::after, .fx, #bg, .win::before, .win::after, .pal::before, .pal::after, .eyebrow, .stage::before, .stage::after { display: none; }
   .bar, .bar > i, .ico, .pill, .dot, .led { forced-color-adjust: none; }
+  .ico[data-st]::after { forced-color-adjust: none; } /* the state dot keeps its colour: it is the only thing that says the state */
+  /* the sparkline is a line in the text colour; the faded area under it (a gradient) has no meaning without colour */
+  .spark .ar { display: none; }
+  .spark .ln { stroke: CanvasText; }
+  .lede .hi { background: none; -webkit-background-clip: border-box; background-clip: border-box; color: CanvasText; forced-color-adjust: auto; }
+  .lede .lo em { color: CanvasText; text-decoration: underline; }
   /* the metallic digits are a text-clipped gradient: in forced colors they are plain text in the system colour */
-  .big .s > span, .big[data-tone] .s > span { background: none; -webkit-background-clip: border-box; background-clip: border-box; color: CanvasText; forced-color-adjust: auto; }
+  .big .s > span, .big[data-tone] .s > span, .metal .s > span, .metal[data-tone] .s > span { background: none; -webkit-background-clip: border-box; background-clip: border-box; color: CanvasText; forced-color-adjust: auto; }
   .tk > .u { color: CanvasText; }
   .bar.xl > i::before { display: none; }
   .palette .pal { border: 1px solid CanvasText; background: Canvas; }
@@ -462,5 +578,5 @@ html[data-hidden] *, html[data-hidden] *::before, html[data-hidden] *::after { a
   .list { border-right: 1px solid CanvasText; }
   .foot, .pal .foot { border-top: 1px solid CanvasText; }
   .kv > *, .items .item, .ev { border-bottom: 1px solid GrayText; }
-  .tile, .mcard, .log, .code, .cmdline, .messages li, .banner { border: 1px solid CanvasText; }
+  .tile, .mcard, .jcard, .empty-box, .log, .code, .cmdline, .messages li, .banner { border: 1px solid CanvasText; }
 }

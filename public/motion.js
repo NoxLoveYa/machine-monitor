@@ -143,6 +143,14 @@ export function ticker(el) {
 
 // ---- cursor spotlight: one listener, throttled to a frame; `.spot` elements read --mx / --my ----
 
+// The zoom an element is drawn at (CSS `zoom` on the window of a large screen): the pointer position is in viewport pixels, the custom
+// property is read in the element's own, zoomed pixels. `currentCSSZoom` where there is one; else the drawn size over the layout size.
+export function zoomOf(el, rect) {
+  let z = el.currentCSSZoom;
+  if (!(z > 0)) z = el.offsetWidth > 0 && rect.width > 0 ? rect.width / el.offsetWidth : 1;
+  return Number.isFinite(z) && z > 0.25 && z < 8 ? z : 1;
+}
+
 export function mountSpotlight(doc = document) {
   let event = null;
   let raf = 0;
@@ -156,8 +164,9 @@ export function mountSpotlight(doc = document) {
         const el = event.target && typeof event.target.closest === 'function' ? event.target.closest('.spot') : null;
         if (!el) return;
         const r = el.getBoundingClientRect();
-        el.style.setProperty('--mx', `${Math.round(event.clientX - r.left)}px`);
-        el.style.setProperty('--my', `${Math.round(event.clientY - r.top)}px`);
+        const z = zoomOf(el, r);
+        el.style.setProperty('--mx', `${Math.round((event.clientX - r.left) / z)}px`);
+        el.style.setProperty('--my', `${Math.round((event.clientY - r.top) / z)}px`);
       });
     },
     { passive: true },

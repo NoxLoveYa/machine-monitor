@@ -2,8 +2,9 @@
 // notes and queues its collectors listed, and its jobs. Built once per selected machine, then updated in place every second.
 
 import { h, setData, setHidden, setText, syncList } from './dom.js';
-import { agoShort, bytes, degrees, duration, OS_NAME, STATUS, watts } from './format.js';
-import { block, banner, setTile, syncItems, syncKv, tile } from './detail-parts.js';
+import { agoShort, bytes, degrees, duration, machineDot, OS_NAME, STATUS, watts } from './format.js';
+import { block, banner, headIcon, setTile, syncItems, syncKv, tile } from './detail-parts.js';
+import { machineIcon } from './icons.js';
 import { machineJobRows } from './list-model.js';
 import { createRow, updateRow } from './list-row.js';
 import { gpusOf, isLive } from './model.js';
@@ -25,7 +26,8 @@ export function mountMachine(host) {
   const crumbs = h('p', { class: 'crumbs' });
   const pill = h('span', { class: 'pill' });
   const note = banner();
-  const gauges = [tile('CPU', { gauge: true }), tile('Memory', { gauge: true }), tile('GPU', { gauge: true }), tile('Disk', { gauge: true })];
+  const head = headIcon();
+  const gauges = [tile('CPU', { gauge: true, spark: true }), tile('Memory', { gauge: true, spark: true }), tile('GPU', { gauge: true, spark: true }), tile('Disk', { gauge: true })];
   const tiles = h('div', { class: 'tiles gauges two' }, ...gauges.map((t) => t.el));
   const hardware = h('dl', { class: 'kv' });
   const hardwareBlock = block('Hardware and power', hardware);
@@ -33,7 +35,7 @@ export function mountMachine(host) {
   const queues = h('div', { class: 'queues' });
   const jobs = h('div', { class: 'jl', role: 'list', 'aria-label': 'Jobs on this machine' });
   const jobsBlock = block('Jobs on this machine', jobs);
-  const el = h('div', { class: 'dv' }, h('div', { class: 'd-head' }, h('div', { class: 'hx' }, title, crumbs), pill), note.el, tiles, hardwareBlock.el, notes, queues, jobsBlock.el);
+  const el = h('div', { class: 'dv' }, h('div', { class: 'd-head' }, head.el, h('div', { class: 'hx' }, title, crumbs), pill), note.el, tiles, hardwareBlock.el, notes, queues, jobsBlock.el);
 
   function updateNotes(m) {
     syncList(
@@ -87,6 +89,7 @@ export function mountMachine(host) {
     const disks = (hl.disks || []).filter((d) => d.total).map((d) => ({ ...d, used: ((d.total - d.free) / d.total) * 100 }));
     const disk = disks.reduce((a, d) => (a === null || d.used > a.used ? d : a), null);
 
+    head.set(machineIcon(m), 'neutral', machineDot(tone));
     setText(title, m.name || m.id);
     setText(crumbs, [OS_NAME[m.os] || m.os || '', m.transport === 'ssh' ? 'remote' : 'this machine', m.paused ? 'paused in the config' : ageSec === null ? 'waiting for the first data' : `updated ${duration(ageSec)} ago`].filter(Boolean).join(' · '));
     setData(pill, 'tone', tone);
@@ -114,6 +117,13 @@ export function mountMachine(host) {
     setTile(gauges[1], pct(memPct), '', mem.total ? `${bytes(mem.used)} of ${bytes(mem.total)}` : '', memPct);
     setTile(gauges[2], gpu && gpu.util !== null ? pct(gpu.util) : '—', '', gpu ? [gpu.name, degrees(gpu.temp), watts(gpu.powerW, gpu.powerLimitW)].filter(Boolean).join(' · ') : 'no GPU reported', gpu ? gpu.util : null);
     setTile(gauges[3], disk ? pct(disk.used) : '—', '', disk ? `${disk.name} · ${bytes(disk.free)} free` : 'no disk reported', disk ? disk.used : null);
+    // the last minutes of the three loads that move; a chart is drawn once there is a line to draw, and only for a new sample
+    const past = ctx.history.get(m.id);
+    [past.cpu, past.mem, past.gpu].forEach((series, i) => {
+      const chart = gauges[i].chart;
+      chart.hide(series.length < 2);
+      chart.set(series, past.rev);
+    });
 
     const rows = [];
     gpus.forEach((g, i) => {

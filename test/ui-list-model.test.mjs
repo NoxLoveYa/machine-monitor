@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { agoShort } from '../public/format.js';
 import { finishedAge, isStale, jobSince, jobState, lastSeen, mood, normalizeState, progressOf } from '../public/model.js';
-import { attentionRows, buildList, fleetText, groupFailures, groupJobRows, groupSel, machineJobRows, overviewJobRows, resolveSelection, stepRow, VIEW_SECTION } from '../public/list-model.js';
+import { attentionRows, buildList, fleetLede, fleetText, groupFailures, groupJobRows, groupSel, machineJobRows, overviewJobRows, resolveSelection, stepRow, VIEW_SECTION } from '../public/list-model.js';
 import { hashWith, readHash, selFromHash } from '../public/url.js';
 
 const T = 1_700_000_000_000;
@@ -317,5 +317,30 @@ test('Needs attention holds ten rows and a "+N more" row that opens the rest; th
 test('a job kind the page does not know gets the generic job icon, not the grid', () => {
   const state = v2([machine('a', 'Alpha', [job('x', 'running', { kind: 'compile-farm' }), job('y', 'running', { kind: 'test' }), job('z', 'failed')])]);
   const icons = Object.fromEntries(buildList(state, T).rows.filter((r) => r.type === 'job').map((r) => [r.sel, r.icon]));
-  assert.deepEqual(icons, { 'job:a/x': 'job', 'job:a/y': 'test', 'job:a/z': 'x' });
+  assert.deepEqual(icons, { 'job:a/x': 'job', 'job:a/y': 'test', 'job:a/z': 'build' }, 'a failed job keeps its kind icon: the red dot says it failed');
+  const rows = buildList(state, T).rows;
+  const failedRow = rows.find((r) => r.sel === 'job:a/z');
+  assert.deepEqual([failedRow.st, rows.find((r) => r.sel === 'job:a/y').st], ['bad', null], 'the state is the corner dot');
+  assert.equal(rows.find((r) => r.sel === 'job:a/y').iconTone, 'green', 'the tint is the kind (test: green)');
+  assert.equal(rows.find((r) => r.type === 'machine').iconTone, 'neutral', 'a machine is neutral glass');
+  assert.equal(rows.find((r) => r.type === 'machine').st, 'ok');
+  assert.equal(rows.find((r) => r.type === 'overview').iconTone, 'neutral');
+});
+test('progressOf: the whole percent does not lose one to floating point (58 of 100 is 58%, 29 of 100 is 29%)', () => {
+  for (const done of [1, 7, 14, 28, 29, 56, 57, 58, 100]) assert.equal(progressOf({ progress: { done, total: 100 } }).pct, done, `${done} of 100`);
+  assert.equal(progressOf({ progress: { done: 199, total: 200 } }).pct, 99, 'never rounded up');
+});
+
+test('fleetLede: one bright fact and the rest muted, the failed count marked, with every combination reading as a sentence', () => {
+  const text = (c) => {
+    const l = fleetLede({ running: 0, runningOn: 0, queued: 0, failed: 0, trouble: null, total: 3, ...c });
+    return [l.hi, l.lo.map((p) => p.text).join(''), l.lo.filter((p) => p.bad).map((p) => p.text)];
+  };
+  assert.deepEqual(text({ running: 4, runningOn: 2, failed: 1, trouble: { name: 'Build Box', status: 'degraded' } }), ['4 jobs running on 2 machines.', '1 failed, Build Box is degraded.', ['1 failed']]);
+  assert.deepEqual(text({}), ['All quiet.', 'Nothing is running.', []]);
+  assert.deepEqual(text({ running: 1, runningOn: 1 }), ['1 job running on 1 machine.', 'Every machine is healthy.', []]);
+  assert.deepEqual(text({ running: 1, runningOn: 1, queued: 2, failed: 3 }), ['1 job running on 1 machine.', '3 failed, 2 queued.', ['3 failed']]);
+  assert.deepEqual(text({ queued: 2 }), ['2 queued, none running.', 'Waiting for a free slot.', []]);
+  assert.deepEqual(text({ trouble: { name: 'Laptop', status: 'offline' } }), ['All quiet.', 'Laptop is offline.', []]);
+  assert.deepEqual(text({ running: 2, runningOn: 1, total: 0 }), ['2 jobs running on 1 machine.', 'No machines.', []]);
 });

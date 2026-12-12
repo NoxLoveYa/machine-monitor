@@ -6,28 +6,33 @@ import { h, setData, setHidden, setText, setVar, syncList } from './dom.js';
 import { formatStat, pctTone, ratioOf } from './format.js';
 import { icon, setIcon } from './icons.js';
 import { ticker } from './motion.js';
+import { createSpark } from './sparkline.js';
 
 const LOG_LINES = 30;
 
 // The branch glyph (Powerline "branch", U+E0A0): JetBrains Mono itself draws it, bundled or installed.
 export const BRANCH = '';
 
-// A metric tile: label, a big value (rolling digits) with a unit, a line under it, and optionally a gauge bar.
-export function tile(label, { gauge = false } = {}) {
+// A metric tile: label, a big value (rolling digits) with a unit, a line under it, and optionally a gauge: a bar, or (`spark`) the
+// last minutes of that load as a sparkline bled to the tile's edges in a row of its own under the text.
+export function tile(label, { gauge = false, spark = false } = {}) {
   const value = h('span');
   const unit = h('small');
   const sub = h('div', { class: 'ts' });
   const name = h('span', { text: label });
-  const bar = gauge ? h('div', { class: 'bar' }, h('i')) : null;
-  const el = h('div', { class: 'tile spot' }, h('div', { class: 'tl' }, name), h('div', { class: 'tv' }, value, unit), sub, bar);
-  return { el, name, unit, sub, bar, value: ticker(value) };
+  const chart = spark ? createSpark(44) : null;
+  const bar = gauge && !spark ? h('div', { class: 'bar' }, h('i')) : null;
+  const el = h('div', { class: 'tile spot' }, h('div', { class: 'tl' }, name), h('div', { class: 'tv' }, value, unit), sub, bar, chart && chart.el);
+  return { el, name, unit, sub, bar, chart, value: ticker(value) };
 }
 
-// Fills a tile: `big` (text), `unit`, `sub`, and for a gauge the percentage (null: no bar).
+// Fills a tile: `big` (text), `unit`, `sub`, and for a gauge the percentage (null: no bar). A sparkline tile takes its tone from the
+// percentage too; the series itself goes through `t.chart.set`.
 export function setTile(t, big, unit, sub, pct) {
   t.value.set(big);
   setText(t.unit, unit);
   setText(t.sub, sub);
+  if (t.chart) t.chart.tone(Number.isFinite(pct) ? pctTone(pct) : 'gray');
   if (t.bar) {
     setHidden(t.bar, pct === null || pct === undefined);
     if (Number.isFinite(pct)) {
@@ -35,6 +40,20 @@ export function setTile(t, big, unit, sub, pct) {
       setData(t.bar, 'tone', pctTone(pct));
     }
   }
+}
+
+// The icon at the head of a detail pane: the same kind, tint and state dot as the row that was chosen. -> { el, set(name, tone, st) }.
+export function headIcon() {
+  const svg = icon('grid');
+  const el = h('span', { class: 'ico lg', 'aria-hidden': 'true' }, svg);
+  return {
+    el,
+    set(name, tone, st = null) {
+      setIcon(svg, name);
+      setData(el, 'tone', tone);
+      setData(el, 'st', st);
+    },
+  };
 }
 
 // A <dl> of [label, text] rows: rebuilt only when the labels change, otherwise only the values are written.

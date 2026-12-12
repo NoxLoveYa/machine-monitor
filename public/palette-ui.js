@@ -134,7 +134,8 @@ export function mountPalette(dialog, button, host) {
         setAttr(o.el, 'aria-describedby', r.under || null);
         setIcon(o.svg, r.item.icon || TYPE_ICON[r.item.type] || 'grid');
         setData(o.el, 'type', r.item.type);
-        setData(o.ico, 'tone', r.item.tone || TYPE_TONE[r.item.type] || 'gray');
+        setData(o.ico, 'tone', r.item.iconTone || r.item.tone || TYPE_TONE[r.item.type] || 'gray'); // the tint is the kind of thing, the corner dot its state
+        setData(o.ico, 'st', r.item.st || null);
         setData(o.el, 'tone', r.item.tone || null);
       },
     );

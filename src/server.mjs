@@ -37,6 +37,8 @@ const FILES = {
   '/view-overview.js': ['view-overview.js', 'text/javascript; charset=utf-8'],
   '/view-banner.js': ['view-banner.js', 'text/javascript; charset=utf-8'],
   '/view-detail.js': ['view-detail.js', 'text/javascript; charset=utf-8'],
+  '/history.js': ['history.js', 'text/javascript; charset=utf-8'],
+  '/sparkline.js': ['sparkline.js', 'text/javascript; charset=utf-8'],
   '/fonts/JetBrainsMono-2.304.woff2': ['fonts/JetBrainsMono-2.304.woff2', 'font/woff2'],
   '/fonts/LICENSE-JetBrainsMono.txt': ['fonts/LICENSE-JetBrainsMono.txt', 'text/plain; charset=utf-8'],
 };

@@ -36,6 +36,23 @@ test('fuzzy: case and accents do not matter, and ranges point into the original 
   assert.ok(fuzzy('RÉSUMÉ', 'resume'));
 });
 
+test('fuzzy: only runs of two or more characters and word-initial letters are marked; a lone letter inside a word is not', () => {
+  assert.deepEqual(fuzzy('dk', 'Desktop').ranges, [[0, 1]], 'D starts the word, the k in the middle of it is noise');
+  assert.deepEqual(fuzzy('cgb', 'cargo build').ranges, [[0, 1], [6, 7]], 'the g inside "cargo" is dropped, the two word initials stay');
+  assert.deepEqual(fuzzy('cb', 'cargo build').ranges, [[0, 1], [6, 7]], 'two word initials');
+  assert.deepEqual(fuzzy('build', 'cargo build').ranges, [[6, 11]], 'a written-out word is one run');
+  assert.deepEqual(fuzzy('rgb', 'cargo build').ranges, [[2, 4], [6, 7]], 'a run of two, then a word initial');
+});
+
+test('fuzzy: reports whether every token is written out as typed, and how many words a scattered one is spread over', () => {
+  assert.deepEqual([fuzzy('anim', 'the animation off').contiguous, fuzzy('anim', 'the animation off').spread], [true, 0]);
+  const scattered = fuzzy('background', 'b a c k g r o u n d');
+  assert.equal(scattered.contiguous, false);
+  assert.ok(scattered.spread >= 3, `spread over ${scattered.spread} words`);
+  assert.equal(fuzzy('dsk', 'Desktop').contiguous, false);
+  assert.equal(fuzzy('dsk', 'Desktop').spread, 1, 'inside one word');
+});
+
 test('pieces: the title around its ranges', () => {
   assert.deepEqual(pieces('Desktop', [[0, 1], [2, 4]]), [{ text: 'D', mark: true }, { text: 'e', mark: false }, { text: 'sk', mark: true }, { text: 'top', mark: false }]);
   assert.deepEqual(pieces('abc', []), [{ text: 'abc', mark: false }]);
@@ -108,6 +125,25 @@ test('search: results by score, then type; prefixes narrow; the empty query list
   assert.ok(empty.includes('filter:running'));
 });
 
+test('search: a query written out as typed drops the matches that only scatter its letters over three words or more ("background animation off" is not "cargo test")', () => {
+  const index = buildIndex(state(), T);
+  const titles = (q) => search(index, q).map((r) => r.item.title);
+  assert.ok(index.some((i) => i.title === 'cargo test'), 'the job that used to match');
+  assert.deepEqual(titles('background animation off'), ['Turn the background animation off'], 'only the action: no cargo, no old');
+  assert.deepEqual(titles('cargo'), ['cargo test'], '"cargo" is not the c, a, r, g, o of "Turn the background animation off" (that was the bug: letters picked out of four words)');
+  assert.deepEqual(titles('animation'), ['Turn the background animation off']);
+  assert.deepEqual(search(index, 'background animation off')[0].ranges, [[9, 19], [20, 29], [30, 33]].map(([s, e]) => [s, e]), 'every written-out word is marked, whole');
+  // with nothing written out anywhere the loose matches are all there is: "dsk" still finds Desktop
+  assert.equal(titles('dsk')[0], 'Desktop');
+});
+
+test('search: contiguous matches rank above scattered ones, whatever their score', () => {
+  const s = normalizeState({ generatedAt: T, machines: [machine('m', 'M', ['xbxuxixlxd', 'a build job', 'b u i l d'].map((id) => job(id, { kind: 'bench' })))] });
+  const out = search(buildIndex(s, T), '!build').map((r) => r.item.title);
+  assert.equal(out[0], 'a build job', 'written out: first');
+  assert.deepEqual(out, ['a build job', 'xbxuxixlxd'], 'one word of scattered letters stays below it; letters over five words ("b u i l d") are a coincidence and go');
+});
+
 test('search: at most 50 results', () => {
   const many = normalizeState({ generatedAt: T, machines: [machine('m', 'M', Array.from({ length: 80 }, (_, i) => job(`job ${i}`)))] });
   assert.equal(search(buildIndex(many, T), 'job').length, 50);
@@ -140,7 +176,10 @@ test('buildIndex: every item has an icon and a right-hand word; a job of an offl
   assert.equal(byId('machine:desktop').icon, 'server');
   assert.equal(byId('machine:desktop').right, 'Linux');
   assert.equal(byId('group:app\0wt-x').icon, 'branch');
-  assert.equal(byId('job:desktop/old').icon, 'x', 'a failed job shows the cross');
+  assert.equal(byId('job:desktop/old').icon, 'build', 'a failed job keeps its kind icon');
+  assert.equal(byId('job:desktop/old').st, 'bad', 'and says it failed with the corner dot');
+  assert.equal(byId('job:desktop/old').iconTone, 'blue', 'the tint is the kind');
+  assert.deepEqual([byId('machine:desktop').iconTone, byId('machine:desktop').st], ['neutral', 'ok'], 'a machine is neutral glass with a status dot');
   assert.equal(byId('job:desktop/old').right, 'failed');
   assert.equal(byId('job:desktop/cargo test').icon, 'build');
   assert.equal(byId('view:machines').right, 'view');

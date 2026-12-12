@@ -39,7 +39,8 @@ export function updateRow(el, row, animate = false) {
   p.state = row.state;
   setData(r, 'type', row.type);
   setData(r, 'state', row.state);
-  setData(p.ico, 'tone', row.tone);
+  setData(p.ico, 'tone', row.iconTone || row.tone); // the tint says what kind of thing it is; the corner dot says how it is doing
+  setData(p.ico, 'st', row.st || null);
   setData(r, 'dim', row.dim ? '' : null);
   setIcon(p.svg, row.icon);
   setText(p.title, row.title);
@@ -58,7 +59,7 @@ export function updateRow(el, row, animate = false) {
     setData(p.bar, 'estimate', row.estimate ? '' : null);
     setData(p.bar, 'running', row.state === 'running' ? '' : null);
     setData(p.bar, 'tone', row.tone);
-    p.ticker.set(`${Math.floor(row.ratio * 100)}%`);
+    p.ticker.set(`${row.pct}%`);
   } else if (cpu) p.ticker.set(`${Math.round(row.cpu)}%`);
   else {
     setText(p.text, row.accText);

@@ -168,7 +168,7 @@ test('style.css: text on the window glass and on a tile reaches 4.5:1 even over 
     assert.ok(m, `${selector} is two white film stops`);
     return Math.max(Number(m[1]), Number(m[2]));
   };
-  const cardAlpha = { 'a machine card': cardFilm('\\.mcard'), 'a hovered machine card': cardFilm('\\.mcard:hover') };
+  const cardAlpha = { 'a machine card': cardFilm('\\.mcard'), 'a hovered machine card': cardFilm('\\.mcard:hover'), 'a job card': cardFilm('\\.jcard'), 'a hovered job card': cardFilm('\\.jcard:hover') };
   const hex = (rgb) => `#${rgb.map((v) => v.toString(16).padStart(2, '0')).join('')}`;
   const token = (name) => new RegExp(`--${name}:\\s*(#[0-9a-f]{6})\\b`, 'i').exec(css)?.[1];
   for (const { rgb, alpha } of stops) {
@@ -227,7 +227,14 @@ test('style.css: text on the window glass and on a tile reaches 4.5:1 even over 
     }
   }
   // the rows of the list: the first row's text, at the list's edge nearest the centre line
-  const rowSpill = spillAt(winWidth / 2 - listWidth, cmdHeight + glanceHeight + listTop);
+  // the first row of the list at the window of every size: the large-screen window (min-width 1800px) is wider and has a wider list (the
+  // 2200px one is the same window drawn at zoom 1.15: the geometry is the same, only larger)
+  const large = /@media \(min-width: 1800px\) and \(min-height: 1000px\) \{([^@]*)\}\n/.exec(css)?.[1] ?? '';
+  const largeWidth = Number(/--ww:\s*min\((\d+)px/.exec(large)?.[1]);
+  const largeList = Number(/minmax\(\d+px,\s*(\d+)px\)\s*minmax\(0,\s*1fr\)/.exec(large)?.[1]);
+  assert.ok(largeWidth > winWidth && largeList >= listWidth, 'the large-screen window is wider, with a list at least as wide');
+  const rowSpills = [spillAt(winWidth / 2 - listWidth, cmdHeight + glanceHeight + listTop), Math.max(0, 1 - Math.hypot((largeWidth / 2 - largeList) / (largeWidth / 2), (cmdHeight + glanceHeight + listTop) / spillHeight) / 0.72)];
+  const rowSpill = Math.max(...rowSpills);
   assert.ok(Math.max(...counterPoints.map((p) => p.spill)) > 0.3 && rowSpill < 0.3, 'the geometry reads sensibly: the counters are well inside the spill, the list is at its edge');
   const optFilm = /\.opt\[aria-selected="true"\]\s*\{[^}]*linear-gradient\(90deg,\s*rgb\(255 255 255 \/ ([\d.]+)\),\s*rgb\(255 255 255 \/ [\d.]+\)\)/.exec(css);
   assert.ok(optFilm, 'the selected palette option is a white film');
@@ -292,6 +299,99 @@ test('style.css: text on the window glass and on a tile reaches 4.5:1 even over 
   }
   glyph('the palette footer', over(over(palette0, white, palFilm), white, kbdTop));
   glyph('the palette help', over(palette0, white, kbdTop));
+
+  // ---- the surfaces of round 2 ----
+  // The Overview's lede and its eyebrow sit on the bare glass of the detail pane, under at most the whole of the window spill: the quiet
+  // line and the eyebrow are --text-3, the bright line is a gradient of which the darkest stop is checked, and the red of the failed count.
+  assert.match(css, /\.lede \.lo \{[^}]*color:\s*var\(--text-3\)/, 'the second line of the lede is --text-3');
+  assert.match(css, /\.d-head h2\.eb \{[^}]*color:\s*var\(--text-3\)/, 'the Overview eyebrow is --text-3');
+  const ledeHi = /\.lede \.hi \{[^}]*linear-gradient\(180deg,\s*#fff 35%,\s*(#[0-9a-f]{6})\)/.exec(css);
+  assert.ok(ledeHi, 'the bright line is the metallic gradient');
+  const metal = /\.metal\[data-tone\] \.s > span/.test(css) && /\.big \.s > span, \.metal \.s > span \{[^}]*linear-gradient\(180deg,\s*#fff 35%,\s*(#[0-9a-f]{6})\)/.exec(css);
+  assert.ok(metal, 'the CPU of a card is the same metal as the big number');
+  const tint = (name) => token(name);
+  for (const { rgb, alpha } of stops) {
+    const g = over(beam, rgb, alpha);
+    for (const s of spills) {
+      const pane = over(g, s.rgb, s.alpha); // the whole spill: the worst case for the lede, which is further down
+      check('the lede and eyebrow (--text-3) on the glass under the spill', pane);
+      assert.ok(contrast(ledeHi[1], hex(pane)) >= 4.5, `the darkest stop of the lede ${ledeHi[1]} on ${hex(pane)}`);
+      assert.ok(contrast(metal[1], hex(pane)) >= 4.5, `the darkest stop of the metal digits ${metal[1]} on ${hex(pane)}`);
+      for (const name of ['red', 'amber', 'blue']) assert.ok(contrast(tint(name), hex(pane)) >= 4.5, `--${name} (the failed count, a card's trouble line, the load tones) on ${hex(pane)}`);
+      // a card (machine or job) at rest, hovered and under the spotlight: its text, the trouble line in amber, the red of a failure
+      for (const [what, a] of Object.entries(cardAlpha)) {
+        const card = over(over(g, white, a), white, spot);
+        assert.ok(contrast(tint('amber'), hex(card)) >= 4.5, `--amber (the trouble line of a card) on ${what} ${hex(card)}`);
+        // the CPU number of a card is 34px and bold: large text, 3:1; its darkest stop is the tone itself
+        for (const name of ['red', 'amber', 'blue']) assert.ok(contrast(tint(name), hex(card)) >= 3, `--${name} (a tinted CPU number) on ${what} ${hex(card)}`);
+      }
+    }
+    // the brand pill above the window: a near-opaque ground so that --text-3 and --text hold over the hottest beam
+    const eyebrow = /\.eyebrow \{[^}]*background:\s*rgb\((\d+) (\d+) (\d+) \/ ([\d.]+)\)/.exec(css);
+    assert.ok(eyebrow, 'the brand pill is one rgb(r g b / alpha) surface');
+    const pill = over(beam, eyebrow.slice(1, 4).map(Number), Number(eyebrow[4]));
+    check('the brand pill over the brightest beam', pill);
+  }
+  // the horizon, the guides and the pill: only on tall screens, never in the way of text and never in forced colors
+  const tall = /@media \(min-width: 1280px\) and \(min-height: 1000px\) \{([\s\S]*?)\n\}\n/.exec(css)?.[1] ?? '';
+  assert.match(tall, /\.eyebrow \{[^}]*position: absolute;[^}]*bottom: calc\(100% \+ 28px\)/, 'the pill stands 28px above the window, above the horizon');
+  assert.match(tall, /\.stage::before \{[^}]*height: 1px;[^}]*rgb\(255 170 182 \/ \.35\)/, 'the horizon is a 1px line');
+  assert.match(tall, /\.stage::before, \.stage::after \{[^}]*pointer-events: none;[^}]*z-index: 0;/, 'horizon and guides take no pointer and lie behind the window (z-index 1)');
+  assert.match(css, /\.win \{ position: relative; z-index: 1;/);
+  assert.match(tall, /\.foot \.l \.logo, \.foot \.l b, \.foot \.l \.sep \{ display: none; \}/, 'the footer gives up the brand the pill carries');
+  assert.doesNotMatch(css.slice(0, css.indexOf('@media (min-width: 1280px)')), /\.eyebrow \{[^}]*display:\s*flex/, 'the pill is off by default (shown by the tall-screen query only)');
+  // the empty state is a ring on the bare glass: no film of its own
+  assert.doesNotMatch(css, /\.empty-box \{[^}]*background/, 'the empty box has no film: its text is on the glass checked above');
+  // a sparkline is a block of its own in the card, never positioned over text
+  const spark = /(?:^|\n)\.spark \{([^}]*)\}/.exec(css)?.[1] ?? '';
+  assert.match(spark, /display:\s*block/);
+  assert.doesNotMatch(spark, /position:\s*(?:absolute|fixed)/, 'a sparkline never sits under text');
+  assert.doesNotMatch(css, /\.(?:ln|ar|spark)[^{]*\{[^}]*(?:position:\s*absolute|z-index)/, 'nor does any part of it');
+});
+
+test('style.css: round 2 in forced colors, reduced motion and the stage: the sparkline is a CanvasText line, the lede loses its gradient, the frame goes, the pane only fades', () => {
+  const css = read('style.css');
+  const forced = /@media \(forced-colors: active\)\s*\{([\s\S]*)$/.exec(css)[1];
+  assert.match(forced, /\.spark \.ar \{ display: none; \}/);
+  assert.match(forced, /\.spark \.ln \{ stroke: CanvasText; \}/);
+  assert.match(forced, /\.lede \.hi \{[^}]*background: none;[^}]*color: CanvasText/, 'the lede is plain text, like .big');
+  assert.match(forced, /\.metal \.s > span/, 'and so are the digits of a card');
+  assert.match(forced, /\.eyebrow, \.stage::before, \.stage::after/, 'the pill, the horizon and the guides are hidden');
+  assert.match(forced, /\.ico\[data-st\]::after \{[^}]*forced-color-adjust: none/, 'the state dot keeps its colour');
+  assert.match(forced, /\.tile, \.mcard, \.jcard, \.empty-box, \.log, \.code, \.cmdline, \.messages li, \.banner \{ border: 1px solid CanvasText; \}/, 'the cards are boxes with a border');
+  const reduced = /@media \(prefers-reduced-motion: reduce\)\s*\{([\s\S]*?)\n\}/.exec(css)[1];
+  assert.match(reduced, /\.dv > \* \{ animation-name: fade; \}/, 'a pane only fades with reduced motion');
+  assert.match(reduced, /html:has\(\.palette\[open\]\) \.stage \{ transform: none; \}/, 'the page does not step back behind the palette');
+  assert.match(css, /html:has\(\.palette\[open\]\) \.stage \{ transform: scale\(\.985\); transition: transform \.26s var\(--ease-out\); \}/);
+  assert.match(css, /\.stage \{[^}]*transition: transform \.1s ease-in;/, 'quick out');
+  assert.match(css, /\.detail\[data-dir="up"\] \.dv > \* \{ --ry: -6px; \}/);
+  assert.match(css, /@keyframes rise \{ from \{ opacity: 0; transform: translateY\(var\(--ry\)\); \} \}/);
+  assert.match(css, /\.win\[data-detail\] \.glance \{ display: none; \}/, 'the counters give their 64px to an open detail on a phone');
+  assert.match(css, /@media \(pointer: coarse\) \{[\s\S]*?\.kbtn > span, \.kbtn \.kbd \{ display: none; \}/, 'no key caps on a touch screen');
+  assert.match(css, /\.kbtn > \.i \{ display: none; \}/, 'and the icon only there');
+  assert.match(css, /\.ico\[data-st\]::after \{[^}]*width: 9px;[^}]*height: 9px;[^}]*box-shadow: 0 0 0 2px #131317, 0 0 8px var\(--st\)/);
+  // the palette grows out of the command bar, and says the same in the large-screen queries
+  const margins = [...css.matchAll(/\.palette \{[^}]*margin(?:-top)?: max\(12px, calc\(([^;]*)\)\)[ ;]/g)].map((m) => m[1]);
+  assert.equal(margins.length, 4, 'the base, the tall, the large and the huge palette each place themselves from the window height');
+  assert.match(css, /\.palette \{[^}]*width: min\(760px, calc\(100vw - 24px\)\)/);
+  // the large screens: 65% of 2560 is 1656 = 1440 x 1.15, drawn with zoom (crisp glyphs), never a transform
+  assert.match(css, /@media \(min-width: 2200px\) and \(min-height: 1300px\) \{[^@]*\.win \{ zoom: 1\.15; \}/);
+  assert.doesNotMatch(css, /\.win \{[^}]*transform: scale\(1\.15\)/);
+});
+
+test('public/: round 2 stays inside the CSP: the tone goes through data-tone, the gradient ids are unique, the path is written with setAttr', () => {
+  const spark = read('sparkline.js');
+  assert.match(spark, /setAttr\(line, 'd', l\)/);
+  assert.match(spark, /setAttr\(area, 'd', a\)/);
+  assert.match(spark, /setData\(el, 'tone', tone\)/);
+  assert.match(spark, /`spark-\$\{\+\+seq\}`/, 'spark-<n>, one per chart');
+  assert.doesNotMatch(spark, /\.style\b|cssText|setAttribute\(\s*'style'/, 'no inline style at all');
+  assert.doesNotMatch(read('view-overview.js'), /\.style\b/);
+  assert.match(read('style.css'), /\.spark stop \{ stop-color: var\(--c\); \}/, 'the stops take their colour from the stylesheet');
+  const index = read('index.html');
+  assert.match(index, /<div class="eyebrow" aria-hidden="true">/, 'the pill is decoration');
+  assert.match(index, /id="estat"/);
+  assert.ok(index.indexOf('class="eyebrow"') < index.indexOf('class="gb"'), 'the pill comes before the rest of the window');
 });
 
 test('style.css: nothing the oldest supported Chromium drops: no abs() (a declaration the browser does not know is ignored, here the digit fade)', () => {
@@ -335,7 +435,7 @@ test('style.css: the only endless animation is the sheen of a running big bar; t
     /\.list \{ border-right: 1px solid CanvasText; \}/,
     /\.foot, \.pal \.foot \{ border-top: 1px solid CanvasText; \}/,
     /\.kv > \*, \.items \.item, \.ev \{ border-bottom: 1px solid GrayText; \}/,
-    /\.tile, \.mcard, \.log, \.code, \.cmdline, \.messages li, \.banner \{ border: 1px solid CanvasText; \}/,
+    /\.tile, \.mcard, \.jcard, \.empty-box, \.log, \.code, \.cmdline, \.messages li, \.banner \{ border: 1px solid CanvasText; \}/,
   ]) assert.match(forced, re);
   const reduced = /@media \(prefers-reduced-motion: reduce\)\s*\{([\s\S]*?)\n\}/.exec(css)[1];
   assert.match(reduced, /\.bar\[data-running\] > i::after/, 'reduced motion ends the sheen');

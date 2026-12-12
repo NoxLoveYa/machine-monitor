@@ -5,8 +5,9 @@
 // big number starts afresh.
 
 import { h, setData, setText, setVar, setHidden, syncList } from './dom.js';
-import { agoShort, bytes, clockShort, duration, formatCores, formatStat, jobTone, OS_NAME, ratioOf, VERB } from './format.js';
-import { block, banner, BRANCH, setTile, syncHistory, syncKv, syncLog, syncSections, tile } from './detail-parts.js';
+import { agoShort, bytes, clockShort, duration, formatCores, formatStat, jobDot, jobTone, kindTone, OS_NAME, ratioOf, VERB } from './format.js';
+import { block, banner, BRANCH, headIcon, setTile, syncHistory, syncKv, syncLog, syncSections, tile } from './detail-parts.js';
+import { kindIcon } from './icons.js';
 import { finishedAge, groupOfJob, isLive, jobSince, jobState, lastSeen, progressOf, sinceSec } from './model.js';
 import { ticker } from './motion.js';
 
@@ -34,7 +35,9 @@ export function mountJob() {
   const l2 = h('div', { class: 'l2' });
   const bar = h('div', { class: 'bar xl' }, h('i'));
   const hero = h('div', { class: 'hero' }, bigText, h('div', { class: 'side' }, l1, l2));
+  const head = headIcon();
   const tiles = [tile('Elapsed'), tile('CPU'), tile('Memory'), tile('Machine load')];
+  const tilesEl = h('div', { class: 'tiles' }, ...tiles.map((t) => t.el));
   const logBody = h('div', { class: 'log', role: 'log', tabindex: '0', 'aria-live': 'off', 'aria-label': 'Log' }); // a log is read on request, not announced line by line
   const log = block('Log', logBody);
   const facts = h('dl', { class: 'kv' });
@@ -46,11 +49,11 @@ export function mountJob() {
   const el = h(
     'div',
     { class: 'dv' },
-    h('div', { class: 'd-head' }, h('div', { class: 'hx' }, title, crumbs), pill),
+    h('div', { class: 'd-head' }, head.el, h('div', { class: 'hx' }, title, crumbs), pill),
     failed.el,
     hero,
     bar,
-    h('div', { class: 'tiles' }, ...tiles.map((t) => t.el)),
+    tilesEl,
     log.el,
     factsBlock.el,
     code,
@@ -114,6 +117,7 @@ export function mountJob() {
     const took = Number.isFinite(j.durationSec) ? j.durationSec : null;
     const status = m.paused ? 'paused' : m.status;
 
+    head.set(kindIcon(j.kind), stale || j.state === 'queued' ? 'gray' : kindTone(j.kind), jobDot(j.state, stale));
     setText(title, j.label || j.id);
     setData(title, 'long', (j.label || j.id).length > 48 ? '' : null); // a command line as a title is set smaller
     const crumbSig = `${where}|${name}|${m.os}`;
@@ -156,6 +160,12 @@ export function mountJob() {
     setData(bar, 'running', j.state === 'running' && !stale ? '' : null);
     setData(bar, 'estimate', p.estimate && run ? '' : null);
 
+    // A finished job has no CPU or memory of its own to show: the two tiles that still say something (how long, how loaded the machine
+    // is) fill the row, and the log is the last lines it wrote.
+    setData(tilesEl, 'two', finished ? '' : null);
+    setHidden(tiles[1].el, finished);
+    setHidden(tiles[2].el, finished);
+    setText(log.heading, finished ? 'Last lines' : 'Log');
     const [elapsedTile, cpuTile, memTile, loadTile] = tiles;
     const shownElapsed = run ? elapsed : took;
     setTile(elapsedTile, shownElapsed === null || shownElapsed === undefined ? '—' : duration(shownElapsed), '', run && elapsed !== null && m.updatedAt ? `since ${clockShort(m.updatedAt - j.elapsedSec * 1000)}` : finished ? 'total run time' : 'not started');

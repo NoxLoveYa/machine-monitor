@@ -605,3 +605,13 @@ test('hold: the last frame stays and the loop stops (the palette is open over it
   still.hold(false);
   assert.equal(reduced.pending(), 0, 'reduced motion never gets a loop from a release');
 });
+
+test('the beams are placed by the window: the anchor uniforms move the beams and the vignette, and (0, .33) is the picture drawn before it was a uniform', () => {
+  assert.match(BEAMS_FRAG, /uniform float ax; uniform float ay;/);
+  assert.match(BEAMS_FRAG, /vec2 anchor=vec2\(ax,ay\);/);
+  assert.match(BEAMS_FRAG, /\+dot\(anchor-vec2\(0\.,\.33\),vec2\(\.7071\)\);/, 'the beams shift along their normal with the window');
+  assert.match(BEAMS_FRAG, /length\(p-anchor-vec2\(\.22,\.1\)\)/, 'and the vignette centre follows');
+  assert.equal(BEAMS_FRAG.match(/\banchor\b/g).length, 3, 'the anchor is declared once and used by those two lines only');
+  // the anchor is not a time: ax and ay never meet tt, so the period check above still holds, and nothing here is added to the colour
+  assert.doesNotMatch(BEAMS_FRAG, /\b(?:ax|ay)\b[^;]*\btt\b|\btt\b[^;]*\b(?:ax|ay)\b/);
+});

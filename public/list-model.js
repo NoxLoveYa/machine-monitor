@@ -8,14 +8,16 @@
 // A row is `{ key, sel, type, title, sub, tone, icon, … }`; `sel` is what the address stores (#sel=…), `key` is unique in the list
 // (a machine with a problem is in two sections and has two rows with one `sel`).
 
-import { agoShort, jobTone, OS_NAME, STATUS } from './format.js';
+import { agoShort, jobDot, jobTone, kindTone, machineDot, OS_NAME, STATUS } from './format.js';
 import { kindIcon, machineIcon } from './icons.js';
 import { finishedAge, groupJobs, groupOfJob, groupSentence, isLive, jobSince, jobState, lastSeen, progressOf, sinceSec } from './model.js';
 import { fuzzy } from './palette.js';
 import { jobKey } from './url.js';
 
+// `bare`: the section has no visible header (a section of one row is noise: Overview is the first row; the header only names the
+// group for a screen reader).
 export const SECTIONS = [
-  { id: 'fleet', title: 'Fleet' },
+  { id: 'fleet', title: 'Fleet', bare: true },
   { id: 'attention', title: 'Needs attention' },
   { id: 'running', title: 'Running' },
   { id: 'machines', title: 'Machines' },
@@ -39,8 +41,6 @@ export function groupSel(g) {
 }
 export const groupTitle = (g) => (g.type === 'project' ? `${g.name} / ${g.worktree}` : g.name);
 
-const jobIcon = (j) => (j.state === 'failed' ? 'x' : kindIcon(j.kind));
-
 // A job of a machine that is offline or paused is not "running": its row says when the machine was last seen, is grey, and has no
 // bar (state 'stale', see jobState); everything else about it stays readable.
 function jobRow(section, state, m, j, now) {
@@ -56,12 +56,19 @@ function jobRow(section, state, m, j, now) {
     title: j.label || j.id,
     sub: [where, m.name || m.id].filter(Boolean).join(' · '),
     tone: stale ? 'gray' : jobTone(j),
-    icon: jobIcon(j),
+    // the icon is the kind of job (its tint too: build blue, test green, analysis violet); the state is the dot in its corner
+    icon: kindIcon(j.kind),
+    iconTone: stale || j.state === 'queued' ? 'gray' : kindTone(j.kind),
+    st: jobDot(j.state, stale),
     state: shown,
     kind: j.kind,
     dim: !isLive(m),
     ratio: stale ? null : p.ratio,
+    pct: stale ? null : p.pct,
     estimate: p.estimate,
+    elapsedSec: !stale && Number.isFinite(j.elapsedSec) ? j.elapsedSec + since : null, // what the Overview's job cards say, a minute at a time
+    etaSec: stale ? null : p.etaSec,
+    phase: p.label,
     accText: '',
     accTone: '',
     search: `${j.label || ''} ${j.kind || ''} ${j.state} ${m.name || m.id} ${where}`,
@@ -93,6 +100,8 @@ function machineRow(section, state, m, trouble) {
     sub: trouble ? reason || os : [os, m.transport === 'ssh' ? 'remote' : 'this machine'].filter(Boolean).join(' · '),
     tone,
     icon: machineIcon(m),
+    iconTone: 'neutral', // a machine is neutral glass: green would mean "test"; its status is the corner dot
+    st: machineDot(tone),
     state: status,
     live: isLive(m),
     dim: !isLive(m),
@@ -174,6 +183,7 @@ function groupRow(g, now) {
     sub: g.idle ? `idle · ${g.machines.join(', ')}` : sentence || (unseen.length ? `not answering: ${[...new Set(unseen.map((r) => r.machineName))].join(', ')}` : 'idle'),
     tone: 'violet', // red is for failures
     icon: 'branch',
+    iconTone: 'violet',
     state: running ? 'running' : failed ? 'failed' : 'idle',
     accText: running ? `${running} running` : failed ? 'failed' : g.counts.queued ? `${g.counts.queued} queued` : unseen.length ? `${unseen.length} not seen` : 'idle',
     accTone: !running && failed ? 'red' : '',
@@ -186,9 +196,21 @@ export function fleetText({ running, failed, queued = 0, healthy, total }) {
   return [running ? `${running} running` : 'nothing running', queued ? `${queued} queued` : '', failed ? `${failed} failed` : '', `${healthy} of ${total} ${total === 1 ? 'machine' : 'machines'} healthy`].filter(Boolean).join(' · ');
 }
 
+// The two lines at the top of the Overview pane, from buildList's counts: one bright fact ("4 jobs running on 2 machines.", or "All
+// quiet.") and the rest muted ("1 failed, Build Box is degraded."). `lo` is a list of pieces, the failed count is `bad` (red).
+export function fleetLede({ running, runningOn, queued, failed, trouble, total }) {
+  const hi = running ? `${running} ${running === 1 ? 'job' : 'jobs'} running on ${runningOn} ${runningOn === 1 ? 'machine' : 'machines'}.` : queued ? `${queued} queued, none running.` : 'All quiet.';
+  const parts = [];
+  if (failed) parts.push({ text: `${failed} failed`, bad: true });
+  if (trouble) parts.push({ text: `${trouble.name} is ${trouble.status}` });
+  if (queued && running) parts.push({ text: `${queued} queued` });
+  if (!parts.length) parts.push({ text: running ? (total ? 'Every machine is healthy' : 'No machines') : queued ? 'Waiting for a free slot' : 'Nothing is running' });
+  return { hi, lo: parts.flatMap((p, i) => [p, { text: i < parts.length - 1 ? ', ' : '.' }]) };
+}
+
 function overviewRow(state, { running, queued, failed }) {
   const healthy = state.machines.filter((m) => m.status === 'online' && !m.paused).length;
-  return { key: 'fleet:overview', sel: 'overview', type: 'overview', title: 'Overview', sub: fleetText({ running, queued, failed, healthy, total: state.machines.length }), tone: 'cyan', icon: 'grid', state: 'overview', accText: '', accTone: '', search: 'overview fleet summary all machines' };
+  return { key: 'fleet:overview', sel: 'overview', type: 'overview', title: 'Overview', sub: fleetText({ running, queued, failed, healthy, total: state.machines.length }), tone: 'cyan', icon: 'grid', iconTone: 'neutral', state: 'overview', accText: '', accTone: '', search: 'overview fleet summary all machines' };
 }
 
 function noticeRows(state) {

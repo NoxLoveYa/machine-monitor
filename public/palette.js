@@ -1,7 +1,7 @@
 // The command palette's data side, pure: the fuzzy matcher, the index of what can be opened, and the search over it. No DOM,
 // no clock (the time is an argument), so all of it is tested with invented data. The dialog itself is palette-ui.js.
 
-import { agoShort, duration, OS_NAME, STATUS } from './format.js';
+import { agoShort, duration, jobDot, kindTone, machineDot, OS_NAME, STATUS } from './format.js';
 import { kindIcon, machineIcon } from './icons.js';
 import { finishedAge, groupJobs, groupSentence, isLive, isStale, jobSince, lastSeen, progressOf } from './model.js';
 
@@ -40,34 +40,47 @@ function scan(token, text, from, starts) {
   return { score: score - Math.min(skipped, MAX_SKIP_PENALTY), at };
 }
 
-// The best match of one token: the greedy scan from the start, and one scan from each word start; the best score wins.
+const runs = (at) => at.every((i, n) => n === 0 || i === at[n - 1] + 1);
+
+// The best match of one token: the greedy scan from the start, and one scan from each place the first letter occurs; the best score
+// wins, and a contiguous match (the token as it is written) beats a scattered one of any score.
 function bestOf(token, text, starts) {
   let best = scan(token, text, 0, starts);
   if (!best) return null;
-  for (const w of starts) {
-    if (text[w] !== token[0]) continue;
+  best.run = runs(best.at);
+  for (let w = text.indexOf(token[0]); w >= 0; w = text.indexOf(token[0], w + 1)) {
     const m = scan(token, text, w, starts);
-    if (m && m.score > best.score) best = m;
+    if (!m) continue;
+    m.run = runs(m.at);
+    if (m.run !== best.run ? m.run : m.score > best.score) best = m;
   }
   return best;
 }
 
-// fuzzy(query, text) -> { score, ranges } or null. Case- and accent-insensitive. The query is split on spaces; every token must be a
-// subsequence of the text. Per matched character +1, +8 at a word start (index 0 or after one of " /-_·."), +5 at index 0, +4
-// when it continues a run, and -1 per character skipped between matches (at most -20 per token). `ranges` are half-open
-// [start, end) index pairs into `text`, merged where they touch. An empty query matches everything with score 0.
+// fuzzy(query, text) -> { score, ranges, contiguous, spread } or null. Case- and accent-insensitive. The query is split on spaces; every
+// token must be a subsequence of the text. Per matched character +1, +8 at a word start (index 0 or after one of " /-_·."), +5 at
+// index 0, +4 when it continues a run, and -1 per character skipped between matches (at most -20 per token). `ranges` are the
+// half-open [start, end) index pairs worth marking, merged where they touch: a run of two or more characters, or a character that
+// starts a word (a lone letter in the middle of a word is noise). `contiguous`: every token is written out in the text as it is;
+// `spread`: over how many words the letters of the most scattered token lie (0 when every token is contiguous). An empty query
+// matches everything with score 0.
 export function fuzzy(query, text) {
   const tokens = fold(String(query)).split(/\s+/).filter(Boolean);
   if (!tokens.length) return { score: 0, ranges: [] };
   const hay = fold(String(text));
   const starts = new Set();
   for (let i = 0; i < hay.length; i++) if (i === 0 || WORD_START.has(hay[i - 1])) starts.add(i);
+  const wordOf = [];
+  let word = -1;
+  for (let i = 0; i < hay.length; i++) wordOf.push(starts.has(i) ? ++word : word);
   let score = 0;
+  let spread = 0;
   const hit = new Set();
   for (const token of tokens) {
     const m = bestOf(token, hay, starts);
     if (!m) return null;
     score += m.score;
+    if (!m.run) spread = Math.max(spread, new Set(m.at.map((i) => wordOf[i])).size);
     for (const i of m.at) hit.add(i);
   }
   const ranges = [];
@@ -76,7 +89,7 @@ export function fuzzy(query, text) {
     if (last && last[1] === i) last[1] = i + 1;
     else ranges.push([i, i + 1]);
   }
-  return { score, ranges };
+  return { score, ranges: ranges.filter(([s, e]) => e - s >= 2 || starts.has(s)), contiguous: spread === 0, spread };
 }
 
 const item = (id, type, title, sub, target, extra = {}) => ({ id, type, title, sub, target, keywords: '', ...extra });
@@ -99,7 +112,7 @@ export function buildIndex(state, now, { view = '', filter = '', keysOn = true, 
   out.push(item('action:shader', 'action', shaderOn ? 'Turn the background animation off' : 'Turn the background animation on', '', { kind: 'action', name: 'shader' }, { keywords: 'shader background gpu beams animation motion', icon: 'pulse', right: 'action' }));
   out.push(item('action:help', 'action', 'Keyboard shortcuts', '', { kind: 'action', name: 'help' }, { keywords: 'keys help ?', icon: 'queue', right: 'action' }));
   [['overview', 'Overview', '', 'grid'], ['projects', 'Projects', '1', 'branch'], ['machines', 'Machines', '2', 'desktop'], ['activity', 'Recently finished', '3', 'ok']].forEach(([id, title, key, glyph]) => {
-    out.push(item(`view:${id}`, 'view', title, 'view', { kind: 'view', view: id }, { key, current: view === id, icon: glyph, right: 'view' }));
+    out.push(item(`view:${id}`, 'view', title, 'view', { kind: 'view', view: id }, { key, current: view === id, icon: glyph, iconTone: id === 'projects' ? 'violet' : 'neutral', right: 'view' }));
   });
   for (const [f, title, glyph] of [['running', 'Show running only', 'pulse'], ['attention', 'Show attention', 'warn'], ['', 'Show all', 'grid']]) {
     if (f === filter) continue;
@@ -113,7 +126,7 @@ export function buildIndex(state, now, { view = '', filter = '', keysOn = true, 
     const status = (STATUS[m.paused ? 'paused' : m.status] || STATUS.offline)[1].toLowerCase();
     const sub = [status, jobsText, live && Number.isFinite(hl.cpu?.pct) ? `CPU ${Math.round(hl.cpu.pct)}%` : ''].filter(Boolean).join(' · ');
     const tone = (STATUS[m.paused ? 'paused' : m.status] || STATUS.offline)[0];
-    out.push(item(`machine:${m.id}`, 'machine', m.name || m.id, sub, { kind: 'machine', id: m.id }, { tone, icon: machineIcon(m), right: OS_NAME[m.os] || m.os || 'machine', keywords: `${OS_NAME[m.os] || m.os || ''} ${m.id}`, attention: m.status === 'offline' || m.status === 'degraded' }));
+    out.push(item(`machine:${m.id}`, 'machine', m.name || m.id, sub, { kind: 'machine', id: m.id }, { tone, iconTone: 'neutral', st: machineDot(tone), icon: machineIcon(m), right: OS_NAME[m.os] || m.os || 'machine', keywords: `${OS_NAME[m.os] || m.os || ''} ${m.id}`, attention: m.status === 'offline' || m.status === 'degraded' }));
   }
   for (const g of groupJobs(state)) {
     const sentence = groupSentence(g, now).map((c) => (c.more ? c.verb : `${c.verb}${c.machines.length ? ` on ${c.machines.join(', ')}` : ''}`)).join(' · ');
@@ -126,7 +139,7 @@ export function buildIndex(state, now, { view = '', filter = '', keysOn = true, 
       const where = g.type === 'unassigned' ? '' : name;
       const failedNow = j.state === 'failed' && finishedAge(m, j, now, extra) < FAILED_FRESH_SEC;
       const pct = !stale && (j.state === 'running' || j.state === 'degraded') ? progressOf(j, jobSince(m, now)).pct : null;
-      out.push(item(`job:${r.key}`, 'job', j.label || j.id, [r.machineName, where, jobText(j, extra, stale ? lastSeen(m, now) : '', finishedAge(m, j, now, extra))].filter(Boolean).join(' · '), { kind: 'job', key: r.key }, { tone: stale ? 'gray' : JOB_TONE[j.state] || 'gray', icon: j.state === 'failed' ? 'x' : kindIcon(j.kind), right: pct !== null ? `${pct}%` : stale ? 'last seen' : j.state, keywords: `${j.kind || ''} ${j.project || ''}`, attention: failedNow }));
+      out.push(item(`job:${r.key}`, 'job', j.label || j.id, [r.machineName, where, jobText(j, extra, stale ? lastSeen(m, now) : '', finishedAge(m, j, now, extra))].filter(Boolean).join(' · '), { kind: 'job', key: r.key }, { tone: stale ? 'gray' : JOB_TONE[j.state] || 'gray', iconTone: stale ? 'gray' : j.state === 'queued' ? 'gray' : kindTone(j.kind), st: jobDot(j.state, stale), icon: kindIcon(j.kind), right: pct !== null ? `${pct}%` : stale ? 'last seen' : j.state, keywords: `${j.kind || ''} ${j.project || ''}`, attention: failedNow }));
     }
   }
   return out;
@@ -139,7 +152,7 @@ export function parseQuery(raw) {
   return type ? { type, text: q.slice(1) } : { type: '', text: q };
 }
 
-const rank = (a, b) => b.score - a.score || (TYPE_ORDER[a.item.type] ?? 9) - (TYPE_ORDER[b.item.type] ?? 9) || a.order - b.order;
+const rank = (a, b) => Number(b.contiguous) - Number(a.contiguous) || b.score - a.score || (TYPE_ORDER[a.item.type] ?? 9) - (TYPE_ORDER[b.item.type] ?? 9) || a.order - b.order;
 
 // The results for a query: [{ item, ranges }], at most 50. `ranges` are the matched parts of the title only. Order: score, then
 // type (actions, views, machines, groups, jobs), then index order. An empty query lists attention items, then views, then filters.
@@ -156,9 +169,12 @@ export function search(index, raw, limit = MAX_RESULTS) {
     const m = fuzzy(text, `${i.title} ${i.sub} ${i.keywords}`);
     if (!m) return;
     const ranges = m.ranges.filter(([s]) => s < i.title.length).map(([s, e]) => [s, Math.min(e, i.title.length)]);
-    hits.push({ item: i, ranges, score: m.score, order });
+    hits.push({ item: i, ranges, score: m.score, order, contiguous: m.contiguous, spread: m.spread });
   });
-  return hits.sort(rank).slice(0, limit).map(({ item: i, ranges }) => ({ item: i, ranges }));
+  // Something is written out as typed: a result whose letters are scattered over three words or more is a coincidence ("background
+  // animation off" is not "cargo test"), and goes. With nothing contiguous, the loose matches are all there is.
+  const keep = hits.some((x) => x.contiguous) ? hits.filter((x) => x.contiguous || x.spread < 3) : hits;
+  return keep.sort(rank).slice(0, limit).map(({ item: i, ranges }) => ({ item: i, ranges }));
 }
 
 // The text pieces of a title around its matched ranges: [{ text, mark }]. The dialog builds <mark> elements from them.

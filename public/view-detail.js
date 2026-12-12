@@ -1,7 +1,7 @@
 // The right pane: shows the view of what is selected (a job, a machine, a project group, a config notice) or an empty state. A view
 // is built when the selection changes and then only updated, so what the user is reading (and selecting) stays put.
 
-import { h, setAttr } from './dom.js';
+import { h, setAttr, setData } from './dom.js';
 import { icon } from './icons.js';
 import { mountEmpty } from './view-empty.js';
 import { mountGroup } from './view-group.js';
@@ -19,6 +19,7 @@ export function mount(root, host) {
   root.append(back, slot);
   const FACTORY = { job: () => mountJob(), machine: () => mountMachine(host), group: () => mountGroup(host), notice: () => mountNotice(host), overview: () => mountOverview(host) };
   let current = null; // { key, type, view }
+  let at = -1; // the index in the list of the row the pane shows
 
   return {
     // resolved: from resolveSelection (null: nothing to show); key: identity of the selection; emptyKind: 'machines' | 'selection'.
@@ -26,12 +27,17 @@ export function mount(root, host) {
       if (!resolved) {
         if (current || !slot.firstChild) {
           current = null;
+          at = -1;
           slot.replaceChildren(empty.el);
         }
         empty.show(emptyKind);
         return;
       }
       if (!current || current.key !== key) {
+        // The new pane rises from the side the arrow key came from: moving down the list it rises from below, up from above.
+        const index = Number.isInteger(ctx.rowIndex) ? ctx.rowIndex : -1;
+        setData(root, 'dir', index >= 0 && at >= 0 && index < at ? 'up' : 'down');
+        at = index;
         const view = FACTORY[resolved.type]();
         current = { key, type: resolved.type, view };
         slot.replaceChildren(view.el);

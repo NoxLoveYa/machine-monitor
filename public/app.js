@@ -5,7 +5,8 @@
 
 import { setAttr, setData, setText } from './dom.js';
 import { BEAMS_FRAG, BEAMS_PERIOD_S } from './bg-beams.js';
-import { clockTime } from './format.js';
+import { clockShort } from './format.js';
+import { createHistory } from './history.js';
 import { mountKeys, readKeysOn, saveKeysOn, isTyping } from './keys.js';
 import { buildList, groupSel, resolveSelection, stepRow, VIEW_SECTION } from './list-model.js';
 import { createFeed, groupJobs, mood, normalizeState } from './model.js';
@@ -25,6 +26,7 @@ const STALE_MS = 6000; // no answer for this long: "Reconnecting"
 const PHONE = '(max-width: 900px)'; // the list alone; the detail slides over it
 const NO_STATE = normalizeState({}); // what the palette indexes before the first data: the actions, views and filters
 const MOOD = { ok: 0, warn: 0.5, bad: 1 };
+const BEAMS_ANCHOR = { ax: 0, ay: 0.33 }; // where the beams were drawn for (the window's top centre in the shader's space) until the window is measured
 
 function start() {
   const $ = (id) => document.getElementById(id);
@@ -40,8 +42,20 @@ function start() {
   const search = $('q');
   const announcer = createAnnouncer($('live'), () => document.hidden);
   const phone = typeof matchMedia === 'function' ? matchMedia(PHONE) : { matches: false };
-  const gfx = $('bg') ? startShader($('bg'), BEAMS_FRAG, { uniforms: { mood: 0, energy: 0.3 }, speed: (u) => 1 + u.energy, period: BEAMS_PERIOD_S, on: app.shaderOn }) : null;
+  const past = createHistory(); // the last minutes of every machine's loads (sparklines)
+  const gfx = $('bg') ? startShader($('bg'), BEAMS_FRAG, { uniforms: { mood: 0, energy: 0.3, ...BEAMS_ANCHOR }, speed: (u) => 1 + u.energy, period: BEAMS_PERIOD_S, on: app.shaderOn }) : null;
   if (gfx && /[?&]perf\b/.test(location.search)) mountPerf(gfx);
+
+  // The beams come in from the window's top edge: where that edge is (top centre, in the shader's space: y up, x and y in units of
+  // the viewport height) is handed to the shader, which eases to it. Measured when the page starts, when the window is resized and
+  // when its entrance ends (it slides in from 24px lower), never per render.
+  function anchorBeams() {
+    if (!gfx || typeof win.getBoundingClientRect !== 'function' || !(window.innerHeight > 0)) return;
+    const r = win.getBoundingClientRect();
+    if (!(r.width > 0)) return;
+    gfx.set('ax', Math.round(((r.left + r.width / 2 - window.innerWidth / 2) / window.innerHeight) * 1000) / 1000);
+    gfx.set('ay', Math.round(((window.innerHeight / 2 - r.top) / window.innerHeight) * 1000) / 1000);
+  }
   // The clock of the data: the server's time at the last good poll, moving on with the page. When the server stops answering it stops
   // at the moment "Reconnecting" starts: elapsed times and "… ago" do not keep counting for a machine we cannot hear from.
   const serverNow = (t) => (app.state ? app.state.generatedAt + Math.min(t - app.lastOk, STALE_MS) : t);
@@ -151,7 +165,7 @@ function start() {
     app.silent = false;
     const started = app.started;
     app.started = new Set();
-    setText($('clock'), clockTime(t));
+    setText($('clock'), clockShort(t)); // to the minute: nothing in the bar ticks
     renderConnection(t);
     setData(root, 'keys', app.keysOn ? null : 'off');
     const state = app.state;
@@ -192,10 +206,12 @@ function start() {
     }
     app.rowKey = list.update(built, { key: app.rowKey, sel: app.sel }, { animate, fx, emptyText: app.query ? `Nothing matches “${app.query}”` : app.filter ? 'Nothing in this section' : state.machines.length === 0 ? 'No machines yet' : '' });
     glance.update(built.counts);
-    detail.update(resolved, app.sel, { now, state, counts: built.counts, running: built.running }, state.machines.length === 0 ? 'machines' : 'selection');
+    detail.update(resolved, app.sel, { now, state, counts: built.counts, running: built.running, history: past, rowIndex: built.rows.findIndex((r) => r.key === app.rowKey) }, state.machines.length === 0 ? 'machines' : 'selection');
     banner.update(state);
     setAttr($('openBtn'), 'aria-disabled', resolved ? null : 'true');
-    setText($('fstat'), `${state.machines.length} ${state.machines.length === 1 ? 'machine' : 'machines'} · ${built.counts.running} ${built.counts.running === 1 ? 'job' : 'jobs'} running · updated ${Math.max(0, Math.round((now - state.generatedAt) / 1000))}s ago`);
+    const fleet = `${state.machines.length} ${state.machines.length === 1 ? 'machine' : 'machines'} · ${built.counts.running} ${built.counts.running === 1 ? 'job' : 'jobs'} running`;
+    setText($('fstat'), `${fleet} · updated ${Math.max(0, Math.round((now - state.generatedAt) / 1000))}s ago`);
+    if ($('estat')) setText($('estat'), fleet); // the badge above the window (tall screens): the same facts, none of the ticking
     setData(root, 'mood', mood(state, app.feed.wentOffline, now));
     if (gfx) {
       gfx.set('mood', MOOD[root.dataset.mood] ?? 0);
@@ -216,6 +232,7 @@ function start() {
     }
     app.started = new Set(fresh.filter((e) => e.type === 'started' && !e.seeded && e.jobKey).map((e) => e.jobKey));
     app.state = next;
+    past.record(next);
     app.lastOk = Date.now();
   }
 
@@ -338,6 +355,10 @@ function start() {
   });
 
   mountSpotlight();
+  if (gfx) {
+    window.addEventListener('resize', anchorBeams);
+    win.addEventListener('animationend', (e) => e.target === win && anchorBeams()); // the entrance ended: the window is where it stays
+  }
   setData(root, 'hidden', document.hidden ? '' : null);
   setData(root, 'bg', app.shaderOn ? null : 'off');
   const fromAddress = readHash(location.hash);
@@ -350,6 +371,7 @@ function start() {
     /* no embedded state: the first poll fills the page */
   }
   render();
+  anchorBeams();
   if (!app.state) poll();
   setInterval(poll, POLL_MS);
   setInterval(render, 1000);

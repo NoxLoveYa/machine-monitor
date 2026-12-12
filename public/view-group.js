@@ -1,8 +1,8 @@
 // The detail pane of a project (a worktree of it, a label group or Unassigned): the sentence of what is going on, counts, its jobs
 // across all machines and the last results.
 
-import { h, setHidden, setText, syncList } from './dom.js';
-import { block, setTile, tile } from './detail-parts.js';
+import { h, setData, setHidden, setText, syncList } from './dom.js';
+import { block, headIcon, setTile, tile } from './detail-parts.js';
 import { groupFailures, groupJobRows, groupText, groupTitle } from './list-model.js';
 import { createRow, updateRow } from './list-row.js';
 
@@ -11,13 +11,16 @@ export function mountGroup(host) {
   const title = h('h2');
   const crumbs = h('p', { class: 'crumbs' });
   const pill = h('span', { class: 'pill', 'data-tone': 'violet' }, 'Project');
+  const head = headIcon();
+  head.set('branch', 'violet');
   const tiles = [tile('Running'), tile('Queued'), tile('Failed'), tile('Finished')];
+  const tilesEl = h('div', { class: 'tiles' }, ...tiles.map((t) => t.el));
   const jobs = h('div', { class: 'jl', role: 'list', 'aria-label': 'Jobs' });
   const jobsBlock = block('Jobs', jobs);
   const results = h('div', { class: 'jl', role: 'list', 'aria-label': 'Last results' });
   const resultsBlock = block('Last results', results);
   const empty = h('p', { class: 'muted', text: 'No jobs yet.' });
-  const el = h('div', { class: 'dv' }, h('div', { class: 'd-head' }, h('div', { class: 'hx' }, title, crumbs), pill), h('div', { class: 'tiles' }, ...tiles.map((t) => t.el)), jobsBlock.el, resultsBlock.el, empty);
+  const el = h('div', { class: 'dv' }, h('div', { class: 'd-head' }, head.el, h('div', { class: 'hx' }, title, crumbs), pill), tilesEl, jobsBlock.el, resultsBlock.el, empty);
   const create = () => createRow(host, { inPane: true });
   const refresh = (rowEl, r) => updateRow(rowEl, r, false);
 
@@ -30,11 +33,18 @@ export function mountGroup(host) {
     // Where it runs: the machines that answer and run one of its jobs; the jobs of a machine that does not answer are counted apart.
     const on = [...new Set(g.rows.filter((r) => r.live && (r.job.state === 'running' || r.job.state === 'degraded')).map((r) => r.machineName))].join(', ');
     const sub = [on ? `on ${on}` : '', c.stale ? `${c.stale} not seen (machine not answering)` : ''].filter(Boolean).join(' · ');
-    setTile(tiles[0], String(c.running + c.degraded), '', sub || '-', null);
-    setTile(tiles[1], String(c.queued), '', 'waiting for a slot', null);
-    const failed = groupFailures(g, ctx.now); // the last hour, like the list
-    setTile(tiles[2], String(failed), '', failed ? 'in the last hour · see the last results' : c.failed ? `${c.failed} older` : 'none', null);
-    setTile(tiles[3], String(c.done), '', 'done', null);
+    // A zero is quiet (grey, with no label under it): "0 none" and "0 done" say nothing. Failed and Finished both at zero leave the
+    // row to Running and Queued.
+    const counts = [c.running + c.degraded, c.queued, groupFailures(g, ctx.now), c.done]; // the failed ones of the last hour, like the list
+    const subs = [sub, counts[1] ? 'waiting for a slot' : '', counts[2] ? 'in the last hour · see the last results' : c.failed ? `${c.failed} older` : '', counts[3] ? 'done' : ''];
+    tiles.forEach((t, i) => {
+      setTile(t, String(counts[i]), '', subs[i], null);
+      setData(t.el, 'zero', counts[i] === 0 ? '' : null);
+    });
+    const quiet = counts[2] === 0 && counts[3] === 0 && !c.failed;
+    setHidden(tiles[2].el, quiet);
+    setHidden(tiles[3].el, quiet);
+    setData(tilesEl, 'two', quiet ? '' : null);
     const active = groupJobRows(ctx.state, g, ctx.now, 'active');
     const last = groupJobRows(ctx.state, g, ctx.now, 'results');
     setHidden(jobsBlock.el, active.length === 0);

@@ -1,7 +1,7 @@
 // The left list: sections (a group each, named by its header) of rows, kept in step with the list model (list-model.js) by key, plus
 // the highlight that slides to the selected row. Rows are built once and updated in place; a poll that changes nothing writes nothing.
 
-import { h, setAttr, setData, setText, setVar, syncList } from './dom.js';
+import { h, setAttr, setData, setHidden, setText, setVar, syncList } from './dom.js';
 import { createRow, markRow, updateRow } from './list-row.js';
 
 // root: the #list element (role="listbox"). host: { select(row, event) }. combo (optional): the search field, which controls the list
@@ -31,6 +31,7 @@ export function mount(root, host, combo = null) {
     const { head, count, list } = el.parts;
     setText(head.firstChild, section.title);
     setText(count, String(section.rows.length));
+    setHidden(head, Boolean(section.bare)); // still the name of the group for a screen reader (aria-labelledby reads a hidden node)
     syncList(list, section.rows, (r) => r.key, () => createRow(host), (rowEl, r) => updateRow(rowEl, r, ctx.animate), ctx.animate ? ctx.fx : null);
   }
 
@@ -57,7 +58,7 @@ export function mount(root, host, combo = null) {
       if (cur && !placing) placing = typeof requestAnimationFrame === 'function' ? requestAnimationFrame(place) : (place(), 0);
       setVar(hl, 'opacity', cur ? '1' : '0');
       setData(hl, 'tone', cur ? cur.parts.row.tone : null); // the bar of the selection takes the state colour (a data attribute, not an inline style)
-      empty.hidden = list.rows.length > 0 || !c.emptyText;
+      setHidden(empty, list.rows.length > 0 || !c.emptyText);
       setText(empty, list.rows.length ? '' : c.emptyText || '');
       return cur ? cur.dataset.key : '';
     },

@@ -89,6 +89,21 @@ export const kindTone = (kind) => KIND_TONE[kind] || 'cyan';
 const STATE_TONE = { done: 'green', failed: 'red', queued: 'gray', degraded: 'orange' };
 export const jobTone = (job) => STATE_TONE[job.state] || kindTone(job.kind);
 
+// The corner dot of an icon: the state, never the kind (the tint of the icon says that). A machine's dot follows its status tone, a
+// job's its state ('stale': a job of a machine that does not answer); null: nothing to say.
+export const DOT_OF_TONE = { green: 'ok', orange: 'warn', red: 'bad', gray: 'stale', blue: 'stale' };
+export const machineDot = (tone) => DOT_OF_TONE[tone] || 'stale';
+export const jobDot = (state, stale = false) => (stale ? 'stale' : state === 'failed' ? 'bad' : state === 'degraded' ? 'warn' : null);
+
+// A time span for a card that must not change every second: "<1m", "4m", "1h 05m" (a minute at a time, rounded down).
+export function coarse(sec) {
+  if (!Number.isFinite(sec) || sec < 0) return '';
+  const m = Math.floor(sec / 60);
+  if (m < 1) return '<1m';
+  if (m < 60) return `${m}m`;
+  return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`;
+}
+
 // What a running job of a kind is doing, for a sentence ("building on Desktop"), and its tone.
 export const VERB = {
   build: { verb: 'building', tone: 'blue' },

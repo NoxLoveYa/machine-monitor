@@ -385,7 +385,7 @@ export function progressOf(job, since = 0) {
   const ratio = p.total > 0 && Number.isFinite(p.done) ? Math.max(0, Math.min(1, p.done / p.total)) : null;
   return {
     ratio,
-    pct: ratio === null ? null : Math.floor(ratio * 100),
+    pct: ratio === null ? null : Math.floor(ratio * 100 + 1e-9), // 58/100 * 100 is 57.999…: "57%" for a job at 58 of 100 without the epsilon
     estimate: p.estimate === true,
     label: text(p.label),
     etaSec: Number.isFinite(p.etaSeconds) ? Math.max(0, p.etaSeconds - since) : null,
