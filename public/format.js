@@ -28,6 +28,9 @@ export function bytes(n) {
 // A time of day, "10:47:53" (the user's locale and clock).
 export const clockTime = (ms) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 
+// A time of day without seconds, "10:47".
+export const clockShort = (ms) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+
 // One stat value as text. Unknown kinds were already turned into text by the server; a bad value never throws.
 export function formatStat(s) {
   const v = s.value;
@@ -55,6 +58,30 @@ export function formatCores(cpu, machineCores) {
   if (!(machineCores > 0)) return { short, long: short };
   return { short, long: `${used} of ${machineCores} cores · ${Math.round(cpu / machineCores)}% of the machine` };
 }
+
+// A coarse age for sentences that must not change every second: "just now", "3m ago", "2h ago", "1d ago".
+export function agoShort(sec) {
+  if (!Number.isFinite(sec) || sec < 0) return '';
+  if (sec < 5) return 'just now';
+  if (sec < 60) return `${Math.floor(sec)}s ago`;
+  if (sec < 3600) return `${Math.floor(sec / 60)}m ago`;
+  if (sec < 86400) return `${Math.floor(sec / 3600)}h ago`;
+  return `${Math.floor(sec / 86400)}d ago`;
+}
+
+// The tone of a load meter: red from 90 %, orange from 70 %.
+export const pctTone = (p) => (p >= 90 ? 'red' : p >= 70 ? 'orange' : 'blue');
+
+// A meter ratio for the --p custom property: 0..1 with three decimals ("0.275").
+export const ratioOf = (pct) => String(Math.round(Math.max(0, Math.min(100, Number.isFinite(pct) ? pct : 0)) * 10) / 1000);
+
+// Machine status: [tone, word]; the OS word.
+export const STATUS = { online: ['green', 'Online'], degraded: ['orange', 'Degraded'], offline: ['gray', 'Offline'], paused: ['gray', 'Paused'], connecting: ['blue', 'Connecting'] };
+export const OS_NAME = { windows: 'Windows', macos: 'macOS', linux: 'Linux' };
+
+// "62 °C", "118 W", "118 / 200 W"
+export const degrees = (t) => (Number.isFinite(t) ? `${Math.round(t)} °C` : '');
+export const watts = (w, limit) => (Number.isFinite(w) ? `${Math.round(w)}${Number.isFinite(limit) ? ` / ${Math.round(limit)}` : ''} W` : '');
 
 // What a running job of a kind is doing, for a sentence ("building on Desktop"), and its tone.
 export const VERB = {

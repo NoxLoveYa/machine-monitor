@@ -17,6 +17,12 @@ const FILES = {
   '/dom.js': ['dom.js', 'text/javascript; charset=utf-8'],
   '/rows.js': ['rows.js', 'text/javascript; charset=utf-8'],
   '/model.js': ['model.js', 'text/javascript; charset=utf-8'],
+  '/view-fleet.js': ['view-fleet.js', 'text/javascript; charset=utf-8'],
+  '/view-projects.js': ['view-projects.js', 'text/javascript; charset=utf-8'],
+  '/view-machines.js': ['view-machines.js', 'text/javascript; charset=utf-8'],
+  '/view-activity.js': ['view-activity.js', 'text/javascript; charset=utf-8'],
+  '/view-banner.js': ['view-banner.js', 'text/javascript; charset=utf-8'],
+  '/view-empty.js': ['view-empty.js', 'text/javascript; charset=utf-8'],
 };
 const HEADERS = {
   'Cache-Control': 'no-store',

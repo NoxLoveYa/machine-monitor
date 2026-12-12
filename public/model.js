@@ -45,11 +45,49 @@ export function normalizeState(raw) {
   };
 }
 
+const VENDORS = new Set(['nvidia', 'amd', 'intel', 'apple', 'other']);
+const optional = (v) => (Number.isFinite(v) ? v : null);
+const percent = (v) => (Number.isFinite(v) ? Math.max(0, Math.min(100, v)) : null);
+
+// The GPUs of a machine's `health.gpus`, cleaned: every field but `name` may be missing (null). `memPct` is VRAM in use, null when
+// the total is not known (Apple unified memory reports used only). No `gpus` key, or an empty list: [].
+export function gpusOf(health) {
+  return arr(health?.gpus)
+    .filter((g) => g && typeof g === 'object')
+    .map((g, i) => {
+      const memUsed = optional(g.memUsed);
+      const memTotal = g.memTotal > 0 ? g.memTotal : null;
+      return {
+        name: text(g.name) || `GPU ${i}`,
+        vendor: VENDORS.has(g.vendor) ? g.vendor : 'other',
+        util: percent(g.util),
+        memUsed,
+        memTotal,
+        memPct: memUsed !== null && memTotal !== null ? Math.max(0, Math.min(100, (memUsed / memTotal) * 100)) : null,
+        temp: optional(g.temp),
+        powerW: optional(g.powerW),
+        powerLimitW: optional(g.powerLimitW),
+        encUtil: percent(g.encUtil),
+        decUtil: percent(g.decUtil),
+      };
+    });
+}
+
+// The busiest GPU of the machine for its fleet tile: its name, load (null when it reports none), how many GPUs there are. null when
+// the machine reports no GPU.
+export function gpuSummary(health) {
+  const list = gpusOf(health);
+  if (!list.length) return null;
+  const top = list.reduce((a, g) => ((g.util ?? -1) > (a.util ?? -1) ? g : a), list[0]);
+  return { name: top.name, vendor: top.vendor, util: top.util, memPct: top.memPct, temp: top.temp, count: list.length };
+}
+
 // One summary per machine for the fleet strip, in machine order. `now` (ms) ages the "failed" count between polls.
 export function fleetOf(state, now) {
   const extra = sinceSec(state, now);
   return state.machines.map((m) => {
     const hl = m.health || {};
+    const noData = Object.keys(m.collectorErrors || {});
     const items = m.queues.flatMap((q) => arr(q.items));
     const qRunning = items.filter((i) => i.state === 'running').length;
     const qWaiting = items.filter((i) => i.state !== 'running' && i.state !== 'unknown').length;
@@ -65,6 +103,8 @@ export function fleetOf(state, now) {
       updatedAt: m.updatedAt || 0,
       cpu: Number.isFinite(hl.cpu?.pct) ? hl.cpu.pct : null,
       mem: hl.mem?.total ? (hl.mem.used / hl.mem.total) * 100 : null,
+      gpu: gpuSummary(hl),
+      reason: m.error || (noData.length ? `no data: ${noData.join(', ')}` : ''),
       running: m.jobs.filter((j) => j.state === 'running' || j.state === 'degraded').length,
       failed: m.jobs.filter((j) => j.state === 'failed' && finite(j.finishedAgoSec, 0) + extra < TILE_FAILED_SEC).length,
       queue: queue ? `queue ${queue}` : '',

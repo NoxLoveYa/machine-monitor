@@ -1,59 +1,67 @@
 // The job row and the meter: built once, then updated in place. Machine data is only set as text.
 
 import { h, setText } from './dom.js';
-import { duration, ago, bytes, clockTime, formatStat, formatCores } from './format.js';
+import { duration, ago, bytes, clockTime, formatStat, formatCores, pctTone, ratioOf } from './format.js';
 import { openJobs, fullValues, fullKey, toggleJob } from './url.js';
 
-const KIND_TONE = { build: 'blue', test: 'green', analysis: 'orange' };
+const KIND_TONE = { build: 'blue', test: 'green', analysis: 'violet' };
 // Rows whose state is not "running" show the state in the badge instead of the kind.
 const STATE_BADGE = { done: ['done', 'green'], failed: ['failed', 'red'], queued: ['queued', 'gray'], degraded: ['degraded', 'orange'] };
 const CODE_SHORT = 240;
 
-const pctTone = (p) => (p >= 90 ? 'red' : p >= 70 ? 'orange' : 'blue');
-
+// A load meter: label and value on top, a 6 px track below. The fill is always full width; --p moves it (0..1).
 export function meter(label) {
   const value = h('span', { class: 'meter-value' });
   const fill = h('div', { class: 'fill' });
-  const el = h('div', { class: 'meter' }, h('div', { class: 'meter-top' }, h('span', { class: 'meter-label', text: label }), value), h('div', { class: 'track' }, fill));
-  return { el, value, fill };
+  const name = h('span', { class: 'meter-label', text: label });
+  const el = h('div', { class: 'meter' }, h('div', { class: 'meter-top' }, name, value), h('div', { class: 'track' }, fill));
+  return { el, name, value, fill };
 }
 
 export function setMeter(m, pct, main, small) {
-  const p = Number.isFinite(pct) ? Math.max(0, Math.min(100, pct)) : 0;
-  m.fill.style.width = `${p}%`;
-  m.fill.dataset.tone = pctTone(p);
-  m.fill.style.setProperty('--tone', `var(--${pctTone(p)})`);
+  const sig = `${pct}|${main}|${small}`;
+  if (m.sig === sig) return;
+  m.sig = sig;
+  m.fill.style.setProperty('--p', ratioOf(pct));
+  m.fill.dataset.tone = pctTone(Number.isFinite(pct) ? pct : 0);
   m.value.replaceChildren(document.createTextNode(Number.isFinite(pct) ? main : '—'), ...(small ? [h('small', { text: small })] : []));
 }
 
 let jobSeq = 0;
 
 // A job row: a button (the always visible part) and a region that opens under it. Spans, because a button holds phrasing content only.
+// The machine chip (Projects view) sits inside .job-label, so the head's children keep their places.
 export function createJob() {
   const id = `job-more-${++jobSeq}`;
-  const label = h('span');
+  const title = h('span', { class: 'job-title' });
+  const chip = h('span', { class: 'chip' });
+  chip.hidden = true;
   const progress = h('span', { class: 'job-progress', hidden: true }, h('span', { class: 'job-bar', role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': '100' }, h('i')), h('span', { class: 'job-pct' }), h('span', { class: 'job-caption' }));
   const head = h(
     'button',
     { class: 'job-head', type: 'button', 'aria-expanded': 'false', 'aria-controls': id },
     h('span', { class: 'badge' }),
-    h('span', { class: 'job-main' }, h('span', { class: 'job-label' }, h('i', { class: 'run-dot' }), label), h('span', { class: 'job-sub' })),
-    h('span', { class: 'job-stats' }),
+    h('span', { class: 'job-main' }, h('span', { class: 'job-label' }, h('i', { class: 'run-dot' }), title, chip), h('span', { class: 'job-sub' })),
+    h('span', { class: 'job-stats' }, h('b'), h('span')),
     h('i', { class: 'chev', 'aria-hidden': 'true' }),
     progress,
   );
   const more = h('div', { class: 'job-more', id, role: 'region', inert: true }, h('div', { class: 'job-more-inner' }, h('div', { class: 'job-body' })));
   const el = h('div', { class: 'job' }, head, more);
+  const refresh = () => {
+    if (el.jobData) updateJob(el, el.jobData.job, el.jobData.live, el.dataset.openKey, el.jobData.cores, el.jobData.opts);
+  };
   head.addEventListener('click', () => {
     toggleJob(el.dataset.openKey);
-    if (el.jobData) updateJob(el, el.jobData.job, el.jobData.live, el.dataset.openKey, el.jobData.cores);
+    refresh();
   });
   more.addEventListener('click', (e) => {
     const b = e.target.closest?.('[data-full]');
     if (!b) return;
     const k = fullKey(el.dataset.openKey, b.getAttribute('data-full'));
     if (!fullValues.delete(k)) fullValues.add(k);
-    if (el.jobData) updateJob(el, el.jobData.job, el.jobData.live, el.dataset.openKey, el.jobData.cores);
+    el.built = null;
+    refresh();
   });
   return el;
 }
@@ -67,15 +75,20 @@ function progressParts(p, live) {
   return { ratio, text: ratio === null ? '' : `${p.estimate ? '≈' : ''}${Math.floor(ratio * 100)}%`, caption };
 }
 
-// The facts every row has, then what the collector listed, as [label, text, kind].
+// The facts every row has, then what the collector listed, as [label, text, kind, timed]. `timed` (a function of the seconds since
+// the data was taken) marks a fact that moves between polls.
 function factsOf(j, live, cores) {
   const facts = [];
   if (j.project) facts.push(['Project', j.project, 'text']);
   if (j.state === 'done' || j.state === 'failed') {
-    facts.push([j.state === 'failed' ? 'Failed' : 'Finished', ago((j.finishedAgoSec || 0) + live), 'text']);
+    const since = (l) => ago((j.finishedAgoSec || 0) + l);
+    facts.push([j.state === 'failed' ? 'Failed' : 'Finished', since(live), 'text', since]);
     if (j.durationSec !== undefined) facts.push(['Took', duration(j.durationSec), 'text']);
   } else {
-    if (j.elapsedSec !== undefined) facts.push(['Elapsed', duration(j.elapsedSec + live), 'text']);
+    if (j.elapsedSec !== undefined) {
+      const elapsed = (l) => duration(j.elapsedSec + l);
+      facts.push(['Elapsed', elapsed(live), 'text', elapsed]);
+    }
     if (j.cpu !== undefined) {
       facts.push(['CPU', formatCores(j.cpu, cores).long, 'text']);
       facts.push(['CPU (percent of one core)', `${Math.round(j.cpu)}%`, 'text']);
@@ -93,11 +106,25 @@ function statBlock(key, label, text) {
   return h('div', { class: 'job-block' }, h('div', { class: 'job-block-title', text: label }), h('pre', { class: 'code', text: long && !full ? `${text.slice(0, CODE_SHORT)}…` : text }), long ? h('button', { class: 'link', type: 'button', 'data-full': label, text: full ? 'Show less' : 'Show more' }) : null);
 }
 
+// The open body: its blocks, and the elements whose text moves with the clock ([{ el, fn }]).
 function expandedBody(j, live, key, cores) {
   const facts = factsOf(j, live, cores);
   const plain = facts.filter(([, , kind]) => kind !== 'code');
   const blocks = [];
-  if (plain.length) blocks.push(h('dl', { class: 'facts' }, plain.map(([k, v]) => h('div', { class: 'fact' }, h('dt', { text: k }), h('dd', { text: v })))));
+  const timed = [];
+  if (plain.length) {
+    blocks.push(
+      h(
+        'dl',
+        { class: 'facts' },
+        plain.map(([k, v, , fn]) => {
+          const dd = h('dd', { text: v });
+          if (fn) timed.push({ el: dd, fn });
+          return h('div', { class: 'fact' }, h('dt', { text: k }), dd);
+        }),
+      ),
+    );
+  }
   for (const [k, v] of facts.filter(([, , kind]) => kind === 'code')) blocks.push(statBlock(key, k, v));
   for (const s of j.sections || []) {
     const rows = [...(s.stats || []).map((x) => h('div', { class: 'item' }, h('span', { class: 'l', text: x.label }), h('span', { class: 'r' }, h('b', { text: formatStat(x) })))), ...(s.items || []).map((i) => h('div', { class: 'item' }, h('span', { class: 'l', text: i.label, title: i.label }), h('span', { class: 'r' }, i.value === '' || i.value === undefined ? '' : h('b', { text: formatStat(i) }))))];
@@ -107,32 +134,39 @@ function expandedBody(j, live, key, cores) {
   if (j.history && j.history.length) {
     blocks.push(h('div', { class: 'job-block' }, h('div', { class: 'job-block-title', text: 'History' }), h('div', { class: 'history' }, j.history.map((e) => h('div', {}, h('time', { text: clockTime(e.at) }), e.text)))));
   }
-  return blocks;
+  return { blocks, timed };
 }
 
 // Fills (or refreshes) a row. `live` is the seconds since the data was taken, so counters tick between polls.
-export function updateJob(el, j, live, key, cores) {
+// `opts`: { chip: machine name (Projects view), dim: machine not live, lastSeenSec: seconds since an offline machine's last data }.
+// The open body is rebuilt only when the job (or the cores) changed, when the row was just opened, or after a "Show more" click; a
+// call with the same job and a later `live` only moves the clock text, so a text selection in the body survives.
+export function updateJob(el, j, live, key, cores, opts = {}) {
   const [head, more] = el.children;
   const [badge, main, stats, , progress] = head.children;
+  const [, title, chip] = main.firstChild.children;
   const open = openJobs.has(key);
-  el.jobData = { job: j, live, cores };
+  el.jobData = { job: j, live, cores, opts };
   el.dataset.openKey = key;
   el.dataset.state = j.state;
   el.classList.toggle('open', open);
+  el.classList.toggle('dim', opts.dim === true);
   head.setAttribute('aria-expanded', open ? 'true' : 'false');
   if (open) more.removeAttribute('inert');
   else more.setAttribute('inert', '');
   const [stateText, stateTone] = STATE_BADGE[j.state] || [j.kind, KIND_TONE[j.kind] || 'gray'];
   badge.dataset.tone = stateTone;
   setText(badge, stateText);
-  setText(main.firstChild.lastChild, j.label);
+  setText(title, j.label);
+  chip.hidden = !opts.chip;
+  setText(chip, opts.chip || '');
   const p = j.progress;
   const { ratio, text, caption: captionText } = progressParts(p, live);
   const [bar, pct, caption] = progress.children;
   progress.hidden = !p;
   if (p) {
     bar.hidden = ratio === null;
-    bar.firstChild.style.width = `${ratio === null ? 0 : Math.round(ratio * 1000) / 10}%`;
+    bar.firstChild.style.setProperty('--p', String(ratio === null ? 0 : Math.round(ratio * 1000) / 1000));
     if (ratio !== null) bar.setAttribute('aria-valuenow', String(Math.floor(ratio * 100)));
     if (p.estimate) progress.setAttribute('data-estimate', '');
     else progress.removeAttribute('data-estimate');
@@ -140,21 +174,39 @@ export function updateJob(el, j, live, key, cores) {
     setText(caption, captionText);
   }
   const quiet = j.state === 'running' && j.quietSec > 120 ? `log quiet ${duration(j.quietSec + live)}` : '';
-  const sub = [j.project, j.children ? `${j.children} child ${j.children === 1 ? 'process' : 'processes'}` : '', j.summary, j.detail, quiet].filter(Boolean).join(' · ');
+  const sub = [opts.chip ? '' : j.project, j.children ? `${j.children} child ${j.children === 1 ? 'process' : 'processes'}` : '', j.summary, j.detail, quiet].filter(Boolean).join(' · ');
   setText(main.children[1], sub);
   main.children[1].title = sub;
-  const lines = [];
+  const [first, second] = stats.children;
+  let a = '';
+  let b = '';
   if (j.state === 'done' || j.state === 'failed') {
-    lines.push(h('b', { text: `${j.state} ${ago((j.finishedAgoSec || 0) + live)}` }));
-    if (j.durationSec !== undefined) lines.push(h('span', { text: `${j.state === 'failed' ? 'after' : 'took'} ${duration(j.durationSec)}` }));
+    a = `${j.state} ${ago((j.finishedAgoSec || 0) + live)}`;
+    if (j.durationSec !== undefined) b = `${j.state === 'failed' ? 'after' : 'took'} ${duration(j.durationSec)}`;
   } else if (j.state === 'queued') {
-    lines.push(h('b', { text: 'waiting' }));
+    a = 'waiting';
   } else {
-    if (j.elapsedSec !== undefined) lines.push(h('b', { text: duration(j.elapsedSec + live) }));
-    const bits = [j.cpu !== undefined ? formatCores(j.cpu).short : '', j.rssBytes ? bytes(j.rssBytes) : ''].filter(Boolean).join(' · ');
-    if (bits) lines.push(h('span', { text: bits }));
+    if (j.elapsedSec !== undefined) a = duration(j.elapsedSec + live);
+    b = [j.cpu !== undefined ? formatCores(j.cpu).short : '', j.rssBytes ? bytes(j.rssBytes) : ''].filter(Boolean).join(' · ');
   }
-  stats.replaceChildren(...lines);
+  if (Number.isFinite(opts.lastSeenSec) && j.state !== 'done' && j.state !== 'failed') b = `last seen ${ago(opts.lastSeenSec)}`;
+  setText(first, a);
+  first.hidden = !a;
+  setText(second, b);
+  second.hidden = !b;
   // The body is only built while it is open: a closed row costs nothing.
-  more.firstChild.firstChild.replaceChildren(...(open ? expandedBody(j, live, key, cores) : []));
+  const body = more.firstChild.firstChild;
+  if (!open) {
+    if (el.built) body.replaceChildren();
+    el.built = null;
+    return;
+  }
+  const sig = `${cores}\0${JSON.stringify(j)}`;
+  if (!el.built || el.built.sig !== sig) {
+    const { blocks, timed } = expandedBody(j, live, key, cores);
+    body.replaceChildren(...blocks);
+    el.built = { sig, timed };
+  } else {
+    for (const t of el.built.timed) setText(t.el, t.fn(live));
+  }
 }

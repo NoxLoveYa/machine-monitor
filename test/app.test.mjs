@@ -44,7 +44,7 @@ test('formatStat: every kind as text, a bad value never throws', () => {
 class Node_ {
   constructor(tag) {
     Object.assign(this, { tag, children: [], attrs: {}, dataset: {}, listeners: {}, parent: null, hidden: false, title: '', own: '' });
-    this.style = { width: '', setProperty() {} };
+    this.style = { props: {}, setProperty: (name, value) => { this.style.props[name] = String(value); } };
     this.classes = new Set();
     this.classList = { toggle: (c, on) => (on ? this.classes.add(c) : this.classes.delete(c)), contains: (c) => this.classes.has(c) };
   }
@@ -160,7 +160,7 @@ test('a job row from any collector: a bar, a state badge, and a region that open
   // the bar: 40 of 200, drawn as an estimate
   const progress = head.children[4];
   assert.equal(progress.hidden, false);
-  assert.equal(progress.firstChild.firstChild.style.width, '20%');
+  assert.equal(progress.firstChild.firstChild.style.props['--p'], '0.2');
   assert.equal(progress.attrs['data-estimate'], '');
   assert.equal(progress.children[1].textContent, '≈20%');
   assert.equal(progress.children[2].textContent, 'copying 41 of 200 · estimate · ~5m 00s left');
@@ -188,7 +188,7 @@ test('a job row from any collector: a bar, a state badge, and a region that open
   assert.equal(row.classes.has('open'), true);
   assert.equal(head.attrs['aria-expanded'], 'true');
   assert.equal(body.all((n) => n.tag === 'dd').map((n) => n.textContent).join('|'), 'album|1m 37s|0.4 of 8 cores · 4% of the machine|35%|150 MB|55');
-  assert.equal(progress.firstChild.firstChild.style.width, '27.5%');
+  assert.equal(progress.firstChild.firstChild.style.props['--p'], '0.275');
   assert.equal(progress.children[1].textContent, '27%', 'not an estimate when the collector does not say so');
   assert.equal('data-estimate' in progress.attrs, false);
 
@@ -203,6 +203,51 @@ test('a job row from any collector: a bar, a state badge, and a region that open
   assert.equal(again.classes.has('open'), false);
   assert.equal(again.children[0].attrs['aria-expanded'], 'false');
   assert.equal(again.children[1].firstChild.firstChild.children.length, 0);
+});
+
+test('an open row is not rebuilt for the same data: a later clock only moves the time text, the body nodes stay', () => {
+  installFakeDocument();
+  openJobs.clear();
+  fullValues.clear();
+  const key = jobKey('desk', 'sync-1');
+  const row = createJob();
+  toggleJob(key);
+  const j = job();
+  updateJob(row, j, 0, key, 8);
+  const body = row.children[1].firstChild.firstChild;
+  const pre = body.all((n) => n.tag === 'pre')[0];
+  const dd = () => body.all((n) => n.tag === 'dd').map((n) => n.textContent);
+  assert.equal(dd()[1], '1m 30s');
+  updateJob(row, j, 10, key, 8); // the tick: same job object, ten seconds later
+  assert.equal(body.all((n) => n.tag === 'pre')[0], pre, 'same node: a text selection in the body survives');
+  assert.equal(dd()[1], '1m 40s', 'Elapsed moved');
+  updateJob(row, job(), 12, key, 8); // a poll with identical data: still no rebuild
+  assert.equal(body.all((n) => n.tag === 'pre')[0], pre);
+  assert.equal(dd()[1], '1m 42s');
+  updateJob(row, job({ elapsedSec: 95 }), 0, key, 8); // new data: rebuilt
+  assert.notEqual(body.all((n) => n.tag === 'pre')[0], pre);
+  assert.equal(dd()[1], '1m 35s');
+  openJobs.clear();
+});
+
+test('the machine chip sits inside the label, an offline machine dims the row and says when it was last seen', () => {
+  installFakeDocument();
+  openJobs.clear();
+  const row = createJob();
+  updateJob(row, job({ project: 'album' }), 0, 'k', 8, { chip: 'Desktop', dim: true, lastSeenSec: 245 });
+  const [head] = row.children;
+  const label = head.children[1].firstChild;
+  assert.equal(label.children.length, 3, 'dot, title, chip');
+  assert.equal(label.children[1].textContent, 'Photo sync');
+  assert.equal(label.children[2].textContent, 'Desktop');
+  assert.equal(label.children[2].hidden, false);
+  assert.equal(head.children.length, 5, 'the chip does not add a child to the head');
+  assert.equal(row.classes.has('dim'), true);
+  assert.equal(head.children[1].children[1].textContent.includes('album'), false, 'the group already says the project');
+  assert.equal(head.children[2].children[1].textContent, 'last seen 4m 05s ago');
+  updateJob(row, job(), 0, 'k', 8);
+  assert.equal(label.children[2].hidden, true, 'no chip in the Machines view');
+  assert.equal(row.classes.has('dim'), false);
 });
 
 test('"Show more" on a long command toggles it and survives a poll', () => {

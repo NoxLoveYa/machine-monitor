@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { normalizeState, fleetOf, groupJobs, groupSentence, diffSnapshots, seedEvents, mood, pickBeams, matchesFilter } from '../public/model.js';
+import { normalizeState, fleetOf, gpusOf, gpuSummary, groupJobs, groupSentence, diffSnapshots, seedEvents, mood, pickBeams, matchesFilter } from '../public/model.js';
 import { hashWith, readHash } from '../public/url.js';
+import { agoShort, ratioOf, pctTone, degrees, watts } from '../public/format.js';
 
 const T = 1_700_000_000_000;
 
@@ -277,6 +278,51 @@ test('fleetOf: one summary per machine, with running, failed and queue counts', 
   assert.deepEqual([d.name, d.live, d.cpu, d.mem, d.running, d.failed, d.queue, d.power.percent], ['Desktop', true, 62, 40, 2, 1, 'queue 1 running · 2 waiting', 54]);
   assert.deepEqual([m.live, m.paused, m.cpu, m.mem, m.queue], [false, true, null, null, '']);
   assert.equal(fleetOf(s, T + 900_000)[0].failed, 0, 'a failure older than 15 minutes is not counted');
+});
+
+// Invented GPU data in the shape of the gpu collector: every field but `name` may be missing.
+const GPUS = [
+  { name: 'NVIDIA GeForce RTX 4070', vendor: 'nvidia', util: 47, memUsed: 6 * 1024 ** 3, memTotal: 12 * 1024 ** 3, temp: 62, powerW: 118, powerLimitW: 200, encUtil: 12, decUtil: 0 },
+  { name: 'Intel UHD Graphics', vendor: 'intel', util: 5 },
+];
+
+test('gpusOf: cleaned GPUs with VRAM percent; a missing key, a bad entry or a missing total is handled', () => {
+  const [a, b] = gpusOf({ gpus: GPUS });
+  assert.deepEqual([a.name, a.vendor, a.util, a.memPct, a.temp, a.powerW, a.powerLimitW, a.encUtil, a.decUtil], ['NVIDIA GeForce RTX 4070', 'nvidia', 47, 50, 62, 118, 200, 12, 0]);
+  assert.deepEqual([b.memUsed, b.memTotal, b.memPct, b.temp, b.powerW, b.encUtil], [null, null, null, null, null, null], 'absent fields are null');
+  assert.deepEqual(gpusOf({}), []);
+  assert.deepEqual(gpusOf(undefined), []);
+  assert.deepEqual(gpusOf({ gpus: 'nope' }), []);
+  const unnamed = gpusOf({ gpus: [null, {}, 7] });
+  assert.equal(unnamed.length, 1, 'only objects count');
+  assert.equal(unnamed[0].name, 'GPU 0', 'an unnamed GPU gets a name');
+  const [m] = gpusOf({ gpus: [{ name: 'Apple M2', vendor: 'apple', util: 130, memUsed: 8 * 1024 ** 3, memTotal: 0 }] });
+  assert.deepEqual([m.util, m.memTotal, m.memPct, m.memUsed], [100, null, null, 8 * 1024 ** 3], 'unified memory: used only, no total, no percent; load is clamped');
+  assert.equal(gpusOf({ gpus: [{ name: 'x', vendor: 'matrox' }] })[0].vendor, 'other');
+});
+
+test('gpuSummary and fleetOf: the busiest GPU feeds the fleet tile, and a machine without GPU data has none', () => {
+  assert.deepEqual(gpuSummary({ gpus: GPUS }), { name: 'NVIDIA GeForce RTX 4070', vendor: 'nvidia', util: 47, memPct: 50, temp: 62, count: 2 });
+  assert.equal(gpuSummary({ gpus: [GPUS[1], { name: 'Big', util: 90 }] }).name, 'Big');
+  assert.equal(gpuSummary({ gpus: [{ name: 'Idle', vendor: 'amd' }] }).util, null, 'a GPU that reports no load');
+  assert.equal(gpuSummary({}), null);
+  const s = snap([machine('desktop', 'Desktop', [], { health: { cpu: { pct: 10 }, gpus: GPUS } }), machine('mac', 'Mac', [], { health: { cpu: { pct: 10 } } })]);
+  const [d, m] = fleetOf(s, T);
+  assert.equal(d.gpu.util, 47);
+  assert.equal(d.gpu.count, 2);
+  assert.equal(m.gpu, null);
+});
+
+test('fleetOf: the reason line of a degraded machine comes from the error or the collectors that failed', () => {
+  const s = snap([machine('a', 'A', [], { status: 'degraded', error: 'timed out after 8s' }), machine('b', 'B', [], { status: 'degraded', collectorErrors: { health: 'x', top: 'y' } }), machine('c', 'C')]);
+  assert.deepEqual(fleetOf(s, T).map((f) => f.reason), ['timed out after 8s', 'no data: health, top', '']);
+});
+
+test('format: coarse ages, meter ratios, tones, units', () => {
+  assert.deepEqual([agoShort(2), agoShort(30), agoShort(180), agoShort(7300), agoShort(200000), agoShort(-1)], ['just now', '30s ago', '3m ago', '2h ago', '2d ago', '']);
+  assert.deepEqual([ratioOf(20), ratioOf(27.5), ratioOf(150), ratioOf(NaN), ratioOf(-4)], ['0.2', '0.275', '1', '0', '0']);
+  assert.deepEqual([pctTone(10), pctTone(70), pctTone(90)], ['blue', 'orange', 'red']);
+  assert.deepEqual([degrees(61.6), degrees(undefined), watts(118.4, 200), watts(80), watts(null)], ['62 °C', '', '118 / 200 W', '80 W', '']);
 });
 
 test('hashWith: sets page settings, keeps the rest, an empty value removes', () => {

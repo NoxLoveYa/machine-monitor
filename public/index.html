@@ -4,21 +4,49 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
-  <meta name="theme-color" content="#050507">
+  <meta name="theme-color" content="#030014">
   <title>Machine Monitor</title>
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-  <header class="bar">
-    <div class="bar-title">Machine Monitor</div>
-    <time class="clock" id="clock" aria-label="Current time"></time>
-    <div class="conn" id="conn" data-state="connecting"><span class="dot"></span><span id="conn-text">Connecting</span></div>
-  </header>
-  <main>
-    <section id="machines" class="machines" aria-label="Machines"></section>
-    <section id="queues" class="queues" aria-label="Queues"></section>
-    <p id="empty" class="empty" hidden>No machines configured.</p>
-  </main>
+  <div class="sky" aria-hidden="true"><i class="ok"></i><i class="warn"></i><i class="bad"></i></div>
+  <div class="wrap">
+    <header class="bar">
+      <span class="title">Machine Monitor</span>
+      <!-- the command palette button: shown by the palette module -->
+      <button class="search" id="search" type="button" hidden aria-label="Search machines, projects and jobs"><span class="glass-i" aria-hidden="true"></span><span class="grow">Search machines, projects, jobs</span><span class="kbd">Ctrl K</span></button>
+      <span class="spacer"></span>
+      <details class="warns" id="warns" hidden></details>
+      <div class="pill conn" id="conn" data-state="connecting"><span class="dot"></span><span id="conn-text">Connecting</span></div>
+      <time class="clock" id="clock" aria-label="Current time"></time>
+    </header>
+    <div class="banner card" id="banner" role="alert" hidden></div>
+    <section class="fleet" id="fleet" aria-label="Machines"></section>
+    <div id="empty"></div>
+    <div id="content">
+      <div class="tabsrow">
+        <div class="seg" role="tablist" aria-label="Views" id="tabs">
+          <button type="button" role="tab" id="tab-projects" data-view="projects" aria-controls="view-projects" aria-selected="false" tabindex="-1">Projects</button>
+          <button type="button" role="tab" id="tab-machines" data-view="machines" aria-controls="view-machines" aria-selected="false" tabindex="-1">Machines</button>
+          <button type="button" role="tab" id="tab-activity" data-view="activity" aria-controls="view-activity" aria-selected="false" tabindex="-1">Activity</button>
+        </div>
+        <div class="seg small" role="group" aria-label="Filter" id="filters">
+          <button type="button" data-filter="" aria-pressed="true">All</button>
+          <button type="button" data-filter="running" aria-pressed="false">Running</button>
+          <button type="button" data-filter="attention" aria-pressed="false">Attention</button>
+        </div>
+      </div>
+      <div class="layout">
+        <main>
+          <section id="view-projects" role="tabpanel" aria-labelledby="tab-projects" hidden></section>
+          <section id="view-machines" role="tabpanel" aria-labelledby="tab-machines" hidden></section>
+          <section id="view-activity" class="card feed" role="tabpanel" aria-labelledby="tab-activity" hidden></section>
+        </main>
+        <aside class="rail card feed" id="rail" aria-label="Activity"></aside>
+      </div>
+    </div>
+    <div class="sr-only" id="live" aria-live="polite"></div>
+  </div>
   <!--boot-->
   <script type="module" src="/app.js"></script>
 </body>
