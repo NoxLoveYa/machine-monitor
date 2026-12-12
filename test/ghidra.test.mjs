@@ -252,6 +252,9 @@ test('stopped: a run the user stopped is neutral, not failed; other failures sta
   assert.deepEqual([last.state, last.detail], ['stopped', 'stopped by user; not retrying']);
   assert.equal(state('2026-01-02 09:31:41Z failed after 2 attempt(s): stopped by user; not retrying').state, 'stopped');
   assert.equal(state('2026-01-02 09:31:41Z failed after 2 attempt(s): exit 1 OutOfMemoryError; not retrying').state, 'failed');
+  // the before-start line (no attempt ran) is stopped too, whatever the previous run's log marks say
+  const before = state('2026-01-02 09:31:41Z stopped by user before the analysis started; not retrying', 'ERROR (GTimerTask) java.lang.OutOfMemoryError: Java heap space');
+  assert.deepEqual([before.state, before.detail], ['stopped', 'stopped by user before the analysis started; not retrying']);
   assert.equal(normalizeResult({ jobs: [first] }).jobs[0].state, 'stopped', 'normalization keeps the state');
   assert.equal(jobsOf(one('x', 50, `##progress\n>2026-01-02 09:31:41Z failed after 1 attempt(s): stopped by user; not retrying`), { keepFinishedHours: 0 }).length, 0, 'kept like done and failed: keepFinishedHours applies');
 });

@@ -188,9 +188,10 @@ export function lastInfo(lines) {
 }
 
 // "<time>Z done in 0.3 min: 1582 functions, 79501 instructions" / "<time>Z running 0.1 min, java 0.5 GB RAM, ..." /
-// "<time>Z failed after 40 min: exit 1 OutOfMemoryError" / "<time>Z analyze <file> as '<project>', heap 19G, ..."
+// "<time>Z failed after 40 min: exit 1 OutOfMemoryError" / "<time>Z analyze <file> as '<project>', heap 19G, ..." /
+// "<time>Z stopped by user before the analysis started; not retrying" (no attempt ran: its own line, state "stopped")
 export function parseProgress(line) {
-  const m = /^\S+ \S+Z\s+(done|running|failed|analyze)\b\s*(.*)$/.exec(line || '');
+  const m = /^\S+ \S+Z\s+(done|running|failed|analyze|stopped)\b\s*(.*)$/.exec(line || '');
   if (!m) return null;
   return { state: m[1], text: m[2].replace(/;?\s*log:.*$/, '').trim() };
 }
@@ -270,6 +271,10 @@ const STOPPED = /\bstopped by user\b/;
 function outcome(proj, prog) {
   const hard = hardFailure(proj.marks);
   const logSpan = spanSec(proj.first, [...proj.lines].reverse().find((l) => logSeconds(l) !== null));
+  // the before-start line decides at once: the marks are the previous run's, not this one's
+  if (prog && prog.state === 'stopped') {
+    return { state: 'stopped', detail: `stopped ${prog.text}`.slice(0, 100), durationSec: spanSec(proj.progressFirst, proj.progress) ?? logSpan };
+  }
   if (prog && prog.state === 'failed' && STOPPED.test(prog.text)) {
     return { state: 'stopped', detail: reasonFromText(prog.text), durationSec: statedSec(prog.text) ?? spanSec(proj.progressFirst, proj.progress) ?? logSpan };
   }
