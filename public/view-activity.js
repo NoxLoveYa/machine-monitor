@@ -78,12 +78,14 @@ export function mount(root, { rail = false } = {}) {
   const noMatch = h('p', { class: 'ev-empty', hidden: true });
   root.append(list, empty, noMatch);
   let filter = 'all';
+  let filterChanged = false;
   let ctx = null;
   const items = new Map();
   filters.addEventListener('click', (e) => {
     const b = e.target.closest?.('[data-filter]');
     if (!b) return;
     filter = b.getAttribute('data-filter');
+    filterChanged = true;
     if (ctx) api.update(api.model, ctx);
   });
   const api = {
@@ -91,6 +93,7 @@ export function mount(root, { rail = false } = {}) {
     update(model, c) {
       ctx = c;
       api.model = model;
+      const animate = Boolean(c.animate && c.fx) && !filterChanged; // a new filter redraws the list: nothing slides in
       const live = model.events.filter((e) => matchesEventFilter(filter, e));
       const seeded = model.seeded.filter((e) => matchesEventFilter(filter, e));
       setText(title.lastChild, model.openedAt ? `since ${hm(model.openedAt)}` : '');
@@ -126,6 +129,7 @@ export function mount(root, { rail = false } = {}) {
           if (r.day || r.opened) return h('div', { class: r.day ? 'day' : 'sep' });
           const ev = createEvent(r, () => ctx);
           items.set(r.id, ev);
+          ev.el.fresh = !r.seeded; // only an event that happened while the page was open slides in
           return ev.el;
         },
         (el, r) => {
@@ -142,7 +146,9 @@ export function mount(root, { rail = false } = {}) {
             setHidden(ev.sub, !r.group);
           }
         },
+        animate ? { exit: c.fx.exit, enter: (el) => el.fresh && c.fx.enter(el) } : null,
       );
+      filterChanged = false;
       const ids = new Set(rows.map((r) => r.id));
       for (const id of [...items.keys()]) if (!ids.has(id)) items.delete(id);
     },

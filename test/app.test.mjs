@@ -429,13 +429,13 @@ class Page_ extends Node_ {
   }
 }
 
-const IDS = ['search', 'warns', 'conn', 'conn-text', 'clock', 'banner', 'fleet', 'empty', 'content', 'tabs', 'filters', 'view-projects', 'view-machines', 'view-activity', 'rail', 'live'];
+const IDS = ['palette', 'search', 'warns', 'conn', 'conn-text', 'clock', 'banner', 'fleet', 'empty', 'content', 'tabs', 'filters', 'view-projects', 'view-machines', 'view-activity', 'rail', 'live'];
 
 test('start-up: app.js boots from the embedded state without throwing, polls and ticks the clock', async () => {
   const saved = Object.fromEntries(['document', 'location', 'history', 'window', 'setInterval'].map((k) => [k, globalThis[k]]));
   const intervals = [];
   const els = new Map(IDS.map((id) => [id, new Page_('div')]));
-  const boot = { textContent: JSON.stringify({ generatedAt: Date.now(), machines: demoState(Date.now() - 5000) }) };
+  const boot = { textContent: JSON.stringify({ generatedAt: Date.now(), ...demoState(Date.now() - 5000) }) };
   Object.assign(globalThis, {
     document: {
       createElement: (tag) => new Page_(tag),
@@ -458,6 +458,7 @@ test('start-up: app.js boots from the embedded state without throwing, polls and
     assert.ok(els.get('clock').textContent.length > 0, 'the clock shows a time');
     assert.equal(els.get('conn').dataset.state, 'live', 'the embedded state counts as an answer');
     assert.ok(els.get('fleet').children.length > 0, 'the fleet strip is drawn from the embedded state');
+    assert.equal(globalThis.document.documentElement.dataset.view, 'projects', 'the demo has a project: Projects is the default tab');
     assert.doesNotThrow(() => intervals.find((i) => i.ms === 1000).fn(), 'a clock tick renders again');
   } finally {
     for (const [k, v] of Object.entries(saved)) {
@@ -500,6 +501,36 @@ test('syncList: a key that repeats gets its own element, and a second identical 
     sync([{ id: 'a', text: '1' }, { id: 'b', text: '3' }]); // the repeats go away
     assert.deepEqual(parent.children.map((c) => c.dataset.key), ['a', 'b']);
     assert.equal(parent.children[0], before[0]);
+  } finally {
+    dropDocument();
+  }
+});
+
+test('syncList with fx: a new element is handed to enter, a removed one to exit and ignored until it is gone, order stays right', () => {
+  installPageDocument();
+  try {
+    const parent = new Page_('div');
+    const entered = [];
+    const exiting = [];
+    // exit() as motion.js does it: out of the key map at once, still in the DOM
+    const fx = { enter: (el) => entered.push(el.own), exit: (el) => { delete el.dataset.key; el.dataset.exit = ''; exiting.push(el); } };
+    const sync = (ids) => syncList(parent, ids, (i) => i, () => new Page_('div'), (el, i) => { el.own = i; }, fx);
+    sync(['a', 'b', 'c']);
+    assert.deepEqual(entered, ['a', 'b', 'c']);
+    sync(['a', 'c']);
+    assert.equal(exiting.length, 1);
+    assert.equal(exiting[0].own, 'b');
+    assert.equal(parent.children.includes(exiting[0]), true, 'it stays in the DOM until its exit ends');
+    sync(['c', 'b', 'a']); // b comes back while the old b fades: a new element, the faded one is not reused
+    assert.deepEqual(entered, ['a', 'b', 'c', 'b']);
+    const live = parent.children.filter((c) => !('exit' in c.dataset));
+    assert.deepEqual(live.map((c) => c.own), ['c', 'b', 'a']);
+    assert.notEqual(live[1], exiting[0]);
+    const moves = countMoves(parent);
+    sync(['c', 'b', 'a']);
+    assert.equal(moves.inserts, 0, 'an identical sync moves nothing, whatever fades in between');
+    exiting[0].remove();
+    assert.deepEqual(parent.children.map((c) => c.own), ['c', 'b', 'a']);
   } finally {
     dropDocument();
   }

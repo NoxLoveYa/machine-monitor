@@ -24,6 +24,11 @@ const FILES = {
   '/view-banner.js': ['view-banner.js', 'text/javascript; charset=utf-8'],
   '/view-empty.js': ['view-empty.js', 'text/javascript; charset=utf-8'],
   '/announce.js': ['announce.js', 'text/javascript; charset=utf-8'],
+  '/motion.js': ['motion.js', 'text/javascript; charset=utf-8'],
+  '/beams.js': ['beams.js', 'text/javascript; charset=utf-8'],
+  '/palette.js': ['palette.js', 'text/javascript; charset=utf-8'],
+  '/palette-ui.js': ['palette-ui.js', 'text/javascript; charset=utf-8'],
+  '/keys.js': ['keys.js', 'text/javascript; charset=utf-8'],
 };
 const HEADERS = {
   'Cache-Control': 'no-store',

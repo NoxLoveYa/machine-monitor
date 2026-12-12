@@ -2,6 +2,7 @@
 
 import { h, setText, setAttr, setData, setHidden, syncList } from './dom.js';
 import { duration, agoShort, pctTone, ratioOf, STATUS, OS_NAME } from './format.js';
+import { flash, tween } from './motion.js';
 
 // One bar row of a tile: label, 4 px bar (--p moves the fill), percent. `display: contents` in CSS lets the three cells share the grid.
 function barRow(label) {
@@ -11,11 +12,11 @@ function barRow(label) {
   return { el, fill, value };
 }
 
-function setBar(row, pct) {
+function setBar(row, pct, animate) {
   const known = Number.isFinite(pct);
   row.fill.style.setProperty('--p', ratioOf(pct));
   setData(row.fill, 'tone', pctTone(known ? pct : 0));
-  setText(row.value, known ? `${Math.round(pct)}%` : '—');
+  tween(row.value, known ? Math.round(pct) : NaN, (n) => (Number.isFinite(n) ? `${n}%` : '—'), animate);
 }
 
 function createTile() {
@@ -73,9 +74,13 @@ function labelOf(f, now) {
   return parts.join(', ');
 }
 
-function updateTile(t, f, now) {
+function updateTile(t, f, now, animate) {
   const status = f.paused ? 'paused' : f.status;
   const [tone] = STATUS[status] || STATUS.offline;
+  // A change of state, running count or failed count: the tile glows once (never on the first draw).
+  const sig = `${status}|${f.running}|${f.failed}`;
+  if (animate && t.sig !== undefined && t.sig !== sig) flash(t.root, 'tile');
+  t.sig = sig;
   setData(t.root, 'status', status);
   setData(t.dot, 'tone', tone);
   setText(t.name, f.name);
@@ -84,21 +89,21 @@ function updateTile(t, f, now) {
   setHidden(t.bars, !showBars);
   setData(t.bars, 'dim', f.live ? '' : '1');
   if (showBars) {
-    setBar(t.cpu, f.cpu ?? NaN);
-    setBar(t.mem, f.mem ?? NaN);
+    setBar(t.cpu, f.cpu ?? NaN, animate);
+    setBar(t.mem, f.mem ?? NaN, animate);
     const g = f.gpu && f.gpu.util !== null ? f.gpu : null;
     setHidden(t.gpu.el, !g);
     if (g) {
-      setBar(t.gpu, g.util);
+      setBar(t.gpu, g.util, animate);
       // The busiest GPU's name as a tooltip on the row (the title is read up the tree from each cell).
       setAttr(t.gpu.el, 'title', f.gpu.count > 1 ? `${g.name} (busiest of ${f.gpu.count} GPUs)` : g.name);
     }
   }
   const running = f.live && f.running > 0;
   setHidden(t.run, !running);
-  setText(t.run, `${f.running} running`);
+  tween(t.run, f.running, (n) => `${n} running`, animate);
   setHidden(t.bad, !(f.live && f.failed > 0));
-  setText(t.bad, `${f.failed} failed`);
+  tween(t.bad, f.failed, (n) => `${n} failed`, animate);
   setHidden(t.queue, !(f.live && f.queue));
   setText(t.queue, f.queue);
   const why = whyText(f, now);
@@ -144,7 +149,8 @@ export function mount(root) {
           tiles.set(f.id, t);
           return t.root;
         },
-        (el, f) => updateTile(tiles.get(f.id), f, c.now),
+        (el, f) => updateTile(tiles.get(f.id), f, c.now, c.animate),
+        c.fx,
       );
       for (const id of [...tiles.keys()]) if (!model.fleet.some((f) => f.id === id)) tiles.delete(id);
     },

@@ -89,6 +89,13 @@ export function toggleJob(key, now = Date.now()) {
   return openJobs.has(key);
 }
 
+// "Close all open rows": forgets every open row and long value, and clears them from the address.
+export function closeAllJobs() {
+  openJobs.clear();
+  fullValues.clear();
+  writeHash();
+}
+
 // Called after each render with the keys that are on the page: they stay open; a row gone for 5 minutes is forgotten.
 export function settleOpen(seen, now = Date.now()) {
   let forgot = false;

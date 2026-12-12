@@ -3,8 +3,13 @@
 
 import { setText, setAttr, setData, setHidden, ring } from './dom.js';
 import { clockTime } from './format.js';
-import { openJobs, jobKey, hashWith, readHash, toggleJob, settleOpen, openFromHash } from './url.js';
+import { openJobs, jobKey, hashWith, readHash, toggleJob, settleOpen, openFromHash, closeAllJobs } from './url.js';
 import { normalizeState, fleetOf, groupJobs, createFeed, seedEvents, mood, matchesFilter } from './model.js';
+import { fade, fx, reduced, rowFx } from './motion.js';
+import { freshMachines, mountBeams } from './beams.js';
+import { mountKeys, readKeysOn, saveKeysOn, stepIndex } from './keys.js';
+import { buildIndex } from './palette.js';
+import { mountPalette } from './palette-ui.js';
 import { mount as mountFleet } from './view-fleet.js';
 import { mount as mountProjects } from './view-projects.js';
 import { mount as mountMachines } from './view-machines.js';
@@ -27,7 +32,8 @@ function start() {
   const $ = (id) => document.getElementById(id);
   const root = document.documentElement;
   // state: the last normalized state; seeded/events: newest first; view/filter/machine: the page settings from the address.
-  const app = { state: null, feed: createFeed(), lastOk: 0, events: [], seeded: [], openedAt: 0, view: '', filter: '', machine: '', polling: false };
+  // drawn: a render with data has happened (before it nothing animates); returning: the tab was hidden, the next render is silent.
+  const app = { state: null, feed: createFeed(), lastOk: 0, events: [], seeded: [], openedAt: 0, view: '', filter: '', machine: '', polling: false, drawn: false, returning: false, shownView: '', stale: false, keysOn: readKeysOn() };
 
   const fleet = mountFleet($('fleet'));
   const projects = mountProjects($('view-projects'));
@@ -40,6 +46,7 @@ function start() {
   const views = { projects, machines, activity };
   const announcer = createAnnouncer($('live'), () => document.hidden);
   const wide = typeof matchMedia === 'function' ? matchMedia(WIDE) : { matches: false };
+  const beams = mountBeams(() => applyBeams(Date.now()));
 
   const serverNow = (t) => (app.state ? app.state.generatedAt + (t - app.lastOk) : t);
   const effectiveView = () => app.view || (app.machine ? 'machines' : app.state && app.state.projects.length > 0 ? 'projects' : 'machines');
@@ -66,8 +73,8 @@ function start() {
 
   const extraSec = (t) => (app.state ? (serverNow(t) - app.state.generatedAt) / 1000 : 0);
 
-  function scrollTo(el) {
-    el.scrollIntoView({ block: 'start' });
+  function scrollTo(el, block = 'start') {
+    el.scrollIntoView({ block });
     ring(el);
   }
 
@@ -80,7 +87,18 @@ function start() {
     if (card) scrollTo(card);
   }
 
-  // Opens the row of a job (the fleet feed and, later, the palette): the tab that holds it, the row open, scrolled to and focused.
+  // A project group (the palette): the Projects tab, the group expanded, scrolled to and ringed.
+  function jumpToGroup(key) {
+    setSettings({ view: 'projects', machine: '' });
+    let card = projects.revealGroup(key);
+    if (!card && app.filter) {
+      setSettings({ filter: '' });
+      card = projects.revealGroup(key);
+    }
+    if (card) scrollTo(card);
+  }
+
+  // Opens the row of a job (the activity feed, the palette): the tab that holds it, the row open, scrolled to and focused.
   function jumpToJob(key) {
     if (!app.state) return;
     const m = app.state.machines.find((x) => key.startsWith(`${x.id}/`));
@@ -90,28 +108,46 @@ function start() {
     const view = effectiveView() === 'machines' ? 'machines' : 'projects';
     setSettings({ view, machine: '', filter: hidden ? '' : app.filter });
     if (view === 'projects') projects.reveal(key);
-    const row = [...document.querySelectorAll('.job')].find((el) => el.dataset.openKey === key && !el.closest('[hidden]'));
+    const row = [...document.querySelectorAll('.job')].find((el) => el.dataset.openKey === key && !el.closest('[hidden], [data-exit]'));
     if (!row) return;
-    scrollTo(row);
+    scrollTo(row, 'center');
     row.firstElementChild?.focus({ preventScroll: true });
   }
 
-  const ctxFor = (t) => ({ now: serverNow(t), state: app.state, filter: app.filter, view: effectiveView(), setFilter: (filter) => setSettings({ filter }), jumpToMachine, jumpToJob });
+  const ctxFor = (t) => ({ now: serverNow(t), state: app.state, filter: app.filter, view: effectiveView(), animate: false, fx: null, rowFx: null, setFilter: (filter) => setSettings({ filter }), jumpToMachine, jumpToJob });
 
   function renderConnection(t) {
     const conn = $('conn');
     const stale = app.lastOk > 0 && t - app.lastOk > STALE_MS;
+    app.stale = stale;
     setData(conn, 'state', !app.lastOk ? 'connecting' : stale ? 'lost' : 'live');
     setText($('conn-text'), !app.lastOk ? 'Connecting' : stale ? `Reconnecting · ${Math.floor((t - app.lastOk) / 1000)}s` : 'Live');
     setData(root, 'stale', stale ? '' : null);
   }
 
+  // The tab indicator: a pill that slides under the selected tab (its position is measured, so it is only set when the view changes
+  // or the window is resized). The first placement is instant.
+  function placeIndicator(view) {
+    const tabs = $('tabs');
+    const on = [...tabs.children].find((tab) => tab.dataset.view === view);
+    if (!on || !(on.offsetWidth > 0)) return;
+    if (tabs.dataset.ix !== undefined) setData(tabs, 'slide', '');
+    tabs.style.setProperty('--ix', `${on.offsetLeft}px`);
+    tabs.style.setProperty('--iw', `${on.offsetWidth}px`);
+    setData(tabs, 'ix', '');
+  }
+
   function renderTabs(view) {
+    const changed = app.shownView !== view;
     setData(root, 'view', view);
     for (const tab of $('tabs').children) {
       const on = tab.dataset.view === view;
       setAttr(tab, 'aria-selected', on ? 'true' : 'false');
       if (tab.tabIndex !== (on ? 0 : -1)) tab.tabIndex = on ? 0 : -1;
+    }
+    if (changed) {
+      placeIndicator(view);
+      if (app.shownView) fade($(`view-${view}`));
     }
     for (const b of $('filters').children) setAttr(b, 'aria-pressed', b.dataset.filter === app.filter ? 'true' : 'false');
     setHidden($('filters'), view === 'activity');
@@ -119,15 +155,25 @@ function start() {
     setHidden($('rail'), view === 'activity' || !wide.matches);
   }
 
+  // Beams: the running rows of the view that is shown (see beams.js). Called after a render and when a row scrolls in or out.
+  function applyBeams(t) {
+    if (!app.state || document.hidden) return;
+    const view = $(`view-${effectiveView()}`);
+    if (!view || typeof view.querySelectorAll !== 'function') return;
+    beams.apply([...view.querySelectorAll('.job:not([data-exit])')], { fresh: freshMachines(app.state, serverNow(t)), connected: app.lastOk > 0 && !app.stale });
+  }
+
   function render() {
+    // A hidden tab: the DOM is left alone (polling and the event feed go on), one silent render runs when it is shown again; what was
+    // queued for the live region is dropped.
+    if (document.hidden) {
+      announcer.flush(Date.now());
+      return;
+    }
     const t = Date.now();
     setText($('clock'), clockTime(t));
     renderConnection(t);
-    if (document.hidden) {
-      // A hidden tab: the DOM is left alone, one render runs when it is shown again; what was queued for the live region is dropped.
-      announcer.flush(t);
-      return;
-    }
+    setData(root, 'keys', app.keysOn ? null : 'off');
     const state = app.state;
     const ctx = ctxFor(t);
     if (!state) {
@@ -136,6 +182,12 @@ function start() {
       return;
     }
     const view = ctx.view;
+    // Nothing animates on the first draw, on the first render after the tab came back, or on a view that was just switched to.
+    ctx.animate = app.drawn && !app.returning && app.shownView === view && !reduced();
+    if (ctx.animate) {
+      ctx.fx = fx;
+      ctx.rowFx = rowFx;
+    }
     const model = { state, fleet: fleetOf(state, ctx.now), groups: view === 'projects' ? groupJobs(state) : [], events: app.events, seeded: app.seeded, openedAt: app.openedAt };
     const empty = state.machines.length === 0;
     noMachines.update(empty);
@@ -147,11 +199,16 @@ function start() {
       renderTabs(view);
       views[view].update(model, ctx);
       if (!$('rail').hidden) rail.update(model, ctx);
+      app.shownView = view;
     }
     // Open rows stay open while their job is anywhere in the data, whichever tab shows it.
     settleOpen(new Set(state.machines.flatMap((m) => m.jobs.map((j) => jobKey(m.id, j.id)))), t);
     setData(root, 'mood', mood(state, app.feed.wentOffline, ctx.now));
+    applyBeams(t);
+    palette.refresh();
     announcer.flush(t);
+    app.drawn = true;
+    app.returning = false;
   }
 
   function ingest(raw) {
@@ -184,6 +241,58 @@ function start() {
     render();
   }
 
+  // The command palette and its choices.
+  function choose(item) {
+    const t = item.target;
+    if (t.kind === 'view') setSettings({ view: t.view, machine: '' });
+    else if (t.kind === 'filter') setSettings({ filter: t.f });
+    else if (t.kind === 'machine') jumpToMachine(t.id);
+    else if (t.kind === 'group') jumpToGroup(t.key);
+    else if (t.kind === 'job') jumpToJob(t.key);
+    else if (t.name === 'close-open') {
+      closeAllJobs();
+      render();
+    } else if (t.name === 'keys') {
+      app.keysOn = !app.keysOn;
+      saveKeysOn(app.keysOn);
+      render();
+    }
+  }
+
+  const palette = mountPalette($('palette'), $('search'), {
+    keysOn: () => app.keysOn,
+    index: () => (app.state ? buildIndex(app.state, serverNow(Date.now()), { view: effectiveView(), filter: app.filter, keysOn: app.keysOn, anyOpen: openJobs.size > 0 }) : []),
+    choose,
+  });
+
+  // j / k: the next or previous job row (an event in the Activity tab) of the view that is shown.
+  function moveRow(dir) {
+    const view = effectiveView();
+    const rows = [...$(`view-${view}`).querySelectorAll(view === 'activity' ? 'button.ev' : '.job-head')].filter((el) => !el.closest('[hidden], [data-exit]'));
+    const at = rows.indexOf(document.activeElement);
+    const i = stepIndex(rows.length, at, dir);
+    if (i < 0) return;
+    rows[i].focus({ preventScroll: true });
+    rows[i].scrollIntoView({ block: 'nearest' });
+  }
+
+  mountKeys({
+    keysOn: () => app.keysOn,
+    paletteOpen: () => palette.isOpen,
+    run(action) {
+      if (action === 'palette-toggle') palette.toggle();
+      else if (action === 'palette') palette.open();
+      else if (action === 'help') palette.open({ help: true });
+      else if (action === 'escape') {
+        if (!app.filter) return false;
+        setSettings({ filter: '' });
+      } else if (action === 'next') moveRow(1);
+      else if (action === 'prev') moveRow(-1);
+      else if (action.startsWith('view:')) setSettings({ view: action.slice(5), machine: '' });
+      return true;
+    },
+  });
+
   // Tabs: roving tabindex, arrow keys, Home and End (the ARIA tab pattern).
   $('tabs').addEventListener('click', (e) => {
     const tab = e.target.closest?.('[data-view]');
@@ -207,11 +316,20 @@ function start() {
     openFromHash(location.hash);
     render();
   });
+  window.addEventListener('resize', () => {
+    if (app.shownView) placeIndicator(app.shownView);
+  });
+  // A hidden tab pauses every animation (CSS, data-hidden) and is not drawn; polling goes on. Coming back: one silent render.
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden) render();
+    setData(root, 'hidden', document.hidden ? '' : null);
+    if (!document.hidden) {
+      app.returning = true;
+      render();
+    }
   });
   if (typeof wide.addEventListener === 'function') wide.addEventListener('change', render);
 
+  setData(root, 'hidden', document.hidden ? '' : null);
   openFromHash(location.hash);
   readSettings();
   try {

@@ -3,6 +3,7 @@
 import { h, setText, setAttr, setData, setHidden, syncList, prune } from './dom.js';
 import { duration, bytes, STATUS, OS_NAME, degrees, watts } from './format.js';
 import { gpusOf, isLive, matchesFilter } from './model.js';
+import { settled } from './motion.js';
 import { createJob, updateJob, meter, setMeter } from './rows.js';
 import { jobKey } from './url.js';
 import { mountNoMatch } from './view-empty.js';
@@ -198,7 +199,18 @@ function updateColumn(c, m, ctx, filter) {
   const extraSec = (ctx.now - ctx.state.generatedAt) / 1000;
   const jobs = m.jobs.filter((j) => matchesFilter(filter, { job: j, machine: m }, extraSec));
   const opts = { dim: !live, lastSeenSec: !live && m.updatedAt ? ageSec : undefined };
-  syncList(c.jobs, jobs, (j) => j.id, () => createJob(), (el, j) => updateJob(el, j, since, jobKey(m.id, j.id), hl.cpu ? hl.cpu.cores : undefined, opts));
+  syncList(
+    c.jobs,
+    jobs,
+    (j) => j.id,
+    () => createJob(),
+    (el, j) => {
+      const before = el.dataset.state;
+      updateJob(el, j, since, jobKey(m.id, j.id), hl.cpu ? hl.cpu.cores : undefined, opts);
+      if (ctx.animate) settled(el, before);
+    },
+    ctx.rowFx,
+  );
 
   const queues = m.queues.map((queue, i) => ({ key: `${m.id}-${i}`, queue, machineName: m.name || m.id }));
   syncList(c.queues, queues, (q) => q.key, () => h('div', { class: 'queue card' }, h('div', { class: 'queue-head' }, h('h2'), h('span')), h('div', { class: 'qbody' })), updateQueue);
@@ -226,6 +238,7 @@ export function mount(root) {
           return c.root;
         },
         (el, m) => updateColumn(cols.get(m.id), m, ctx, filter),
+        ctx.fx,
       );
       noMatch.update(shown.length, filter, ctx);
     },

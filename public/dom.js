@@ -58,9 +58,13 @@ export function setData(el, name, value) {
 // Keeps `parent`'s children in step with `items`: reuses the element of an item with the same key, moves an element only when its
 // place changed, and keeps the focus on a moved element. A key that repeats gets "#2", "#3", ... in list order, so two items never
 // share an element (and a second identical sync moves nothing).
-export function syncList(parent, items, keyOf, create, update) {
-  const existing = new Map([...parent.children].map((el) => [el.dataset.key, el]));
+//   fx (optional): { enter(el), exit(el) }. A new element gets enter(el) once it is in the list; a removed one is handed to exit(el)
+//   (which leaves it in the DOM for a while, marked data-exit) instead of el.remove(). Exiting elements are not part of the list.
+export function syncList(parent, items, keyOf, create, update, fx = null) {
+  const alive = () => [...parent.children].filter((el) => !('exit' in el.dataset));
+  const existing = new Map(alive().map((el) => [el.dataset.key, el]));
   const want = [];
+  const added = [];
   const seen = new Map();
   for (const item of items) {
     const base = String(keyOf(item));
@@ -71,19 +75,26 @@ export function syncList(parent, items, keyOf, create, update) {
     if (!el) {
       el = create(item);
       el.dataset.key = key;
+      added.push(el);
     }
     update(el, item);
     want.push(el);
   }
   const keep = new Set(want);
-  for (const el of existing.values()) if (!keep.has(el)) el.remove();
-  if (want.some((el, i) => parent.children[i] !== el)) {
+  for (const el of existing.values()) if (!keep.has(el)) (fx ? fx.exit : (x) => x.remove())(el);
+  let kids = alive();
+  if (want.some((el, i) => kids[i] !== el)) {
     keepFocus(() => {
       want.forEach((el, i) => {
-        if (parent.children[i] !== el) parent.insertBefore(el, parent.children[i] || null);
+        if (kids[i] === el) return;
+        // The next element of the list after this place (exiting ones are skipped), or the end.
+        const before = kids[i] || null;
+        parent.insertBefore(el, before);
+        kids = alive();
       });
     });
   }
+  if (fx) for (const el of added) fx.enter(el);
 }
 
 // Marks an element for a moment (a jump from the fleet strip or the feed): CSS draws the ring once, then the mark goes.

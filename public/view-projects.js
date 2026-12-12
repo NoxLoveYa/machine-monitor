@@ -4,6 +4,7 @@
 import { h, setText, setAttr, setData, setHidden, syncList, prune, keepFocus } from './dom.js';
 import { agoShort } from './format.js';
 import { groupSentence, isLive, matchesFilter } from './model.js';
+import { settled, tween } from './motion.js';
 import { createJob, updateJob } from './rows.js';
 import { mountNoMatch } from './view-empty.js';
 
@@ -104,11 +105,13 @@ export function mount(root) {
     if (mode === 'active') {
       if (ui.nameSig !== sigName) fillName(ui.name, g);
       ui.nameSig = sigName;
-      const countSig = Object.entries(g.counts).filter(([, n]) => n > 0).map(([k, n]) => `${k}:${n}`).join('|');
-      if (ui.countSig !== countSig) {
-        ui.countSig = countSig;
-        ui.counts.replaceChildren(...Object.entries(g.counts).filter(([, n]) => n > 0).map(([k, n]) => h('span', { 'data-tone': COUNT_TONE[k] }, h('b', { text: String(n) }), ` ${k}`)));
-      }
+      syncList(
+        ui.counts,
+        Object.entries(g.counts).filter(([, n]) => n > 0),
+        ([k]) => k,
+        ([k]) => h('span', { 'data-tone': COUNT_TONE[k] }, h('b'), ` ${k}`),
+        (el, [, n]) => tween(el.firstChild, n, String, ctx.animate),
+      );
       const clauses = groupSentence(g, ctx.now);
       const sentenceSig = JSON.stringify(clauses.map((c) => [c.verb, c.machines, c.more ? 0 : c.agoSec === undefined ? null : agoShort(c.agoSec)]));
       if (ui.sentenceSig !== sentenceSig) {
@@ -143,8 +146,11 @@ export function mount(root) {
         const live = isLive(m);
         const ageSec = m.updatedAt ? (ctx.now - m.updatedAt) / 1000 : null;
         const opts = { chip: r.machineName, dim: !live, lastSeenSec: !live && ageSec !== null ? ageSec : undefined };
+        const before = el.dataset.state;
         updateJob(el, r.job, live ? Math.max(0, ageSec || 0) : 0, r.key, m.health?.cpu?.cores, opts);
+        if (ctx.animate) settled(el, before);
       },
+      ctx.rowFx,
     );
   }
 
@@ -179,6 +185,16 @@ export function mount(root) {
         }
       });
       noMatch.update(items.length, filter, ctx);
+    },
+    // The card of a group (a quiet one is expanded first), or null when the view has none for it (filtered away).
+    revealGroup(key) {
+      const ui = uis.get(key);
+      if (!ui || !ui.root.isConnected) return null;
+      if (ui.root.dataset.mode === 'quiet' && !open.has(key)) {
+        open.add(key);
+        if (cur) api.update(cur.model, cur.ctx);
+      }
+      return ui.root;
     },
     // Makes sure the row of a job is drawn (expands its quiet group). -> true when the view has a group for it.
     reveal(key) {
