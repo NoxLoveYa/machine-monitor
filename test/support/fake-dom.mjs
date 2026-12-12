@@ -80,8 +80,10 @@ export class El {
         return true;
       },
     });
-    this.style = { props: {}, setProperty: (name, value) => { write(); this.style.props[name] = String(value); } };
+    this.style = { props: {}, setProperty: (name, value) => { write(); this.style.props[name] = String(value); }, getPropertyValue: (name) => this.style.props[name] ?? '' };
     this.classList = {
+      add: (c) => this.classList.toggle(c, true),
+      remove: (c) => this.classList.toggle(c, false),
       toggle: (c, force) => {
         const on = force ?? !this.classes.has(c);
         if (on === this.classes.has(c)) return on;
@@ -305,6 +307,7 @@ export function installDom() {
     hidden: false,
     activeElement: null,
     createElement: (tag) => (tag === 'dialog' ? new Dialog(tag, document) : new El(tag, document)),
+    createElementNS: (ns, tag) => new El(tag, document),
     createTextNode: (text) => Object.assign(new El('#text', document), { own: String(text) }),
     getElementById: (id) => document.body.all((n) => n.attrs.id === id)[0] ?? null,
     querySelector: (s) => document.body.querySelector(s),

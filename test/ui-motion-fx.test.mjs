@@ -1,7 +1,7 @@
 import test, { mock, before, after, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { installDom, writes } from './support/fake-dom.mjs';
-import { enter, exit, fade, flash, reduced, rowFxFor, settled } from '../public/motion.js';
+import { enter, exit, flash, reduced, rowFxFor } from '../public/motion.js';
 
 // matchMedia: one stub for the whole file; `motion.matches` is what the test flips. motion.js asks for the query once.
 const motion = { matches: false, asked: 0 };
@@ -80,16 +80,12 @@ test('exit: with reduced motion, in a hidden tab, or for an element that is not 
   assert.equal('exit' in c.dataset, false, 'not connected: no mark, no timer');
 });
 
-test('enter, fade and flash: marks are set and cleared after their time; a still page writes nothing', () => {
+test('enter and flash: marks are set and cleared after their time; a still page writes nothing', () => {
   const el = attached();
   enter(el);
   assert.equal('enter' in el.dataset, true);
   mock.timers.tick(600);
   assert.equal('enter' in el.dataset, false, 'cleared after the entrance');
-  fade(el);
-  assert.equal('fade' in el.dataset, true);
-  mock.timers.tick(300);
-  assert.equal('fade' in el.dataset, false);
   flash(el, 'done');
   assert.equal(el.children.length, 1);
   assert.equal(el.children[0].dataset.fx, 'done');
@@ -100,14 +96,13 @@ test('enter, fade and flash: marks are set and cleared after their time; a still
     still();
     writes.count = 0;
     enter(el);
-    fade(el);
     flash(el, 'failed');
     assert.equal(writes.count, 0, 'no DOM write');
     mock.timers.tick(2000);
   }
 });
 
-test('sheen: only a job the feed saw start gets it, as a new row or as a state change; done and failed always glow', () => {
+test('sheen: only a job the feed saw start gets it, as a new row', () => {
   const row = (state, key = 'm/1') => {
     const el = attached();
     el.dataset.state = state;
@@ -126,23 +121,4 @@ test('sheen: only a job the feed saw start gets it, as a new row or as a state c
   const queued = row('queued');
   rowFxFor(new Set(['m/1'])).enter(queued);
   assert.equal(sheens(queued), 0);
-
-  const turned = row('running');
-  settled(turned, 'queued', new Set(['m/1']));
-  assert.equal(sheens(turned), 1);
-  const same = row('running');
-  settled(same, 'queued', new Set());
-  settled(same, 'queued');
-  assert.equal(sheens(same), 0, 'state changed in the data but the feed has no start: no sheen');
-  settled(turned, 'running', new Set(['m/1']));
-  assert.equal(sheens(turned), 1, 'no change, no new effect');
-  const done = row('done');
-  settled(done, 'running');
-  assert.equal(done.children[0].dataset.fx, 'done');
-  const failed = row('failed');
-  settled(failed, 'running', new Set());
-  assert.equal(failed.children[0].dataset.fx, 'failed');
-  const created = row('done');
-  settled(created, undefined);
-  assert.equal(created.children.length, 0, 'a new row enters instead');
 });

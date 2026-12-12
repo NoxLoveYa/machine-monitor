@@ -1,0 +1,74 @@
+// The four big counters under the command bar: running, queued, failed (last hour), machines healthy. Each is a button that selects
+// the first thing it counts.
+
+import { h, setAttr, setData, setText } from './dom.js';
+import { agoShort } from './format.js';
+import { icon } from './icons.js';
+import { ticker } from './motion.js';
+
+const CHIPS = [
+  { id: 'running', icon: 'pulse', tone: 'blue' },
+  { id: 'queued', icon: 'queue', tone: 'gray' },
+  { id: 'failed', icon: 'x', tone: 'red' },
+  { id: 'fleet', icon: 'grid', tone: 'green' },
+];
+
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+// root: the #glance element. host: { select(sel) }.
+export function mount(root, host) {
+  const chips = Object.fromEntries(
+    CHIPS.map((c) => {
+      const value = h('b');
+      const small = h('small');
+      const ico = h('span', { class: 'ico', 'data-tone': c.tone }, icon(c.icon));
+      const el = h('button', { class: 'chip spot', type: 'button', 'data-chip': c.id }, ico, h('span', {}, value, small));
+      const chip = { el, ico, small, value: ticker(value), target: '' };
+      el.addEventListener('click', () => chip.target && host.select(chip.target));
+      root.append(el);
+      return [c.id, chip];
+    }),
+  );
+  // On a small screen the counters scroll sideways: the edge that has more to see gets a fade (data-more-l / data-more-r, CSS does it).
+  // The layout is read only on a small screen (on a wide one the counters do not scroll), never after every render of a wide page.
+  const narrow = typeof matchMedia === 'function' ? matchMedia('(max-width: 900px)') : null;
+  function hints() {
+    if (narrow && !narrow.matches) {
+      setData(root, 'moreL', null);
+      setData(root, 'moreR', null);
+      return;
+    }
+    const max = root.scrollWidth - root.clientWidth;
+    setData(root, 'moreL', root.scrollLeft > 2 ? '' : null);
+    setData(root, 'moreR', max > 2 && root.scrollLeft < max - 2 ? '' : null);
+  }
+  root.addEventListener('scroll', hints, { passive: true });
+  if (typeof window !== 'undefined') window.addEventListener('resize', hints);
+  if (narrow) {
+    if (narrow.addEventListener) narrow.addEventListener('change', hints);
+    else if (narrow.addListener) narrow.addListener(hints);
+  }
+  return {
+    // counts: from buildList.
+    update(counts) {
+      const { running, queued, failed, trouble, targets } = counts;
+      chips.running.value.set(running);
+      setText(chips.running.small, running ? `running on ${plural(counts.runningOn, 'machine')}` : 'nothing running');
+      chips.running.target = targets.running;
+      chips.queued.value.set(queued);
+      setText(chips.queued.small, 'queued');
+      chips.queued.target = targets.queued;
+      chips.failed.value.set(failed);
+      setData(chips.failed.el, 'bad', failed > 0 ? '' : null);
+      setText(chips.failed.small, failed ? `failed · last ${agoShort(counts.failedAgoSec)}` : 'failed in the last hour');
+      chips.failed.target = targets.failed;
+      chips.fleet.value.set(`${counts.healthy}/${counts.total}`);
+      setData(chips.fleet.el, 'warn', trouble ? '' : null);
+      setData(chips.fleet.ico, 'tone', trouble ? (trouble.status === 'offline' ? 'gray' : 'orange') : counts.total === 0 ? 'gray' : 'green');
+      setText(chips.fleet.small, trouble ? `${trouble.name} ${trouble.status}${trouble.reason ? ` · ${trouble.reason}` : ''}` : counts.total === 0 ? 'no machines yet' : 'machines healthy');
+      chips.fleet.target = targets.fleet;
+      for (const chip of Object.values(chips)) setAttr(chip.el, 'aria-disabled', chip.target ? null : 'true');
+      hints();
+    },
+  };
+}

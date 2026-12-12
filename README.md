@@ -4,9 +4,9 @@ A live, read-only monitor for the machines you build and test on. One local web 
 compiled, tested and analysed, the queue of heavy jobs, and the machine's health (CPU, memory, disks, power, GPU). Jobs
 are grouped by project across all machines, so "what is `app` doing right now, and where" is one card.
 
-![The Projects tab with three demo machines](docs/screenshot.png)
+![The command window with three demo machines](docs/screenshot.jpg)
 
-*(The Projects tab at about 1440 px, from `serve --demo`: the machines and projects are invented.)*
+*(The page at 1440 px, from `serve --demo`, with a running job selected; a failed job and a degraded machine are in the list. The machines and projects are invented.)*
 
 - **Zero dependencies.** Node 22 or newer, standard library only. No `npm install`, no build step, no CDN.
 - **Read-only.** It reads process lists, a few log tails and system numbers. It never starts, stops, claims or writes anything on a machine.
@@ -15,7 +15,7 @@ are grouped by project across all machines, so "what is `app` doing right now, a
 - **One command to add or remove a machine.** `add mac --ssh alice@mac` asks the machine for its OS (read-only, host key checked first) and writes a short entry; `remove`, `list` and `expand` edit and show the file.
 - **Hot reload.** A saved config applies within about 2 s without a restart. A broken file keeps the running config and shows the reason in a banner.
 - **GPU.** Name, load, memory, temperature, power and encoder/decoder load for NVIDIA, AMD, Intel and Apple GPUs (the [`gpu` collector](#built-in-collectors)).
-- **A page built for a screen that stays open all day.** A fleet strip with a tile per machine, tabs for **Projects**, **Machines** and **Activity** (a feed of what started, finished or failed), a `Ctrl`/`⌘`+`K` command palette, and keyboard shortcuts. Dark violet theme in the style of modern developer tools. Motion is one-shot: an idle page runs no animation and no animation-frame loop (see [The page](#the-page)).
+- **A page built for a screen that stays open all day.** One command window: four counters, a list (Needs attention, Running, Machines, Projects, Recently finished) and a detail pane, a `Ctrl`/`⌘`+`K` command palette, keyboard shortcuts and a WebGL light-beam background you can turn off. Dark theme in the style of modern developer tools. Motion is one-shot, and an idle page runs nothing but the background (see [The page](#the-page)).
 - **Extensible.** Machines and what is read from them are config. New sources are small plug-in modules ([collectors](docs/collectors.md)).
 - Windows, macOS and Linux machines, local or over SSH.
 
@@ -333,7 +333,7 @@ and the rest is skipped at the first miss.
 
 ### Job rows
 
-Every job (a build, a test run, a Ghidra analysis, a job from your own collector) is one row with a **state badge**: the kind (`build`, `test`, `analysis` ...) while it runs, then `queued`, `done` (green), `failed` (red) or `degraded` (orange); the dot before the label is blue while it runs, and a light sweep runs along the bar (or the bottom edge of a row without a bar) of a running row. A thin **bar** shows how far it is when the collector can say; a hatched bar and a "≈" mean the total is an estimate (the bar is never drawn from an invented total). **Click a row** (or focus it and press Enter or Space) to open it in place: the facts the collector listed (process ids, start time, CPU time, memory and peak memory, the command), named sections (what rustc is compiling, the analyzer phases, the child processes), the last log lines and the history. Open rows stay open across updates, and the page keeps its address in step (`http://127.0.0.1:8787/#open=<machine id>/<job id>,...`, no history entries, at most 50 rows), so a reload or a bookmark opens the same rows again. A row's CPU is shown in **cores** ("1.1 cores": the processes' CPU time per second, summed; the same meaning on Windows, macOS and Linux), and the open row says "1.1 of 12 cores · 10% of the machine" with the plain percent of one core below it. Every collector fills one generic [job schema](docs/collectors.md#the-job-schema); the page does not know which collector made a row.
+Every job (a build, a test run, a Ghidra analysis, a job from your own collector) is one row in the page's list: an icon for its kind (red cross when it failed), the label, the project and worktree it belongs to and the machine, and at the right a small bar with the percent while it runs and the collector knows a total, else the state (`running`, `queued`) or when it finished (`4m ago`, red when it failed). A hatched bar and "~" mean the total is an estimate (the bar is never drawn from an invented total). **Select a row** (click, or the arrow keys) to open it in the detail pane: the big percent and a bar, tiles for the elapsed time, CPU, memory and the machine's load, the last log lines, the facts the collector listed (process ids, start time, CPU time, peak memory, the command), named sections (what rustc is compiling, the analyzer phases, the child processes) and the history. A long fact, such as a command line, is shortened until "Show more". The page keeps the selection in its address (`http://127.0.0.1:8787/#sel=job:<machine id>/<job id>`, no history entries), so a reload or a bookmark opens the same job; see [The page](#the-page). A job's CPU is shown in **cores** ("1.1 cores": the processes' CPU time per second, summed; the same meaning on Windows, macOS and Linux), with "of 12 on Desktop" under it. A job of a machine that is offline or paused reads "last seen 7m ago" and is grey: its numbers are the machine's last report, not live. Every collector fills one generic [job schema](docs/collectors.md#the-job-schema); the page does not know which collector made a row.
 
 ### Ghidra rows
 
@@ -370,33 +370,43 @@ A `processes` row whose tree has `cargo` or `rustc` in it shows, besides CPU, me
 
 ## The page
 
-From the top: a bar (search button, the config warnings pill, the connection pill, the clock), a banner when the config
-could not be applied, the **fleet strip**, the tabs, and the active view. At 1280 px and wider the **activity rail** sits
-to the right of Projects and Machines.
+One floating window over a light-beam background. From the top: the **command bar** (a search field, the connection pill, the clock and a "Jump to" button for the palette), a red strip when the config could not be applied, **four counters**, then the **list** on the left and the **detail pane** on the right, and a footer with the fleet in one line. On a screen of 900 px or less only the list shows and the detail slides over it.
 
-- **Fleet strip.** One tile per machine, always visible: status dot, CPU and memory bars, how many jobs run or failed, queue summary, power. A click opens the Machines tab at that machine's column. An offline machine shows its last values greyed with the ssh reason.
-- **Projects** (the default tab when the config has projects). One card per project and worktree, with a sentence ("building on Desktop · testing on Laptop") and its job rows, each with a machine chip. Active groups come first, quiet ones (only done or failed jobs) are one line you can expand, projects with no jobs are listed as idle. Jobs without a project id are grouped by their `project` text, then "Unassigned": a version 1 config gets a usable tab.
-- **Machines** (the default tab without projects). The machine cards with meters, power, notes, the job rows and the machine's queue. A machine whose ssh host key is not in `known_hosts` shows a hint with what to do (see [Security notes](#security-notes)).
-- **Activity.** What started, finished, failed, went offline or came back, and config changes, newest first, with a filter (All, Jobs, Failures, Machines). It is **built in your browser from successive polls and kept for this page session only**: it is not stored and a reload starts empty. Right after load the page seeds it from the jobs it sees, with times shown as `≈10:35` under a "page opened" line. The rail shows the same feed beside the other tabs. A hidden live region announces finished and failed jobs to screen readers, at most one message per 5 s.
-- **Filters.** `All`, `Running` (running, queued, degraded) and `Attention` (failed in the last hour, degraded, offline or degraded machines) apply to Projects and Machines, never to the fleet strip.
-- **Address.** The page keeps its state in the fragment, so a bookmark or reload restores it: `#view=projects|machines|activity`, `f=running|attention`, `m=<machine id>` (the machine column to scroll to) and `open=<machine id>/<job id>,...` (the open rows, see [Job rows](#job-rows)), joined with `&`. Without `view` the page picks Projects or Machines as above.
-- **Command palette.** `Ctrl+K` / `⌘K` or `/` opens it; `?` opens it with the shortcut list. Type to jump to a machine, a project group or a job (fuzzy, accents and case ignored; each space-separated word must match). Prefixes narrow the list: `>` actions, `@` machines, `#` project groups, `!` jobs. An empty query lists what needs attention, the views and the filters. `↑` `↓` select, `Enter` opens (a job opens in its tab and expands), `Esc` closes.
+- **Counters.** Running (and on how many machines), Queued, Failed in the last hour (and how long ago) and Machines healthy (`2/3`, with the machine in trouble and its reason). A click selects the first thing the counter counts. On a narrow screen they scroll sideways, and a fade marks the edge that has more.
+- **The list.** The arrow keys move the selection, a click selects, and typing a letter anywhere starts a search that filters it (no letter is a shortcut, so the first one is not lost). The sections, in this order (an empty one is left out):
+  - **Fleet**: one row, **Overview**. It is what the pane shows until you select something else.
+  - **Needs attention**: jobs that failed in the last hour (counted from when their own machine reported, so an old failure of a machine that went offline long ago is not "new"), machines that are offline or degraded, and a config error or warnings. At most ten rows, then "+N more", which opens the whole list in the pane. A machine with a problem is listed here and under Machines.
+  - **Running**: running, degraded and queued jobs of the machines that answer, with a bar and percent where the collector knows a total.
+  - **Machines**: every machine with its CPU.
+  - **Projects**: one row per project and worktree, then label groups and "Unassigned", with a sentence ("building on Desktop · failed on Mac 3m ago").
+  - **Recently finished**: the six most recently finished jobs: done ones, and failed ones from more than an hour ago (newer failures are under Needs attention).
+- **The detail pane** shows what is selected:
+  - **Overview**: a card per machine (CPU, memory and GPU meters, what it is doing or why it is in trouble) and the jobs running now. A click on a card or a job selects it.
+  - **A job**: the percent (or how long it has run), a bar, tiles for elapsed time, CPU in cores, memory and the machine's load, the log tail, the facts and sections the collector listed, the history. See [Job rows](#job-rows).
+  - **A machine**: gauges for CPU, memory, GPU and disk, every GPU and disk, power, the notes and queues its collectors listed, and its jobs. A machine whose ssh host key is not in `known_hosts` shows what to do (see [Security notes](#security-notes)).
+  - **A project**: the sentence, counts, its jobs across all machines and its last results.
+  - **A config notice**: the error that kept the last valid config, or the warnings.
+- **A machine that does not answer** (offline or paused): its jobs are not "running". Their rows and pane say "last seen 7m ago", are grey, and keep the last values readable; the machine's pane says "showing the last values". The Running section lists only machines that answer.
+- **Address.** The selection is in the fragment, so a bookmark or reload restores it: `#sel=job:<machine id>/<job id>`, `machine:<id>`, `project:<project id>/<worktree>`, `label:<text>`, `unassigned`, `notice:config-error`, `notice:config-warnings` or `overview` (percent-encoded), and `f=running|attention` for a filter. Older links still work: `#open=<machine id>/<job id>,...` selects the first of those jobs, `#m=<machine id>` selects that machine, and `#view=projects|machines|activity` selects the first row of that section. A selection that is gone falls back to the first row.
+- **Command palette.** `Ctrl+K` / `⌘K` or `/` opens it; `?` opens it with the shortcut list. Type to jump to a machine, a project group or a job (fuzzy, accents and case ignored; each space-separated word must match); every result has an icon, and the machine or job state on the right. Prefixes narrow it: `>` actions, `@` machines, `#` project groups, `!` jobs. An empty query lists what needs attention, where to go and which filter to show. `↑` `↓` select, `Enter` selects the result and closes the palette, `Esc` closes it.
 - **Keys.** These work anywhere on the page except in a text field:
 
   | Key | Does |
   |---|---|
-  | `1` `2` `3` | Projects, Machines, Activity |
-  | `j` / `k` | Focus the next / previous job row |
-  | `Enter` / `Space` | Open or close the focused row |
+  | `↑` `↓` | Move the selection in the list |
+  | `1` `2` `3` | Select the first row of Projects, Machines, Recently finished |
+  | letters | Start typing in the search field |
+  | `Enter` | Show the details (small screen) |
+  | `Esc` | Close the palette; else close the details (small screen); else clear the search and filter |
   | `/` | Open the palette |
   | `?` | Open the palette with the shortcuts |
-  | `Esc` | Close the palette, else clear the filter |
   | `Ctrl+K` / `⌘K` | Open or close the palette (also in a text field) |
-  | `←` `→` `Home` `End` | Move between the tabs when the tab bar has focus |
 
-  The single-character keys (`1 2 3 j k / ?`) can be turned off with the palette action "Turn single-key shortcuts off" (stored in the browser's local storage as `mm.keys=off`); `Ctrl+K`, `Esc` and the arrow keys are not affected.
-- **Motion is one-shot and idles at zero cost.** The page has a static CSS background (no WebGL, no shader). Changes play once: a row slides in, a bar moves, a finished job glows green and a failed one red, a jumped-to row gets a ring. The only continuous motion is a light sweep along at most 12 running rows that are on screen (more get a static line) and a short loader line while connecting. When nothing runs, no animation runs and there is no animation-frame loop; clocks and elapsed times update once per second. A hidden tab pauses all animation and the page does not touch its DOM until you return, then redraws once without effects. With `prefers-reduced-motion` nothing moves (end states are drawn at once); `prefers-reduced-transparency` and forced-colors modes are honoured.
-- **No answer from the monitor** for 6 s: the pill says "Reconnecting", the page dims a little and the sweeps stop.
+  The single-character keys (`1 2 3 / ?`; a digit typed in the search field is text) can be turned off with the palette action "Turn single-key shortcuts off" (stored in the browser's local storage as `mm.keys=off`); `Ctrl+K`, `Esc` and the arrow keys are not affected.
+- **Small screens.** At 900 px or less the list fills the window and selecting a row slides the detail over it. The focus moves into the pane (to its Back button) and returns to the list on Back or `Esc`; the list is inert while the pane covers it, and the pane is while it is closed. The window fits a short screen (1280 × 720) and scrolls inside the list and the pane, never as a page.
+- **Background.** A WebGL shader draws diagonal crimson beams with blue edges that dissolve into grain. A failure or an offline machine brightens and warms it; the number of running jobs sets the drift. It runs at 30 frames a second while something runs and 15 while nothing does, at half the resolution of the window, and stops while the tab is hidden. Turn it off with the palette action "Turn the background animation off" (kept as `mm.shader=off`); without WebGL, or with it off, the page keeps a plain dark gradient. Add `?perf` to the address for a small readout of its cost. Text on the window keeps 4.5:1 contrast over the brightest beam.
+- **Reduced motion.** (Switching the system setting while the page is open takes effect at once.) With `prefers-reduced-motion` the shader draws one still frame, the gradient border, sheens, pings and rolling digits stop, and states are drawn at once. Otherwise changes play once: digits roll, bars glide, a finished job glows green and a failed one red. A hidden tab pauses all animation and the page does not touch its DOM until you return, then redraws once without effects. Finished and failed jobs are announced to screen readers through a hidden live region, at most one message per 5 s.
+- **No answer from the monitor** for 6 s: the pill turns amber and says "Reconnecting · 12s", the window dims a little and keeps the last data: elapsed times and "… ago" stop where they were, the sweeps and glows stop and the beams calm down, so nothing looks alive. With **no machines** in the config the pane shows the `machine-monitor add …` commands, and a **config error** shows its strip across the top of the window (the button opens the messages).
 
 ## Collectors (plug-ins)
 
@@ -454,11 +464,13 @@ src/            the monitor, in modules:
                   leakcheck.mjs                       leak scan
 collectors/     the built-in collectors, one file each
 public/         the page, plain ES modules, no build:
-                  index.html, style.css, app.js                      skeleton, styles (tokens, motion), boot / poll / tabs
-                  model.js, format.js, url.js                        pure: state model, grouping, activity diff; formatting; address fragment
-                  dom.js, motion.js, beams.js, announce.js           keyed DOM updates, one-shot effects, beam budget, screen-reader messages
-                  rows.js                                            the job row
-                  view-fleet.js, view-projects.js, view-machines.js, view-activity.js, view-banner.js, view-empty.js
+                  index.html, style.css, app.js                      the command window skeleton, styles (tokens, motion), boot / poll / selection
+                  model.js, format.js, url.js, list-model.js         pure: state model, grouping, activity diff; formatting; address fragment (#sel=); the list sections
+                  dom.js, motion.js, icons.js, announce.js           keyed DOM updates, one-shot effects, rolling digits, icons, screen-reader messages
+                  shader.js, bg-beams.js                             the WebGL background (harness with its guards) and the beams shader
+                  list-row.js, view-list.js, view-glance.js          the list rows, the list, the four counters
+                  view-detail.js, view-job.js, view-machine.js, view-group.js, view-overview.js, view-notice.js, view-banner.js, view-empty.js, detail-parts.js
+                                                                     the detail pane and its views
                   palette.js, palette-ui.js, keys.js                 fuzzy search and index, the dialog, shortcuts
 examples/       example config (version 2), the version 1 example, an example collector
 docs/           collector API, the two design documents (implemented), screenshot, the page mockup

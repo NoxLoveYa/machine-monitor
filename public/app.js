@@ -1,171 +1,142 @@
-// The page: boots from the embedded state, polls /api/state, and updates the views in place. All machine data reaches the DOM as
-// text (never HTML). This file only wires modules together; what the tests use is re-exported below.
+// The page: boots from the embedded state, polls /api/state, and keeps the window in step with it once a second. All machine data
+// reaches the DOM as text (never HTML). This file wires modules together:
+//   list-model.js (what the list holds) -> view-list.js and view-glance.js; the selection (in the address as #sel=…) -> view-detail.js;
+//   shader.js + bg-beams.js (the background); palette.js + palette-ui.js (Ctrl K); keys.js (single keys).
 
-import { setText, setAttr, setData, setHidden, ring } from './dom.js';
+import { setAttr, setData, setText } from './dom.js';
+import { BEAMS_FRAG } from './bg-beams.js';
 import { clockTime } from './format.js';
-import { openJobs, jobKey, hashWith, readHash, toggleJob, settleOpen, openFromHash, closeAllJobs } from './url.js';
-import { normalizeState, fleetOf, groupJobs, createFeed, seedEvents, mood, matchesFilter } from './model.js';
-import { fade, fx, reduced, rowFxFor } from './motion.js';
-import { freshMachines, mountBeams } from './beams.js';
-import { mountKeys, readKeysOn, saveKeysOn, stepIndex } from './keys.js';
+import { mountKeys, readKeysOn, saveKeysOn, isTyping } from './keys.js';
+import { buildList, groupSel, resolveSelection, stepRow, VIEW_SECTION } from './list-model.js';
+import { createFeed, groupJobs, mood, normalizeState } from './model.js';
+import { mountSpotlight, reduced, rowFxFor } from './motion.js';
 import { buildIndex } from './palette.js';
 import { mountPalette } from './palette-ui.js';
-import { mount as mountFleet } from './view-fleet.js';
-import { mount as mountProjects } from './view-projects.js';
-import { mount as mountMachines } from './view-machines.js';
-import { mount as mountActivity } from './view-activity.js';
-import { mount as mountBanner, mountWarnings } from './view-banner.js';
-import { mountNoMachines } from './view-empty.js';
+import { mountPerf, readShaderOn, saveShaderOn, startShader } from './shader.js';
 import { createAnnouncer } from './announce.js';
-
-export { prune } from './dom.js';
-export { duration, bytes, formatStat, formatCores } from './format.js';
-export { createJob, updateJob } from './rows.js';
-export { openJobs, fullValues, jobKey, fullKey, hashFor, toggleJob, settleOpen, openFromHash } from './url.js';
+import { hashWith, readHash, selFromHash } from './url.js';
+import { mount as mountBanner } from './view-banner.js';
+import { mount as mountDetail } from './view-detail.js';
+import { mount as mountGlance } from './view-glance.js';
+import { mount as mountList } from './view-list.js';
 
 const POLL_MS = 2000;
 const STALE_MS = 6000; // no answer for this long: "Reconnecting"
-const MAX_EVENTS = 200;
-const WIDE = '(min-width: 1280px)'; // the activity rail needs this much room
+const PHONE = '(max-width: 900px)'; // the list alone; the detail slides over it
 const NO_STATE = normalizeState({}); // what the palette indexes before the first data: the actions, views and filters
+const MOOD = { ok: 0, warn: 0.5, bad: 1 };
 
 function start() {
   const $ = (id) => document.getElementById(id);
   const root = document.documentElement;
-  // state: the last normalized state; seeded/events: newest first; view/filter/machine: the page settings from the address.
+  // state: the last normalized state. sel: what the detail pane shows ('' until the first draw picks one); rowKey: which row of the
+  // list is highlighted (a machine with a problem is in the list twice). query/filter: the search text and the section filter.
   // drawn: a render with data has happened (before it nothing animates); returning: the tab was hidden, the next render is silent;
-  // settingsChanged: the user changed view, filter or machine, so the next render is silent too (rows that appear were not "new");
-  // started: row keys of the jobs the feed saw start in the last poll (the only rows that get the sheen), used by one render.
-  const app = { state: null, feed: createFeed(), lastOk: 0, events: [], seeded: [], openedAt: 0, view: '', filter: '', machine: '', polling: false, drawn: false, returning: false, settingsChanged: false, started: new Set(), shownView: '', stale: false, keysOn: readKeysOn() };
+  // silent: the user changed the selection or the search, the next render does not animate (rows that appear were not "new");
+  // started: the job keys the feed saw start in the last poll (only those rows get the sheen), used by one render.
+  const app = { state: null, feed: createFeed(), lastOk: 0, sel: '', rowKey: '', query: '', filter: '', viewHint: '', polling: false, drawn: false, returning: false, silent: false, started: new Set(), stale: false, keysOn: readKeysOn(), shaderOn: readShaderOn() };
 
-  const fleet = mountFleet($('fleet'));
-  const projects = mountProjects($('view-projects'));
-  const machines = mountMachines($('view-machines'));
-  const activity = mountActivity($('view-activity'));
-  const rail = mountActivity($('rail'), { rail: true });
-  const banner = mountBanner($('banner'));
-  const warnings = mountWarnings($('warns'));
-  const noMachines = mountNoMachines($('empty'));
-  const views = { projects, machines, activity };
+  const win = $('win');
+  const search = $('q');
   const announcer = createAnnouncer($('live'), () => document.hidden);
-  const wide = typeof matchMedia === 'function' ? matchMedia(WIDE) : { matches: false };
-  const beams = mountBeams(() => applyBeams(Date.now()));
+  const phone = typeof matchMedia === 'function' ? matchMedia(PHONE) : { matches: false };
+  const gfx = $('bg') ? startShader($('bg'), BEAMS_FRAG, { uniforms: { mood: 0, energy: 0.3 }, on: app.shaderOn }) : null;
+  if (gfx && /[?&]perf\b/.test(location.search)) mountPerf(gfx);
+  // The clock of the data: the server's time at the last good poll, moving on with the page. When the server stops answering it stops
+  // at the moment "Reconnecting" starts: elapsed times and "… ago" do not keep counting for a machine we cannot hear from.
+  const serverNow = (t) => (app.state ? app.state.generatedAt + Math.min(t - app.lastOk, STALE_MS) : t);
 
-  const serverNow = (t) => (app.state ? app.state.generatedAt + (t - app.lastOk) : t);
-  const effectiveView = () => app.view || (app.machine ? 'machines' : app.state && app.state.projects.length > 0 ? 'projects' : 'machines');
-
-  function readSettings() {
-    const s = readHash(location.hash);
-    app.view = s.view; // readHash gives '' for anything but a known value
-    app.filter = s.f;
-    app.machine = s.m;
-  }
-
-  // Changes the page settings, writes them into the address (no history entry; other parts such as open= stay) and redraws.
-  function setSettings({ view = app.view, filter = app.filter, machine = app.machine }) {
-    app.view = view;
-    app.filter = filter;
-    app.machine = machine;
-    app.settingsChanged = true;
+  // `open=` is the part of an old link: the first write drops it for good.
+  function writeAddress(settings) {
     try {
-      history.replaceState(null, '', `${location.pathname}${location.search}${hashWith(location.hash, { view, f: filter, m: machine })}`);
+      history.replaceState(null, '', `${location.pathname}${location.search}${hashWith(location.hash, { ...settings, open: '' })}`);
     } catch {
       /* an address that cannot be changed (a sandboxed frame) only loses the reload */
     }
+  }
+
+  // Selects something (a click, an arrow key, the palette, a counter): remembers it in the address, redraws without animation, and on
+  // a small screen slides the details in. `fromPane`: the choice was made inside the detail pane (a job of a machine, a machine card),
+  // whose view is replaced: the focus goes to the title of the new one instead of falling to the page.
+  function select(sel, { rowKey = '', slide = true, fromPane = false } = {}) {
+    if (!sel) return;
+    app.sel = sel;
+    app.rowKey = rowKey;
+    app.viewHint = '';
+    app.silent = true;
+    writeAddress({ sel, view: '', m: '' });
+    render();
+    list.reveal(app.rowKey);
+    if (slide) openPane();
+    if (fromPane) detail.focusHeading();
+  }
+
+  // The detail pane slides over the list on a small screen. While it is open the list under it is inert, and while it is closed the
+  // pane is, so the keyboard never reaches what is off screen; the focus moves into the pane on open and back to the list (whose
+  // active row is the one that was chosen) on Back or Escape. The command bar and the counters stay usable; typing a search closes it.
+  function syncPane() {
+    if (!phone.matches && win.dataset.detail !== undefined) setData(win, 'detail', null); // a wide window has no slide-over to close
+    const covered = phone.matches && win.dataset.detail !== undefined;
+    // A window narrowed with the focus inside the (now closed, inert) pane: the focus would fall to the page, so it goes to the list.
+    if (phone.matches && !covered && $('detail').contains(document.activeElement)) $('list').focus({ preventScroll: true });
+    setAttr($('list'), 'inert', covered);
+    setAttr($('detail'), 'inert', phone.matches && !covered);
+  }
+  function openPane() {
+    if (!phone.matches || win.dataset.detail !== undefined) return;
+    setData(win, 'detail', '');
+    syncPane();
+    detail.focusBack();
+  }
+  function closePane(focusList = true) {
+    if (win.dataset.detail === undefined) return;
+    setData(win, 'detail', null);
+    syncPane();
+    if (focusList) $('list').focus({ preventScroll: true });
+  }
+
+  const host = { select: (row, e) => select(row.sel, { rowKey: row.key, fromPane: Boolean(e && e.target && $('detail').contains(e.target)) }), back: () => closePane() };
+  const list = mountList($('list'), host, search);
+  const glance = mountGlance($('glance'), { select: (sel) => select(sel) });
+  const detail = mountDetail($('detail'), host);
+  const banner = mountBanner($('banner'), { select: (sel) => select(sel) });
+  if (phone.addEventListener) phone.addEventListener('change', syncPane);
+  else if (phone.addListener) phone.addListener(syncPane); // Safari before 14
+  syncPane();
+  let lastList = { rows: [], sections: [], counts: null };
+
+  function setSearch(query) {
+    app.query = query;
+    if (search.value !== query) search.value = query;
+    app.silent = true;
     render();
   }
 
-  const extraSec = (t) => (app.state ? (serverNow(t) - app.state.generatedAt) / 1000 : 0);
-
-  function scrollTo(el, block = 'start') {
-    el.scrollIntoView({ block });
-    ring(el);
+  function setFilter(filter) {
+    app.filter = filter;
+    app.silent = true;
+    writeAddress({ f: filter });
+    render();
   }
 
-  function jumpToMachine(id) {
-    const m = app.state && app.state.machines.find((x) => x.id === id);
-    if (!m) return;
-    const hidden = !matchesFilter(app.filter, { machine: m }, extraSec(Date.now()));
-    setSettings({ view: 'machines', machine: id, filter: hidden ? '' : app.filter });
-    const card = machines.reveal(id);
-    if (card) scrollTo(card);
-  }
-
-  // A project group (the palette): the Projects tab, the group expanded, scrolled to and ringed.
-  function jumpToGroup(key) {
-    setSettings({ view: 'projects', machine: '' });
-    let card = projects.revealGroup(key);
-    if (!card && app.filter) {
-      setSettings({ filter: '' });
-      card = projects.revealGroup(key);
-    }
-    if (card) scrollTo(card);
-  }
-
-  // Opens the row of a job (the activity feed, the palette): the tab that holds it, the row open, scrolled to and focused.
-  function jumpToJob(key) {
+  // Selects the first row of a section ("1", "2", "3", the palette's views): the search and filter are cleared so it is there.
+  function selectSection(view) {
     if (!app.state) return;
-    const m = app.state.machines.find((x) => key.startsWith(`${x.id}/`));
-    const job = m && m.jobs.find((j) => jobKey(m.id, j.id) === key);
-    if (!job) return; // a job that is gone (a stale feed entry) opens nothing and writes nothing into the address
-    if (!openJobs.has(key)) toggleJob(key);
-    const hidden = !matchesFilter(app.filter, { job, machine: m }, extraSec(Date.now()));
-    const view = effectiveView() === 'machines' ? 'machines' : 'projects';
-    setSettings({ view, machine: '', filter: hidden ? '' : app.filter });
-    if (view === 'projects') projects.reveal(key);
-    const row = [...document.querySelectorAll('.job')].find((el) => el.dataset.openKey === key && !el.closest('[hidden], [data-exit]'));
-    if (!row) return;
-    scrollTo(row, 'center');
-    row.firstElementChild?.focus({ preventScroll: true });
+    app.query = '';
+    app.filter = '';
+    search.value = '';
+    writeAddress({ f: '' });
+    const all = buildList(app.state, serverNow(Date.now()));
+    const section = all.sections.find((s) => s.id === VIEW_SECTION[view]);
+    if (section) select(section.rows[0].sel, { rowKey: section.rows[0].key });
   }
-
-  const ctxFor = (t) => ({ now: serverNow(t), state: app.state, filter: app.filter, view: effectiveView(), animate: false, fx: null, rowFx: null, setFilter: (filter) => setSettings({ filter }), jumpToMachine, jumpToJob });
 
   function renderConnection(t) {
-    const conn = $('conn');
     const stale = app.lastOk > 0 && t - app.lastOk > STALE_MS;
     app.stale = stale;
-    setData(conn, 'state', !app.lastOk ? 'connecting' : stale ? 'lost' : 'live');
+    setData($('conn'), 'state', !app.lastOk ? 'connecting' : stale ? 'lost' : 'live');
     setText($('conn-text'), !app.lastOk ? 'Connecting' : stale ? `Reconnecting · ${Math.floor((t - app.lastOk) / 1000)}s` : 'Live');
     setData(root, 'stale', stale ? '' : null);
-  }
-
-  // The tab indicator: a pill that slides under the selected tab (its position is measured, so it is only set when the view changes
-  // or the window is resized). The first placement is instant.
-  function placeIndicator(view) {
-    const tabs = $('tabs');
-    const on = [...tabs.children].find((tab) => tab.dataset.view === view);
-    if (!on || !(on.offsetWidth > 0)) return;
-    if (tabs.dataset.ix !== undefined) setData(tabs, 'slide', '');
-    tabs.style.setProperty('--ix', `${on.offsetLeft}px`);
-    tabs.style.setProperty('--iw', `${on.offsetWidth}px`);
-    setData(tabs, 'ix', '');
-  }
-
-  function renderTabs(view) {
-    const changed = app.shownView !== view;
-    setData(root, 'view', view);
-    for (const tab of $('tabs').children) {
-      const on = tab.dataset.view === view;
-      setAttr(tab, 'aria-selected', on ? 'true' : 'false');
-      if (tab.tabIndex !== (on ? 0 : -1)) tab.tabIndex = on ? 0 : -1;
-    }
-    if (changed) {
-      placeIndicator(view);
-      if (app.shownView) fade($(`view-${view}`));
-    }
-    for (const b of $('filters').children) setAttr(b, 'aria-pressed', b.dataset.filter === app.filter ? 'true' : 'false');
-    setHidden($('filters'), view === 'activity');
-    for (const name of Object.keys(views)) setHidden($(`view-${name}`), name !== view);
-    setHidden($('rail'), view === 'activity' || !wide.matches);
-  }
-
-  // Beams: the running rows of the view that is shown (see beams.js). Called after a render and when a row scrolls in or out.
-  function applyBeams(t) {
-    if (!app.state || document.hidden) return;
-    const view = $(`view-${effectiveView()}`);
-    if (!view || typeof view.querySelectorAll !== 'function') return;
-    beams.apply([...view.querySelectorAll('.job:not([data-exit])')], { fresh: freshMachines(app.state, serverNow(t)), connected: app.lastOk > 0 && !app.stale });
   }
 
   function render() {
@@ -176,46 +147,62 @@ function start() {
       return;
     }
     const t = Date.now();
-    const silent = app.settingsChanged;
+    const silent = app.silent;
+    app.silent = false;
     const started = app.started;
-    app.settingsChanged = false;
     app.started = new Set();
     setText($('clock'), clockTime(t));
     renderConnection(t);
     setData(root, 'keys', app.keysOn ? null : 'off');
     const state = app.state;
-    const ctx = ctxFor(t);
     if (!state) {
-      setHidden($('content'), true);
-      fleet.update({ state: null }, ctx);
+      list.update({ sections: [], rows: [] }, { key: '', sel: '' }, { animate: false, fx: null, emptyText: 'Waiting for the first data…' });
       return;
     }
-    const view = ctx.view;
-    // Nothing animates on the first draw, on the first render after the tab came back, on a view that was just switched to, or when
-    // the user changed a setting (a filter shows rows that were already there).
-    ctx.animate = app.drawn && !app.returning && !silent && app.shownView === view && !reduced();
-    if (ctx.animate) {
-      ctx.fx = fx;
-      ctx.started = started;
-      ctx.rowFx = rowFxFor(started);
+    const now = serverNow(t);
+    // While the server does not answer nothing may look alive: no entrance, no glow, no sweep.
+    const animate = app.drawn && !app.returning && !silent && !reduced() && !app.stale;
+    const fx = animate ? rowFxFor(started, (el) => (el.parts && el.parts.row ? el.parts.row.sel.slice(4) : '')) : null;
+    const built = buildList(state, now, { query: app.query, filter: app.filter });
+    const before = lastList;
+    lastList = built;
+
+    // The selection: from the address on the first draw, else the first row; a selection hidden by a search moves to the first row of
+    // what is listed; one that is gone (a finished job that left the list, a removed machine) moves to the row that now has its place
+    // in the list, and the address follows. A job that is not in the list (an old one reached by its address) is still shown.
+    let resolved = app.sel ? resolveSelection(state, app.sel, now) : null;
+    const listed = built.rows.some((r) => r.sel === app.sel);
+    if (!app.sel && app.viewHint) {
+      const section = buildList(state, now).sections.find((s) => s.id === VIEW_SECTION[app.viewHint]);
+      app.sel = section ? section.rows[0].sel : '';
+      app.viewHint = '';
+      resolved = app.sel ? resolveSelection(state, app.sel, now) : null;
     }
-    const model = { state, fleet: fleetOf(state, ctx.now), groups: view === 'projects' ? groupJobs(state) : [], events: app.events, seeded: app.seeded, openedAt: app.openedAt };
-    const empty = state.machines.length === 0;
-    noMachines.update(empty);
-    setHidden($('content'), empty);
-    banner.update(model);
-    warnings.update(model);
-    fleet.update(model, ctx);
-    if (!empty) {
-      renderTabs(view);
-      views[view].update(model, ctx);
-      if (!$('rail').hidden) rail.update(model, ctx);
-      app.shownView = view;
+    if ((!resolved || (!listed && (app.query || app.filter))) && built.rows.length) {
+      const gone = Boolean(app.sel) && !resolved;
+      let at = 0;
+      if (gone) {
+        const was = before.rows.findIndex((r) => r.key === app.rowKey);
+        at = Math.min(Math.max(was >= 0 ? was : before.rows.findIndex((r) => r.sel === app.sel), 0), built.rows.length - 1);
+      }
+      app.sel = built.rows[at].sel;
+      app.rowKey = built.rows[at].key;
+      resolved = resolveSelection(state, app.sel, now);
+      if (gone) writeAddress({ sel: app.sel, view: '', m: '' });
     }
-    // Open rows stay open while their job is anywhere in the data, whichever tab shows it.
-    settleOpen(new Set(state.machines.flatMap((m) => m.jobs.map((j) => jobKey(m.id, j.id)))), t);
-    setData(root, 'mood', mood(state, app.feed.wentOffline, ctx.now));
-    applyBeams(t);
+    app.rowKey = list.update(built, { key: app.rowKey, sel: app.sel }, { animate, fx, emptyText: app.query ? `Nothing matches “${app.query}”` : app.filter ? 'Nothing in this section' : state.machines.length === 0 ? 'No machines yet' : '' });
+    glance.update(built.counts);
+    detail.update(resolved, app.sel, { now, state, counts: built.counts, running: built.running }, state.machines.length === 0 ? 'machines' : 'selection');
+    banner.update(state);
+    setAttr($('openBtn'), 'aria-disabled', resolved ? null : 'true');
+    setText($('fstat'), `${state.machines.length} ${state.machines.length === 1 ? 'machine' : 'machines'} · ${built.counts.running} ${built.counts.running === 1 ? 'job' : 'jobs'} running · updated ${Math.max(0, Math.round((now - state.generatedAt) / 1000))}s ago`);
+    setData(root, 'mood', mood(state, app.feed.wentOffline, now));
+    if (gfx) {
+      gfx.set('mood', MOOD[root.dataset.mood] ?? 0);
+      // Reconnecting: the beams calm down, as for an idle fleet; nothing is known to be running.
+      gfx.set('energy', app.stale ? 0 : Math.min(1, built.counts.running / 5));
+      gfx.setActive(!app.stale && built.counts.running > 0);
+    }
     palette.refresh();
     announcer.flush(t);
     app.drawn = true;
@@ -224,13 +211,8 @@ function start() {
 
   function ingest(raw) {
     const next = normalizeState(raw);
-    if (!app.state) {
-      app.seeded = seedEvents(next).reverse();
-      app.openedAt = Date.now();
-    }
     const fresh = app.feed.step(next).reverse(); // the first step is only a baseline: no events
     if (fresh.length) {
-      app.events = [...fresh, ...app.events].slice(0, MAX_EVENTS);
       for (const e of fresh) if (!e.seeded && (e.type === 'failed' || e.type === 'done')) announcer.add({ type: e.type, text: `${e.label} ${e.type} on ${e.machineName}` });
     }
     app.started = new Set(fresh.filter((e) => e.type === 'started' && !e.seeded && e.jobKey).map((e) => e.jobKey));
@@ -253,39 +235,48 @@ function start() {
     render();
   }
 
+  function toggleShader() {
+    app.shaderOn = !app.shaderOn;
+    saveShaderOn(app.shaderOn);
+    setData(root, 'bg', app.shaderOn ? null : 'off');
+    if (gfx) gfx.enable(app.shaderOn);
+  }
+
   // The command palette and its choices.
+  function jump(sel) {
+    app.query = '';
+    app.filter = '';
+    search.value = '';
+    writeAddress({ f: '' });
+    select(sel);
+  }
+
   function choose(item) {
     const t = item.target;
-    if (t.kind === 'view') setSettings({ view: t.view, machine: '' });
-    else if (t.kind === 'filter') setSettings({ filter: t.f });
-    else if (t.kind === 'machine') jumpToMachine(t.id);
-    else if (t.kind === 'group') jumpToGroup(t.key);
-    else if (t.kind === 'job') jumpToJob(t.key);
-    else if (t.name === 'close-open') {
-      closeAllJobs();
-      render();
+    if (t.kind === 'view') selectSection(t.view);
+    else if (t.kind === 'filter') setFilter(t.f);
+    else if (t.kind === 'machine') jump(`machine:${t.id}`);
+    else if (t.kind === 'job') jump(`job:${t.key}`);
+    else if (t.kind === 'group') {
+      const g = app.state && groupJobs(app.state).find((x) => x.key === t.key);
+      if (g) jump(groupSel(g));
     } else if (t.name === 'keys') {
       app.keysOn = !app.keysOn;
       saveKeysOn(app.keysOn);
       render();
-    }
+    } else if (t.name === 'shader') toggleShader();
   }
 
   const palette = mountPalette($('palette'), $('search'), {
     keysOn: () => app.keysOn,
-    index: () => buildIndex(app.state || NO_STATE, serverNow(Date.now()), { view: effectiveView(), filter: app.filter, keysOn: app.keysOn, anyOpen: openJobs.size > 0 }),
+    index: () => buildIndex(app.state || NO_STATE, serverNow(Date.now()), { filter: app.filter, keysOn: app.keysOn, shaderOn: app.shaderOn }),
     choose,
   });
 
-  // j / k: the next or previous job row (an event in the Activity tab) of the view that is shown.
-  function moveRow(dir) {
-    const view = effectiveView();
-    const rows = [...$(`view-${view}`).querySelectorAll(view === 'activity' ? 'button.ev' : '.job-head')].filter((el) => !el.closest('[hidden], [data-exit]'));
-    const at = rows.indexOf(document.activeElement);
-    const i = stepIndex(rows.length, at, dir);
-    if (i < 0) return;
-    rows[i].focus({ preventScroll: true });
-    rows[i].scrollIntoView({ block: 'nearest' });
+  // The arrow keys move the selection through the list.
+  function move(dir) {
+    const next = stepRow(lastList.rows, app.rowKey, dir);
+    if (next) select(next.sel, { rowKey: next.key, slide: false });
   }
 
   mountKeys({
@@ -296,41 +287,44 @@ function start() {
       else if (action === 'palette') palette.open();
       else if (action === 'help') palette.open({ help: true });
       else if (action === 'escape') {
-        if (!app.filter) return false;
-        setSettings({ filter: '' });
-      } else if (action === 'next') moveRow(1);
-      else if (action === 'prev') moveRow(-1);
-      else if (action.startsWith('view:')) setSettings({ view: action.slice(5), machine: '' });
+        if (phone.matches && win.dataset.detail !== undefined) closePane();
+        else if (app.query || app.filter) {
+          app.filter = '';
+          writeAddress({ f: '' });
+          setSearch('');
+        } else return false;
+      } else if (action.startsWith('view:')) selectSection(action.slice(5));
       return true;
     },
   });
-
-  // Tabs: roving tabindex, arrow keys, Home and End (the ARIA tab pattern).
-  $('tabs').addEventListener('click', (e) => {
-    const tab = e.target.closest?.('[data-view]');
-    if (tab) setSettings({ view: tab.dataset.view, machine: '' });
+  document.addEventListener('keydown', (e) => {
+    if (e.defaultPrevented || e.isComposing || e.keyCode === 229 || palette.isOpen || e.ctrlKey || e.altKey || e.metaKey) return;
+    const inSearch = e.target === search;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      if ((isTyping(e.target) && !inSearch) || (phone.matches && win.dataset.detail !== undefined)) return; // the pane is open: arrows scroll it
+      e.preventDefault();
+      move(e.key === 'ArrowDown' ? 1 : -1);
+    } else if (e.key === 'Enter' && (inSearch || e.target === $('list'))) {
+      openPane();
+    } else if (e.key === 'Escape' && inSearch) {
+      if (app.query) setSearch('');
+      else $('list').focus();
+    } else if (e.key.length === 1 && e.key !== ' ' && !isTyping(e.target) && !e.target.closest?.('button, dialog')) search.focus();
   });
-  $('tabs').addEventListener('keydown', (e) => {
-    const tabs = [...$('tabs').children];
-    const at = tabs.indexOf(document.activeElement);
-    const next = { ArrowRight: (at + 1) % tabs.length, ArrowLeft: (at - 1 + tabs.length) % tabs.length, Home: 0, End: tabs.length - 1 }[e.key];
-    if (next === undefined || at < 0) return;
-    e.preventDefault();
-    setSettings({ view: tabs[next].dataset.view, machine: '' });
-    tabs[next].focus();
+  search.addEventListener('focus', () => closePane(false)); // the search filters the list: show it
+  search.addEventListener('input', () => setSearch(search.value));
+  $('openBtn').addEventListener('click', () => {
+    if (app.sel) openPane();
   });
-  $('filters').addEventListener('click', (e) => {
-    const b = e.target.closest?.('[data-filter]');
-    if (b) setSettings({ filter: b.dataset.filter });
-  });
+  $('actBtn').addEventListener('click', () => palette.open());
   window.addEventListener('hashchange', () => {
-    readSettings();
-    openFromHash(location.hash);
-    app.settingsChanged = true;
+    const s = readHash(location.hash);
+    app.sel = selFromHash(location.hash);
+    app.rowKey = '';
+    app.viewHint = app.sel ? '' : s.view;
+    app.filter = s.f;
+    app.silent = true;
     render();
-  });
-  window.addEventListener('resize', () => {
-    if (app.shownView) placeIndicator(app.shownView);
   });
   // A hidden tab pauses every animation (CSS, data-hidden) and is not drawn; polling goes on. Coming back: one silent render.
   document.addEventListener('visibilitychange', () => {
@@ -341,21 +335,20 @@ function start() {
       poll(); // the data is as old as the tab was hidden: ask now, not at the next tick
     }
   });
-  if (typeof wide.addEventListener === 'function') wide.addEventListener('change', render);
 
+  mountSpotlight();
   setData(root, 'hidden', document.hidden ? '' : null);
-  openFromHash(location.hash);
-  readSettings();
+  setData(root, 'bg', app.shaderOn ? null : 'off');
+  const fromAddress = readHash(location.hash);
+  app.sel = selFromHash(location.hash);
+  app.viewHint = app.sel ? '' : fromAddress.view;
+  app.filter = fromAddress.f;
   try {
     ingest(JSON.parse($('boot').textContent));
   } catch {
     /* no embedded state: the first poll fills the page */
   }
   render();
-  if (app.machine && app.state) {
-    const card = machines.reveal(app.machine);
-    if (card) scrollTo(card);
-  }
   if (!app.state) poll();
   setInterval(poll, POLL_MS);
   setInterval(render, 1000);

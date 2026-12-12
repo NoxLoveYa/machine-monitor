@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { normalizeState, fleetOf, gpusOf, gpuSummary, groupJobs, groupSentence, createFeed, seedEvents, mood, pickBeams, matchesFilter } from '../public/model.js';
+import { normalizeState, fleetOf, gpusOf, gpuSummary, groupJobs, groupSentence, createFeed, mood } from '../public/model.js';
 import { agoShort, ratioOf, pctTone, degrees, watts } from '../public/format.js';
 
 const T = 1_700_000_000_000;
@@ -67,7 +67,6 @@ test('groupJobs: one group per project and worktree, across machines; "main" apa
   // rows: running (machine order), then failed
   assert.deepEqual(wt.rows.map((r) => r.key), ['desktop/b1', 'laptop/t1', 'laptop/f1']);
   assert.deepEqual(wt.rows.map((r) => r.machineName), ['Desktop', 'Laptop', 'Laptop']);
-  assert.equal(wt.lastAt, T, 'something is running now');
   // a job without a worktree lands in main, with the done job; queued counts as active
   assert.deepEqual(main.rows.map((r) => r.key), ['laptop/m1', 'desktop/d1']);
   assert.equal(main.worktree, 'main');
@@ -82,7 +81,6 @@ test('groupJobs: a quiet group, an idle project, a project the config does not l
   const quiet = groupJobs(snap([machine('desktop', 'Desktop', [job('d1', 'done', { finishedAgoSec: 7200, ...inApp('wt-docs') })])]));
   assert.equal(quiet.length, 1, 'the project has a job, so it is not also idle');
   assert.equal(quiet[0].active, false);
-  assert.equal(quiet[0].lastAt, T - 7200_000);
 
   const idle = groupJobs(snap([machine('desktop', 'Desktop'), machine('laptop', 'Laptop'), machine('mac', 'Mac')]));
   assert.equal(idle.length, 1);
@@ -209,15 +207,6 @@ test('feed: config generation and error', () => {
   assert.deepEqual(diff(bad, fixed).map((e) => [e.type, e.detail]), [['config', 'cleared']]);
 });
 
-test('seedEvents: running jobs started when they began, finished ones when they finished, all seeded', () => {
-  const s = snap([machine('desktop', 'Desktop', [job('a', 'running', { label: 'cargo test', elapsedSec: 60, ...inApp('wt-x') }), job('b', 'done', { finishedAgoSec: 600, durationSec: 30 }), job('c', 'failed', { finishedAgoSec: 120 }), job('q', 'queued')])]);
-  const events = seedEvents(s);
-  assert.deepEqual(events.map((e) => [e.type, e.jobKey, e.at, e.seeded]), [['done', 'desktop/b', T - 600_000, true], ['failed', 'desktop/c', T - 120_000, true], ['started', 'desktop/a', T - 60_000, true]]);
-  assert.equal(events[2].group, 'App / wt-x');
-  assert.equal(events[0].durationSec, 30);
-  assert.equal(new Set(events.map((e) => e.id)).size, 3);
-});
-
 test('mood: bad, warn, ok', () => {
   const calm = snap([machine('desktop', 'Desktop', [job('a', 'running'), job('old', 'failed', { finishedAgoSec: 3600 })])]);
   assert.equal(mood(calm, new Set(), T), 'ok');
@@ -230,47 +219,12 @@ test('mood: bad, warn, ok', () => {
   assert.equal(mood(calm, new Set(['desktop']), T), 'ok', 'and came back');
   assert.equal(mood(snap([machine('desktop', 'Desktop', [], { status: 'degraded' })]), new Set(), T), 'warn');
   assert.equal(mood(snap([machine('desktop', 'Desktop', [job('a', 'degraded')])]), new Set(), T), 'warn');
+  assert.equal(mood(snap([machine('desktop', 'Desktop', [job('a', 'degraded')], { status: 'offline' })]), new Set(), T), 'ok', 'a degraded job of a machine that does not answer is not a live warning');
+  assert.equal(mood(snap([machine('desktop', 'Desktop', [job('a', 'degraded')], { paused: true })]), new Set(), T), 'ok');
   assert.equal(mood(snap([], { config: { version: 2, generation: 2, error: { at: T, messages: ['x'] } } }), new Set(), T), 'warn');
   assert.equal(mood(failed, new Set(), T), 'bad', 'bad wins over warn');
 });
 
-test('matchesFilter: running and attention, for rows and for machines', () => {
-  const online = { status: 'online', jobs: [job('a', 'done')] };
-  const offline = { status: 'offline', jobs: [] };
-  const degraded = { status: 'degraded', jobs: [] };
-  assert.equal(matchesFilter('', { job: job('a', 'done') }), true);
-  assert.equal(matchesFilter('all', { job: job('a', 'done') }), true);
-  for (const [state, want] of [['running', true], ['degraded', true], ['queued', true], ['failed', false], ['done', false]]) assert.equal(matchesFilter('running', { job: job('a', state), machine: online }), want, state);
-  assert.equal(matchesFilter('attention', { job: job('f', 'failed', { finishedAgoSec: 60 }), machine: online }), true);
-  assert.equal(matchesFilter('attention', { job: job('f', 'failed', { finishedAgoSec: 3600 }), machine: online }), false, 'failed an hour ago');
-  assert.equal(matchesFilter('attention', { job: job('f', 'failed', { finishedAgoSec: 3500 }), machine: online }, 200), false, 'it aged out between polls');
-  assert.equal(matchesFilter('attention', { job: job('a', 'degraded'), machine: online }), true);
-  assert.equal(matchesFilter('attention', { job: job('a', 'running'), machine: online }), false);
-  assert.equal(matchesFilter('attention', { job: job('a', 'running'), machine: offline }), true, 'rows of an offline machine');
-  assert.equal(matchesFilter('attention', { job: job('a', 'running'), machine: degraded }), true);
-  assert.equal(matchesFilter('running', { machine: online }), false);
-  assert.equal(matchesFilter('running', { machine: { status: 'online', jobs: [job('a', 'queued')] } }), true);
-  assert.equal(matchesFilter('attention', { machine: offline }), true);
-  assert.equal(matchesFilter('attention', { machine: online }), false);
-  assert.equal(matchesFilter('attention', { machine: { status: 'online', jobs: [job('f', 'failed', { finishedAgoSec: 5 })] } }), true);
-});
-
-test('pickBeams: the first 12 eligible rows in order, none when the connection is not live', () => {
-  const items = Array.from({ length: 13 }, (_, i) => ({ key: `m/${i}`, state: 'running', visible: true, live: true, fresh: true }));
-  const picked = pickBeams(items);
-  assert.equal(picked.size, 12);
-  assert.equal(picked.has('m/11'), true);
-  assert.equal(picked.has('m/12'), false);
-  const mixed = [
-    { key: 'a', state: 'done', visible: true, live: true, fresh: true },
-    { key: 'b', state: 'running', visible: false, live: true, fresh: true },
-    { key: 'c', state: 'running', visible: true, live: false, fresh: true },
-    { key: 'd', state: 'running', visible: true, live: true, fresh: false },
-    { key: 'e', state: 'running', visible: true, live: true, fresh: true },
-  ];
-  assert.deepEqual([...pickBeams(mixed)], ['e']);
-  assert.equal(pickBeams(items, { connected: false }).size, 0);
-});
 
 test('fleetOf: one summary per machine, with running, failed and queue counts', () => {
   const s = snap([

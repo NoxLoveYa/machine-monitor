@@ -1,53 +1,44 @@
-// Empty states: "nothing matches the filter" and "no machines yet". Fixed texts; nothing here comes from machine data.
+// Empty states of the detail pane: "no machines yet" (with the commands that add one) and "nothing selected". Fixed texts; nothing
+// here comes from machine data.
 
 import { h, canCopy, setHidden } from './dom.js';
-
-const FILTER_NAME = { running: 'Running', attention: 'Attention' };
-
-// A block for a view whose filter left nothing: `Nothing matches "Running"` and a "Show all" button.
-export function mountNoMatch(root) {
-  const message = h('span');
-  const button = h('button', { class: 'link', type: 'button', text: 'Show all' });
-  const el = h('div', { class: 'nomatch card', hidden: true }, message, button);
-  root.append(el);
-  let ctx = null;
-  button.addEventListener('click', () => ctx && ctx.setFilter(''));
-  return {
-    // `shown`: how many items the view draws. The block shows when none and a filter is on.
-    update(shown, filter, c) {
-      ctx = c;
-      setHidden(el, shown > 0 || !FILTER_NAME[filter]);
-      const text = `Nothing matches "${FILTER_NAME[filter] || ''}"`;
-      if (message.textContent !== text) message.textContent = text;
-    },
-  };
-}
+import { block, iconBox } from './detail-parts.js';
 
 const COMMANDS = ['machine-monitor add laptop --ssh alice@laptop --name Laptop', 'machine-monitor add desktop'];
 
-// The card shown when the data arrived and has no machine.
-export function mountNoMachines(root) {
-  const rows = COMMANDS.map((command) => {
-    const copy = h('button', { class: 'link', type: 'button', text: 'Copy' });
-    copy.hidden = !canCopy();
-    copy.addEventListener('click', async () => {
-      try {
-        await navigator.clipboard.writeText(command);
-        copy.textContent = 'Copied';
-        setTimeout(() => {
-          copy.textContent = 'Copy';
-        }, 1500);
-      } catch {
-        /* a clipboard that refuses leaves the command to select by hand */
-      }
-    });
-    return h('div', { class: 'cmd' }, h('code', { text: command }), copy);
+function commandRow(command) {
+  const copy = h('button', { class: 'link', type: 'button', text: 'Copy' });
+  copy.hidden = !canCopy();
+  copy.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(command);
+      copy.textContent = 'Copied';
+      setTimeout(() => {
+        copy.textContent = 'Copy';
+      }, 1500);
+    } catch {
+      /* a clipboard that refuses leaves the command to select by hand */
+    }
   });
-  const el = h('section', { class: 'empty card', hidden: true }, h('h2', { text: 'No machines yet' }), h('p', { text: 'Add one; a running monitor picks it up within 2 seconds.' }), rows);
-  root.append(el);
+  return h('div', { class: 'cmdline' }, h('code', { text: command }), copy);
+}
+
+// -> { el, show(kind) } with kind 'machines' (none configured) or 'selection' (nothing to show).
+export function mountEmpty() {
+  const head = (name, title, text) => h('div', { class: 'd-head' }, iconBox(name, 'gray', true).el, h('div', { class: 'hx' }, h('h2', { text: title }), h('p', { class: 'crumbs', text })));
+  const machines = h(
+    'section',
+    { class: 'empty dv', hidden: true },
+    head('server', 'No machines yet', 'The monitor is running but has nothing to watch.'),
+    block('Add one', COMMANDS.map(commandRow), h('p', { class: 'muted', text: 'A running monitor picks it up within 2 seconds.' })).el,
+  );
+  const selection = h('section', { class: 'empty dv', hidden: true }, head('search', 'Nothing to show', 'Nothing matches. Clear the search with Esc, or pick another row.'));
+  const el = h('div', {}, machines, selection);
   return {
-    update(show) {
-      setHidden(el, !show);
+    el,
+    show(kind) {
+      setHidden(machines, kind !== 'machines');
+      setHidden(selection, kind !== 'selection');
     },
   };
 }

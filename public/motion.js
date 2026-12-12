@@ -4,7 +4,6 @@
 
 import { h, setText } from './dom.js';
 
-const TWEEN_MS = 400;
 const ENTER_MS = 450; // --dur-move
 const EXIT_FALLBACK_MS = 400;
 
@@ -56,38 +55,18 @@ export function exit(el) {
   finish(el, EXIT_FALLBACK_MS, () => el.remove());
 }
 
-// A view that was just switched to fades in (160 ms).
-export function fade(el) {
-  if (still()) return;
-  el.dataset.fade = '';
-  finish(el, 300, () => {
-    delete el.dataset.fade;
-  });
-}
-
-// What syncList takes as its last argument to animate enters and exits.
-export const fx = { enter, exit };
-
 const FLASH_MS = { done: 1300, failed: 1000, tile: 1000, sheen: 1000 };
 
-// The same for job rows. `started`: the row keys (data-open-key) of the jobs the event feed saw start in the poll just taken. Only
-// such a job gets the blue sheen: a running row that is new in the DOM (a filter change, a group expanded) did not just start.
-export const rowFxFor = (started) => ({
+// The same for job rows. `started`: the job keys of the jobs the event feed saw start in the poll just taken; `keyOf(el)` gives the
+// job key of a row element. Only such a job gets the blue sheen: a running row that is new in the DOM (a search, a section that
+// came back) did not just start.
+export const rowFxFor = (started, keyOf = (el) => el.dataset.openKey) => ({
   exit,
   enter(el) {
     enter(el);
-    if (el.dataset.state === 'running' && started && started.has(el.dataset.openKey)) flash(el, 'sheen');
+    if (el.dataset.state === 'running' && started && started.has(keyOf(el))) flash(el, 'sheen');
   },
 });
-
-// After a row was updated: a job that just became done or failed glows once, one the feed saw start sweeps once (see rowFxFor).
-// `before` is the row's data-state before the update (undefined for a new row, which enters instead).
-export function settled(el, before, started) {
-  const now = el.dataset.state;
-  if (before === undefined || before === now) return;
-  if (now === 'done' || now === 'failed') flash(el, now);
-  else if (now === 'running' && started && started.has(el.dataset.openKey)) flash(el, 'sheen');
-}
 
 // A one-shot effect on an element: a span that holds the glow (only its opacity moves) and removes itself. kind: done, failed,
 // tile (a machine tile: the same, smaller), sheen (a new running row).
@@ -98,38 +77,68 @@ export function flash(el, kind) {
   finish(span, FLASH_MS[kind] || 1000, () => span.remove());
 }
 
-// ---- number tickers: one shared requestAnimationFrame loop, stopped when nothing moves ----
+// ---- rolling digits: a big number whose digits roll (a transform in CSS) to the new value ----
 
-const active = new Map(); // element -> { from, to, start, fmt }
-let raf = 0;
-export const easeOut = (k) => 1 - (1 - k) ** 4;
+const DIGITS = '0123456789'.split('');
+const isDigit = (ch) => ch >= '0' && ch <= '9';
 
-function frame(t) {
-  raf = 0;
-  for (const [el, a] of active) {
-    if (a.start === null) a.start = t;
-    const k = Math.min(1, (t - a.start) / TWEEN_MS);
-    el.tweenNow = Math.round(a.from + (a.to - a.from) * easeOut(k));
-    setText(el, a.fmt(el.tweenNow));
-    if (k >= 1) active.delete(el);
-  }
-  if (active.size) raf = requestAnimationFrame(frame);
+// Makes `el` a ticker. set(text): a text of the same shape (digits in the same places) only moves the digit strips; another shape
+// is rebuilt. The text is also in a visually hidden span, so a screen reader reads the number, not the strips.
+export function ticker(el) {
+  el.classList.toggle('tk', true);
+  let current = null; // the text shown
+  let shape = null; // its characters
+  let sr = null;
+  return {
+    set(value) {
+      const str = String(value);
+      if (str === current) return;
+      const chars = [...str];
+      const same = shape !== null && shape.length === chars.length && chars.every((ch, i) => isDigit(ch) === isDigit(shape[i]));
+      if (same) {
+        chars.forEach((ch, i) => {
+          const node = el.children[i + 1];
+          if (isDigit(ch)) node.firstChild.style.setProperty('--d', ch);
+          else setText(node, ch);
+        });
+        setText(sr, str);
+      } else {
+        sr = h('span', { class: 'sr-only', text: str });
+        el.replaceChildren(
+          sr,
+          ...chars.map((ch) => {
+            if (!isDigit(ch)) return h('span', { text: ch, 'aria-hidden': 'true' });
+            const strip = h('span', { class: 's' }, ...DIGITS.map((n) => h('span', { text: n })));
+            strip.style.setProperty('--d', ch);
+            return h('span', { class: 'd', 'aria-hidden': 'true' }, strip);
+          }),
+        );
+      }
+      current = str;
+      shape = chars;
+    },
+  };
 }
 
-// Shows the number `to` as fmt(n) in `el`; when it changed, counts there in 400 ms. `animate` false (first render, a tab that came
-// back) or a still page: the text jumps. Asking again for the number already shown or on its way does nothing.
-export function tween(el, to, fmt, animate = true) {
-  const running = active.get(el);
-  if (!animate || still() || typeof requestAnimationFrame !== 'function' || el.tweenNow === undefined || !Number.isFinite(to)) {
-    active.delete(el);
-    el.tweenNow = Number.isFinite(to) ? to : undefined;
-    setText(el, fmt(to));
-    return;
-  }
-  if ((running ? running.to : el.tweenNow) === to) return;
-  active.set(el, { from: el.tweenNow, to, start: null, fmt });
-  if (!raf) raf = requestAnimationFrame(frame);
-}
+// ---- cursor spotlight: one listener, throttled to a frame; `.spot` elements read --mx / --my ----
 
-// Test hook: is a frame scheduled?
-export const ticking = () => raf !== 0;
+export function mountSpotlight(doc = document) {
+  let event = null;
+  let raf = 0;
+  doc.addEventListener(
+    'pointermove',
+    (e) => {
+      event = e;
+      if (raf || reduced()) return;
+      raf = requestAnimationFrame(() => {
+        raf = 0;
+        const el = event.target && typeof event.target.closest === 'function' ? event.target.closest('.spot') : null;
+        if (!el) return;
+        const r = el.getBoundingClientRect();
+        el.style.setProperty('--mx', `${Math.round(event.clientX - r.left)}px`);
+        el.style.setProperty('--my', `${Math.round(event.clientY - r.top)}px`);
+      });
+    },
+    { passive: true },
+  );
+}

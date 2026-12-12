@@ -30,20 +30,20 @@ test('mountKeys: ignores a composing IME, a handled event and typing; prevents t
   mountKeys({ keysOn: () => state.keysOn, paletteOpen: () => state.paletteOpen, run: (action) => (ran.push(action), result) });
   const press = (init) => dom.fire('keydown', init);
 
-  assert.equal(press({ key: 'j' }).defaultPrevented, true, 'j: handled');
-  assert.deepEqual(ran, ['next']);
+  assert.equal(press({ key: '1' }).defaultPrevented, true, '1: handled');
+  assert.deepEqual(ran, ['view:projects']);
   ran.length = 0;
 
-  assert.equal(press({ key: 'j', isComposing: true }).defaultPrevented, false);
-  assert.equal(press({ key: 'j', keyCode: 229 }).defaultPrevented, false, 'an IME reports keyCode 229');
-  assert.equal(press({ key: 'j', defaultPrevented: true }).defaultPrevented, true, 'it was already handled by someone else; left as it is');
+  assert.equal(press({ key: '1', isComposing: true }).defaultPrevented, false);
+  assert.equal(press({ key: '1', keyCode: 229 }).defaultPrevented, false, 'an IME reports keyCode 229');
+  assert.equal(press({ key: '1', defaultPrevented: true }).defaultPrevented, true, 'it was already handled by someone else; left as it is');
   assert.deepEqual(ran, [], 'none of them reached the handler');
 
   const input = dom.document.createElement('input');
   input.tagName = 'INPUT';
-  assert.equal(press({ key: 'j', target: input }).defaultPrevented, false, 'a letter typed in a field is text');
+  assert.equal(press({ key: '1', target: input }).defaultPrevented, false, 'a letter typed in a field is text');
   const editable = Object.assign(dom.document.createElement('div'), { isContentEditable: true });
-  assert.equal(press({ key: 'k', target: editable }).defaultPrevented, false);
+  assert.equal(press({ key: '2', target: editable }).defaultPrevented, false);
   assert.deepEqual(ran, []);
   assert.equal(press({ key: 'k', ctrlKey: true, target: input }).defaultPrevented, true, 'Ctrl K works in a field');
   assert.deepEqual(ran, ['palette-toggle']);
@@ -59,12 +59,12 @@ test('mountKeys: ignores a composing IME, a handled event and typing; prevents t
   ran.length = 0;
 
   state.keysOn = false;
-  assert.equal(press({ key: 'j' }).defaultPrevented, false, 'single keys can be turned off');
+  assert.equal(press({ key: '1' }).defaultPrevented, false, 'single keys can be turned off');
   assert.equal(press({ key: 'k', ctrlKey: true }).defaultPrevented, true, 'Ctrl K cannot');
   state.keysOn = true;
   state.paletteOpen = true;
   ran.length = 0;
-  assert.equal(press({ key: 'j' }).defaultPrevented, false, 'the open dialog has the keyboard');
+  assert.equal(press({ key: '1' }).defaultPrevented, false, 'the open dialog has the keyboard');
   assert.equal(press({ key: 'k', ctrlKey: true }).defaultPrevented, true);
   assert.deepEqual(ran, ['palette-toggle']);
 });
@@ -79,29 +79,24 @@ function page() {
   const body = document.body;
   body.replaceChildren();
   document.activeElement = body;
-  const tabs = document.createElement('div');
-  tabs.attrs.id = 'tabs';
-  const tab = document.createElement('button');
-  tab.attrs['aria-selected'] = 'true';
-  tabs.append(tab);
+  const listbox = document.createElement('div');
+  listbox.attrs.id = 'list';
   const rows = document.createElement('div');
+  listbox.append(rows);
   const dialog = document.createElement('dialog');
   const button = document.createElement('button');
   button.hidden = true;
-  body.append(tabs, rows, button, dialog);
+  body.append(listbox, button, dialog);
   const host = { items: [entry('a', 'Alpha'), entry('b', 'Beta'), entry('c', 'Gamma')], chosen: [], keysOn: () => true, index() { return this.items; }, choose(item) { this.chosen.push(item.id); } };
   const palette = mountPalette(dialog, button, host);
   const input = dialog.querySelector('.pal-input');
   const list = dialog.querySelector('.pal-list');
   const row = (key) => {
-    const job = document.createElement('div');
-    job.classes.add('job');
-    job.dataset.openKey = key;
-    const head = document.createElement('button');
-    head.classes.add('job-head');
-    job.append(head, document.createElement('div'));
-    rows.append(job);
-    return { job, head };
+    const el = document.createElement('div');
+    el.dataset.key = key;
+    el.attrs.tabindex = '0';
+    rows.append(el);
+    return el;
   };
   const ids = () => list.children.map((o) => o.attrs.id);
   const selected = () => list.children.filter((o) => o.attrs['aria-selected'] === 'true').map((o) => o.textContent.trim().split(' ')[0]);
@@ -110,7 +105,7 @@ function page() {
     input.dispatch('input');
   };
   const keydown = (init) => input.dispatch('keydown', init);
-  return { palette, dialog, button, host, input, list, tab, row, ids, selected, type, keydown, status: dialog.querySelector('[role="status"]') };
+  return { palette, dialog, button, host, input, list, listbox, row, ids, selected, type, keydown, status: dialog.querySelector('[role="status"]') };
 }
 
 test('palette: aria-activedescendant follows the selection, wraps, and survives a refresh while the list changes around it', () => {
@@ -186,60 +181,91 @@ test('palette: the backdrop closes it only when the press and the release both h
   assert.equal(p.dialog.open, false);
 });
 
-test('palette: the focus goes back to the opener, to the same job\'s new row when the opener row is leaving, else to the selected tab', async () => {
+test('palette: the focus goes back to the opener; when the opener is gone or leaving, to the list; a choice that moved the focus keeps it', async () => {
   // 1. the opener is still there
   let p = page();
-  let a = p.row('m/1');
-  a.head.focus();
+  let a = p.row('job:m/1');
+  a.focus();
   p.palette.open();
   assert.equal(dom.document.activeElement, p.input);
   p.palette.close();
   await settle();
-  assert.equal(dom.document.activeElement, a.head);
+  assert.equal(dom.document.activeElement, a);
 
-  // 2. the opener's row was redrawn while the dialog was open: the old one fades (inert, data-exit), a new one has the same key
+  // 2. the opener's row was redrawn while the dialog was open: the old one is leaving (inert, data-exit): the list gets the focus
   p = page();
-  a = p.row('m/1');
-  a.head.focus();
+  a = p.row('job:m/1');
+  a.focus();
   p.palette.open();
-  a.job.dataset.exit = '';
-  a.job.attrs.inert = '';
-  const b = p.row('m/1');
+  a.dataset.exit = '';
+  a.attrs.inert = '';
   p.palette.close();
   await settle();
-  assert.notEqual(dom.document.activeElement, dom.document.body, 'not lost to <body>');
-  assert.equal(dom.document.activeElement, b.head, 'the live row of the same job');
+  assert.equal(dom.document.activeElement, p.listbox, 'not lost to <body>');
 
-  // 3. the opener is gone and its job has no row: the selected tab
+  // 3. the opener is gone: the list
   p = page();
-  a = p.row('m/1');
-  a.head.focus();
+  a = p.row('job:m/1');
+  a.focus();
   p.palette.open();
-  a.job.remove();
+  a.remove();
   p.palette.close();
   await settle();
-  assert.equal(dom.document.activeElement, p.tab);
+  assert.equal(dom.document.activeElement, p.listbox);
 
-  // 4. the opener is not a row and went away: the selected tab
+  // 4. a choice moved the focus itself: the palette leaves it there
   p = page();
-  const loose = dom.document.createElement('button');
-  dom.document.body.append(loose);
-  loose.focus();
+  a = p.row('job:m/1');
+  const target = p.row('job:m/2');
+  a.focus();
   p.palette.open();
-  loose.remove();
-  p.palette.close();
-  await settle();
-  assert.equal(dom.document.activeElement, p.tab);
-
-  // 5. a choice moved the focus itself: the palette leaves it there
-  p = page();
-  a = p.row('m/1');
-  const target = p.row('m/2');
-  a.head.focus();
-  p.palette.open();
-  p.host.choose = () => target.head.focus();
+  p.host.choose = () => target.focus();
   p.type('a');
   p.keydown({ key: 'Enter' });
   await settle();
-  assert.equal(dom.document.activeElement, target.head);
+  assert.equal(dom.document.activeElement, target);
+
+  // 5. the opener is gone while the slide-over is open: the list is inert, so the pane's Back button
+  p = page();
+  const win = dom.document.createElement('div');
+  win.attrs.id = 'win';
+  win.dataset.detail = '';
+  const pane = dom.document.createElement('div');
+  pane.attrs.id = 'detail';
+  const back = dom.document.createElement('button');
+  back.className = 'back';
+  pane.append(back);
+  win.append(pane);
+  dom.document.body.append(win);
+  a = p.row('job:m/1');
+  a.focus();
+  p.palette.open();
+  a.remove();
+  p.palette.close();
+  await settle();
+  assert.equal(dom.document.activeElement, back);
+});
+test('palette: an empty query lists under headings, a prefix lists one kind, a typed query is one ranked list; options carry an icon and a right-hand word', () => {
+  const p = page();
+  p.host.items = [{ ...entry('m1', 'Alpha'), attention: true, icon: 'server', tone: 'orange', right: 'Linux' }, { ...entry('v1', 'Projects', 'view'), key: '1', icon: 'branch', right: 'view' }, entry('f1', 'Show running only', 'filter')];
+  p.palette.open();
+  const heads = () => p.list.children.filter((k) => k.classes.has('sec')).map((k) => k.textContent);
+  assert.deepEqual(heads(), ['Needs attention', 'Go to', 'Show']);
+  assert.equal(p.list.children.filter((k) => k.attrs.role === 'option').length, 3, 'headings are not options');
+  const first = p.list.children.find((k) => k.attrs.role === 'option');
+  assert.ok(first.querySelector('.ico svg'), 'an icon');
+  // A listbox holds options only: the headings are hidden from assistive technology and each option below one is described by it.
+  for (const k of p.list.children.filter((k) => k.attrs.role !== 'option')) assert.equal(k.attrs['aria-hidden'], 'true');
+  const described = p.list.children.filter((k) => k.attrs.role === 'option').map((k) => p.list.children.find((x) => x.attrs.id === k.attrs['aria-describedby'])?.textContent);
+  assert.deepEqual(described, ['Needs attention', 'Go to', 'Show']);
+  assert.equal(first.querySelector('.ico').dataset.tone, 'orange');
+  assert.equal(first.querySelector('.type').textContent, 'Linux');
+  assert.equal(p.list.children.find((k) => k.textContent.startsWith('Projects')).querySelector('.type').textContent, '1', 'a view shows its key');
+  p.type('@');
+  assert.deepEqual(heads(), ['Machines']);
+  p.type('a');
+  assert.deepEqual(heads(), [], 'a typed query lists by match, without headings');
+  assert.equal(p.list.children.some((k) => 'aria-describedby' in k.attrs), false, 'and no option points at a heading');
+  p.type('');
+  assert.deepEqual(heads(), ['Needs attention', 'Go to', 'Show'], 'and back');
 });

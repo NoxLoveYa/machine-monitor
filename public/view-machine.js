@@ -1,0 +1,137 @@
+// The detail pane of a machine: four big gauges (CPU, memory, GPU, disk), the hardware facts (every GPU, every disk, power), the
+// notes and queues its collectors listed, and its jobs. Built once per selected machine, then updated in place every second.
+
+import { h, setData, setHidden, setText, syncList } from './dom.js';
+import { agoShort, bytes, degrees, duration, OS_NAME, STATUS, watts } from './format.js';
+import { block, banner, iconBox, setTile, syncItems, syncKv, tile } from './detail-parts.js';
+import { machineJobRows } from './list-model.js';
+import { createRow, updateRow } from './list-row.js';
+import { gpusOf, isLive } from './model.js';
+
+const pct = (v) => (Number.isFinite(v) ? `${Math.round(v)}%` : '—');
+
+// The busiest GPU of a machine (by load), or null.
+const busiest = (gpus) => gpus.reduce((a, g) => (a === null || (g.util ?? -1) > (a.util ?? -1) ? g : a), null);
+
+const powerLine = (p) => {
+  if (!p) return '';
+  const source = p.source === 'battery' ? `Battery${p.percent != null ? ` ${p.percent}%` : ''}` : p.source === 'ac' ? `AC power${p.percent != null ? ` · ${p.percent}%${p.charging ? ' charging' : ''}` : ''}` : '';
+  return [source, p.mode, p.sleepDisabled ? 'sleep disabled' : ''].filter(Boolean).join(' · ');
+};
+
+// host: { select(row) } for a click on one of its jobs.
+export function mountMachine(host) {
+  const icoBox = iconBox('desktop', 'green', true);
+  const title = h('h2');
+  const crumbs = h('p', { class: 'crumbs' });
+  const pill = h('span', { class: 'pill' });
+  const note = banner();
+  const gauges = [tile('CPU', { gauge: true }), tile('Memory', { gauge: true }), tile('GPU', { gauge: true }), tile('Disk', { gauge: true })];
+  const tiles = h('div', { class: 'tiles gauges two' }, ...gauges.map((t) => t.el));
+  const hardware = h('dl', { class: 'kv' });
+  const hardwareBlock = block('Hardware and power', hardware);
+  const notes = h('div', { class: 'notes' });
+  const queues = h('div', { class: 'queues' });
+  const jobs = h('div', { class: 'jl', role: 'list', 'aria-label': 'Jobs on this machine' });
+  const jobsBlock = block('Jobs on this machine', jobs);
+  const el = h('div', { class: 'dv' }, h('div', { class: 'd-head' }, icoBox.el, h('div', { class: 'hx' }, title, crumbs), pill), note.el, tiles, hardwareBlock.el, notes, queues, jobsBlock.el);
+
+  function updateNotes(m) {
+    syncList(
+      notes,
+      m.notes,
+      (n) => n.id || 'note',
+      () => {
+        const rows = h('div', { class: 'items' });
+        const detail = h('div', { class: 'note-detail' });
+        const head = h('div', { class: 'note-row' }, h('span', { class: 'k' }), h('span', { class: 'v' }));
+        const item = h('div', { class: 'dsec note' }, h('h3'), head, detail, rows);
+        item.parts = { head, detail, rows };
+        return item;
+      },
+      (item, n) => {
+        setText(item.firstChild, n.label || '');
+        setText(item.parts.head.firstChild, n.value || '');
+        setData(item.parts.head, 'tone', n.tone || null);
+        setHidden(item.parts.head, !n.value);
+        setText(item.parts.detail, n.detail || '');
+        setHidden(item.parts.detail, !n.detail);
+        syncItems(item.parts.rows, (n.items || []).map((i) => ({ label: i.label, value: i.value || '', sub: i.sub || '' })));
+      },
+    );
+  }
+
+  function updateQueues(m) {
+    syncList(
+      queues,
+      m.queues.map((queue, i) => ({ queue, i })),
+      ({ i }) => i,
+      () => h('div', { class: 'dsec' }, h('h3'), h('div', { class: 'items' })),
+      (item, { queue }) => {
+        setText(item.firstChild, queue.title || 'Queue');
+        const items = Array.isArray(queue.items) ? queue.items : [];
+        syncItems(item.lastChild, items.length ? items.map((i) => ({ label: `${i.n != null ? `#${i.n} ` : ''}${i.label || ''}`, value: i.state || '' })) : [{ label: 'No runs', value: '' }]);
+      },
+    );
+  }
+
+  function update(data, ctx) {
+    const m = data.machine;
+    const now = ctx.now;
+    const live = isLive(m);
+    const status = m.paused ? 'paused' : m.status;
+    const [tone, word] = STATUS[status] || STATUS.offline;
+    const hl = m.health || {};
+    const ageSec = m.updatedAt ? Math.max(0, (now - m.updatedAt) / 1000) : null;
+    const gpus = gpusOf(hl);
+    const gpu = busiest(gpus);
+    const disks = (hl.disks || []).filter((d) => d.total).map((d) => ({ ...d, used: ((d.total - d.free) / d.total) * 100 }));
+    const disk = disks.reduce((a, d) => (a === null || d.used > a.used ? d : a), null);
+
+    icoBox.set(hl.power?.source === 'battery' ? 'laptop' : m.os === 'macos' ? 'mac' : m.os === 'linux' ? 'server' : 'desktop', tone);
+    setText(title, m.name || m.id);
+    setText(crumbs, [OS_NAME[m.os] || m.os || '', m.transport === 'ssh' ? 'remote' : 'this machine', m.paused ? 'paused in the config' : ageSec === null ? 'waiting for the first data' : `updated ${duration(ageSec)} ago`].filter(Boolean).join(' · '));
+    setData(pill, 'tone', tone);
+    setText(pill, word);
+    const noData = live ? Object.keys(m.collectorErrors || {}) : [];
+    const hostKey = typeof m.error === 'string' && /host key/i.test(m.error);
+    const message = m.paused
+      ? ''
+      : hostKey
+        ? `${m.error} · Run ssh to this machine once by hand, check the fingerprint and accept it. The monitor never adds host keys.`
+        : m.status === 'offline'
+          ? `Offline${ageSec !== null ? ` for ${agoShort(ageSec).replace(' ago', '')}` : ''}${m.error ? ` · ${m.error}` : ''} · showing the last values`
+          : m.error
+            ? `Degraded · ${m.error}`
+            : noData.length
+              ? `No data from: ${noData.join(', ')}`
+              : '';
+    note.set(message, m.status === 'offline' ? 'gray' : 'orange');
+    setData(tiles, 'dim', live ? null : '');
+
+    const cpu = hl.cpu || {};
+    setTile(gauges[0], pct(cpu.pct), '', cpu.cores ? `${cpu.cores} cores` : '', Number.isFinite(cpu.pct) ? cpu.pct : null);
+    const mem = hl.mem || {};
+    const memPct = mem.total ? (mem.used / mem.total) * 100 : null;
+    setTile(gauges[1], pct(memPct), '', mem.total ? `${bytes(mem.used)} of ${bytes(mem.total)}` : '', memPct);
+    setTile(gauges[2], gpu && gpu.util !== null ? pct(gpu.util) : '—', '', gpu ? [gpu.name, degrees(gpu.temp), watts(gpu.powerW, gpu.powerLimitW)].filter(Boolean).join(' · ') : 'no GPU reported', gpu ? gpu.util : null);
+    setTile(gauges[3], disk ? pct(disk.used) : '—', '', disk ? `${disk.name} · ${bytes(disk.free)} free` : 'no disk reported', disk ? disk.used : null);
+
+    const rows = [];
+    gpus.forEach((g, i) => {
+      const vram = g.memPct !== null ? `VRAM ${bytes(g.memUsed)} of ${bytes(g.memTotal)}` : g.memUsed !== null ? `${g.vendor === 'apple' ? 'unified memory' : 'VRAM'} ${bytes(g.memUsed)} used` : '';
+      rows.push([gpus.length > 1 ? `GPU ${i} · ${g.name}` : `GPU · ${g.name}`, [g.util !== null ? `${Math.round(g.util)}% load` : '', vram, degrees(g.temp), watts(g.powerW, g.powerLimitW), g.encUtil > 0 ? `enc ${Math.round(g.encUtil)}%` : '', g.decUtil > 0 ? `dec ${Math.round(g.decUtil)}%` : ''].filter(Boolean).join(' · ') || '—']);
+    });
+    for (const d of disks) rows.push([`Disk ${d.name}`, `${Math.round(d.used)}% used · ${bytes(d.free)} free of ${bytes(d.total)}`]);
+    const power = powerLine(hl.power);
+    if (power) rows.push(['Power', power]);
+    setHidden(hardwareBlock.el, rows.length === 0);
+    syncKv(hardware, rows);
+    updateNotes(m);
+    updateQueues(m);
+    setHidden(jobsBlock.el, m.jobs.length === 0);
+    syncList(jobs, machineJobRows(ctx.state, m, now), (r) => r.key, () => createRow(host, { inPane: true }), (rowEl, r) => updateRow(rowEl, r, false));
+  }
+
+  return { el, update };
+}

@@ -1,7 +1,7 @@
 // The page's model: pure functions from /api/state (v1 or v2) to what the views draw. No DOM, no clock, no globals:
 // the time is always an argument, so every function here can be tested with invented data.
 
-import { VERB } from './format.js';
+import { agoShort, VERB } from './format.js';
 import { jobKey } from './url.js';
 
 const LIVE = new Set(['online', 'degraded']);
@@ -11,16 +11,21 @@ const TILE_FAILED_SEC = 900; // the red "1 failed" on a fleet tile
 const MOOD_FAILED_SEC = 900;
 const SENTENCE_CLAUSES = 3;
 const STATE_ORDER = { running: 0, degraded: 1, queued: 2, failed: 3, done: 4 };
-const MAX_BEAMS = 12;
 
 const arr = (v) => (Array.isArray(v) ? v : []);
 const objects = (v) => arr(v).filter((x) => x && typeof x === 'object' && !Array.isArray(x));
 const finite = (v, fallback) => (Number.isFinite(v) ? v : fallback);
 const text = (v) => (typeof v === 'string' ? v : '');
-export const isLive = (m) => LIVE.has(m.status);
+// A machine that answers: online or degraded, and not paused in the config.
+export const isLive = (m) => LIVE.has(m.status) && m.paused !== true;
 
 // Seconds since the snapshot was taken, for a clock that reads `now` (ms). Never negative.
-const sinceSec = (state, now) => (now === undefined ? 0 : Math.max(0, (now - state.generatedAt) / 1000));
+export const sinceSec = (state, now) => (now === undefined ? 0 : Math.max(0, (now - state.generatedAt) / 1000));
+
+// How long ago a finished job finished, at the page clock `now` (ms): the collector's `finishedAgoSec` is as of the machine's own
+// report (`updatedAt`), so a machine that reported long ago (offline, paused) has aged jobs, whatever it says now. A machine with no
+// `updatedAt` falls back to `extra`, the time since the snapshot (see sinceSec); no `now`: the bare `finishedAgoSec`.
+export const finishedAge = (machine, job, now, extra = 0) => finite(job.finishedAgoSec, 0) + (now !== undefined && machine.updatedAt ? Math.max(0, (now - machine.updatedAt) / 1000) : extra);
 
 // v1 `{ generatedAt, machines }` and v2 state both come out in one shape: config (version 1 for v1), projects, and per machine
 // `paused`, `projects`, `jobs`, `queues`, `notes`. Copies what it changes; the input is left alone.
@@ -108,7 +113,7 @@ export function fleetOf(state, now) {
       gpu: gpuSummary(hl),
       reason: m.error || (noData.length ? `no data: ${noData.join(', ')}` : ''),
       running: m.jobs.filter((j) => j.state === 'running' || j.state === 'degraded').length,
-      failed: m.jobs.filter((j) => j.state === 'failed' && finite(j.finishedAgoSec, 0) + extra < TILE_FAILED_SEC).length,
+      failed: m.jobs.filter((j) => j.state === 'failed' && finishedAge(m, j, now, extra) < TILE_FAILED_SEC).length,
       queue: queue ? `queue ${queue}` : '',
       power: hl.power || null,
     };
@@ -125,7 +130,7 @@ export function groupJobs(state) {
   const groups = new Map();
   const machineOrder = new Map(state.machines.map((m, i) => [m.id, i]));
   const add = (key, init) => {
-    if (!groups.has(key)) groups.set(key, { key, ...init, active: false, idle: false, counts: { running: 0, queued: 0, degraded: 0, failed: 0, done: 0, stale: 0 }, lastAt: 0, asOf: state.generatedAt, machines: [], rows: [] });
+    if (!groups.has(key)) groups.set(key, { key, ...init, active: false, idle: false, counts: { running: 0, queued: 0, degraded: 0, failed: 0, done: 0, stale: 0 }, asOf: state.generatedAt, machines: [], rows: [] });
     return groups.get(key);
   };
   for (const m of state.machines) {
@@ -140,12 +145,10 @@ export function groupJobs(state) {
         group = add('\0unassigned', { type: 'unassigned', projectId: '', name: 'Unassigned', worktree: '' });
       }
       const live = isLive(m);
-      group.rows.push({ key: jobKey(m.id, job.id), machineId: m.id, machineName: m.name || m.id, live, job, order: [STATE_ORDER[job.state] ?? 5, machineOrder.get(m.id), index] });
+      group.rows.push({ key: jobKey(m.id, job.id), machineId: m.id, machineName: m.name || m.id, updatedAt: m.updatedAt, live, job, order: [STATE_ORDER[job.state] ?? 5, machineOrder.get(m.id), index] });
       // What "is running" says nothing about a machine that is not live: those rows are counted apart, as stale.
       if (!live && RUNNING_LIKE.has(job.state)) group.counts.stale++;
       else if (job.state in group.counts && job.state !== 'stale') group.counts[job.state]++;
-      const at = job.state === 'done' || job.state === 'failed' ? state.generatedAt - finite(job.finishedAgoSec, 0) * 1000 : state.generatedAt;
-      group.lastAt = Math.max(group.lastAt, at);
       if (!group.machines.includes(m.name || m.id)) group.machines.push(m.name || m.id);
     });
   }
@@ -193,7 +196,7 @@ export function groupSentence(group, now) {
   for (const r of live.filter((x) => x.job.state === 'queued')) clause('queued', 'gray', r);
   for (const r of live.filter((x) => x.job.state === 'degraded')) clause('degraded', 'orange', r);
   for (const r of group.rows.filter((x) => x.job.state === 'failed')) {
-    const agoSec = finite(r.job.finishedAgoSec, 0) + extra;
+    const agoSec = finishedAge(r, r.job, now, extra);
     if (agoSec < FAILED_FRESH_SEC) clause('failed', 'red', r, agoSec);
   }
   if (clauses.length <= SENTENCE_CLAUSES) return clauses;
@@ -203,8 +206,8 @@ export function groupSentence(group, now) {
 
 const eventOf = (next, type, m, extra = {}) => ({ id: `${next.generatedAt}:${type}:${extra.jobKey || m?.id || ''}`, at: next.generatedAt, type, machineId: m?.id, machineName: m ? m.name || m.id : undefined, seeded: false, ...extra });
 
-// What a job's group reads as in the feed: "App / wt-x", a label, or nothing.
-function groupOfJob(job, projects) {
+// What a job's group reads as in the feed and the list: "App / wt-x", a label, or nothing.
+export function groupOfJob(job, projects) {
   if (job.projectId) return `${projects.find((p) => p.id === job.projectId)?.name || job.projectId} / ${job.worktree || 'main'}`;
   return job.project || undefined;
 }
@@ -228,16 +231,10 @@ function seedMachine(state, m) {
   return out;
 }
 
-// The events of the first snapshot, oldest first (see createFeed for the ones after it).
-export function seedEvents(state) {
-  return state.machines.flatMap((m) => seedMachine(state, m)).sort((a, b) => a.at - b.at);
-}
-
 // Turns a series of normalized snapshots into events. Stateful, because one snapshot can lie: a collector that failed to parse
 // drops its jobs for a poll while the machine stays online, and an offline blip keeps the machine's old data. Per machine it
 // remembers the last jobs it saw live, and the keys it already reported as done or failed.
-//   step(next) -> events since the previous step, oldest first. The first step only takes a baseline and gives [] (the page shows
-//   seedEvents for it). A machine that gets data later (added by a config reload, first poll answered late) gives seeded events.
+//   step(next) -> events since the previous step, oldest first. The first step only takes a baseline and gives []. A machine that gets data later (added by a config reload, first poll answered late) gives seeded events.
 //   wentOffline -> Set of the machine ids that went offline during this session and have not come back (for `mood`).
 // Jobs are compared only for a live machine whose `updatedAt` changed, against what it last reported live, so a stale or offline
 // machine never invents "ended" events and a job that finished during a blip is not lost. A machine with collector errors, or
@@ -357,34 +354,40 @@ function durationOf(was, seenAt, next) {
 // (`wentOffline` from createFeed, a Set of ids) is still offline; `warn` = a degraded machine or job, or a config error; else `ok`.
 export function mood(state, wentOffline = new Set(), now) {
   const extra = sinceSec(state, now);
-  const jobs = state.machines.flatMap((m) => m.jobs);
-  if (jobs.some((j) => j.state === 'failed' && finite(j.finishedAgoSec, 0) + extra < MOOD_FAILED_SEC)) return 'bad';
+  if (state.machines.some((m) => m.jobs.some((j) => j.state === 'failed' && finishedAge(m, j, now, extra) < MOOD_FAILED_SEC))) return 'bad';
   if (state.machines.some((m) => m.status === 'offline' && wentOffline.has(m.id))) return 'bad';
-  if (state.machines.some((m) => m.status === 'degraded') || jobs.some((j) => j.state === 'degraded') || state.config.error) return 'warn';
+  if (state.machines.some((m) => m.status === 'degraded') || state.machines.some((m) => m.jobs.some((j) => jobState(m, j) === 'degraded')) || state.config.error) return 'warn';
   return 'ok';
 }
 
-// Which rows get an animated beam: the first 12, in the order given (DOM order), that are running, on screen, on a live machine
-// with fresh data, while the page's connection is live. Items: `{ key, state, visible, live, fresh }`. -> Set of keys.
-export function pickBeams(items, { connected = true, limit = MAX_BEAMS } = {}) {
-  const keys = new Set();
-  if (!connected) return keys;
-  for (const it of items) {
-    if (keys.size >= limit) break;
-    if (it.state === 'running' && it.visible && it.live && it.fresh) keys.add(it.key);
-  }
-  return keys;
+// Seconds a live machine's running job has gone on since the machine's data was taken (elapsed time, the ETA); 0 for a machine that
+// is not live, whose numbers are frozen. (A finished job's age is finishedAge: that one keeps counting.)
+export function jobSince(machine, now) {
+  return isLive(machine) && machine.updatedAt ? Math.max(0, (now - machine.updatedAt) / 1000) : 0;
 }
 
-// The Running and Attention filters. `all` (or empty) matches everything. A row passes `{ job, machine }`; a machine tile or
-// column passes `{ machine }`. `extraSec` is the time since the snapshot, so a failure ages out of "attention" between polls.
-// Running = running, degraded, queued. Attention = failed within the hour, degraded, and everything of an offline or degraded machine.
-export function matchesFilter(filter, { job, machine } = {}, extraSec = 0) {
-  if (filter !== 'running' && filter !== 'attention') return true;
-  const running = (j) => RUNNING_LIKE.has(j.state);
-  const attention = (j) => j.state === 'degraded' || (j.state === 'failed' && finite(j.finishedAgoSec, 0) + extraSec < FAILED_FRESH_SEC);
-  if (filter === 'running') return job ? running(job) : arr(machine?.jobs).some(running);
-  const unwell = machine && (machine.status === 'offline' || machine.status === 'degraded');
-  if (job) return attention(job) || Boolean(unwell);
-  return Boolean(unwell) || arr(machine?.jobs).some(attention);
+// How a job of a machine that is not live reads: "last seen 3m ago". Its numbers are frozen at the machine's last report, so the
+// page never calls such a job "running".
+export function lastSeen(machine, now) {
+  return machine.updatedAt ? `last seen ${agoShort(Math.max(0, (now - machine.updatedAt) / 1000))}` : 'not seen yet';
+}
+
+// What the page may claim about a job: its own state, except 'stale' for a job that was running, degraded or queued on a machine
+// that is not live (offline, paused, connecting): its numbers are the last report's, so the page never calls it running.
+export const jobState = (machine, job) => (!isLive(machine) && RUNNING_LIKE.has(job.state) ? 'stale' : job.state);
+export const isStale = (machine, job) => jobState(machine, job) === 'stale';
+
+// A job's progress: `ratio` 0..1 (null without a total), `pct` whole percent (null), `estimate` (the total is a guess), the
+// collector's `label`, and `etaSec` (null when the collector gave none). `since`: see jobSince.
+export function progressOf(job, since = 0) {
+  const p = job.progress;
+  if (!p) return { ratio: null, pct: null, estimate: false, label: '', etaSec: null };
+  const ratio = p.total > 0 && Number.isFinite(p.done) ? Math.max(0, Math.min(1, p.done / p.total)) : null;
+  return {
+    ratio,
+    pct: ratio === null ? null : Math.floor(ratio * 100),
+    estimate: p.estimate === true,
+    label: text(p.label),
+    etaSec: Number.isFinite(p.etaSeconds) ? Math.max(0, p.etaSeconds - since) : null,
+  };
 }

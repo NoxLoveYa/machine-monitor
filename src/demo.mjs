@@ -17,6 +17,7 @@ export function demoState(startedAt, now = Date.now()) {
       cpu: { pct: wave(t, 23, 28, 74), cores: 16 },
       mem: { total: 64 * GB, used: wave(t, 41, 31, 38) * GB },
       disks: [{ name: 'C:', total: 1000 * GB, free: 412 * GB }, { name: 'D:', total: 2000 * GB, free: 1310 * GB }],
+      gpus: [{ name: 'GeForce RTX 4080', vendor: 'nvidia', util: wave(t, 19, 41, 88), memUsed: wave(t, 37, 7.2, 9.6) * GB, memTotal: 16 * GB, temp: Math.round(wave(t, 29, 58, 67)), powerW: Math.round(wave(t, 19, 150, 240)), powerLimitW: 320 }],
       power: { source: 'ac', percent: null, charging: false, mode: 'High performance', sleepDisabled: false },
     },
     jobs: [
@@ -56,6 +57,8 @@ export function demoState(startedAt, now = Date.now()) {
   };
   const linuxBox = {
     ...base('build-box', 'Build Box', 'linux', 'ssh'),
+    status: 'degraded',
+    error: 'ssh reply slow (3.8 s)',
     intervalMs: 5000,
     health: {
       cpu: { pct: wave(t, 29, 82, 97, 1), cores: 8 },
@@ -80,7 +83,7 @@ export function demoState(startedAt, now = Date.now()) {
       power: { source: 'ac', percent: 83, charging: false, mode: 'Automatic', sleepDisabled: true },
     },
     jobs: [
-      { id: 'h', kind: 'analysis', label: 'Ghidra · app-bundle-old', detail: 'out of memory (Java heap space)', state: 'failed', finishedAgoSec: 5400, durationSec: 2520 },
+      { id: 'h', kind: 'analysis', label: 'Ghidra · app-bundle-old', detail: 'out of memory (Java heap space)', state: 'failed', finishedAgoSec: 240, durationSec: 2520 },
       { id: 'g', kind: 'analysis', label: 'Ghidra · app-bundle', project: 'app-bundle.exe', detail: 'PEFunctionsThatDoNotReturn · no-return names loaded', state: 'running', elapsedSec: 507 + t, cpu: wave(t, 21, 98, 112), rssBytes: 6.7 * GB, quietSec: 12 },
     ],
     queues: [],

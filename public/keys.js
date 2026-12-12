@@ -8,7 +8,8 @@ const VIEW_KEYS = { 1: 'projects', 2: 'machines', 3: 'activity' };
 // Is the target a place where typing is text (so a letter is not a shortcut)?
 export const isTyping = (el) => Boolean(el) && (/^(input|textarea|select)$/i.test(el.tagName || el.tag || '') || el.isContentEditable === true);
 
-// A key event -> one of 'palette-toggle', 'palette', 'help', 'escape', 'next', 'prev', `view:<name>`, or null.
+// A key event -> one of 'palette-toggle', 'palette', 'help', 'escape', `view:<name>`, or null. The letters are not shortcuts: a
+// letter typed from the list starts a search, so its first character must reach the field (the arrow keys move the selection).
 // `paletteOpen`: the dialog has the keyboard, so only its own toggle key counts here.
 export function keyAction(e, { keysOn = true, paletteOpen = false, typing = false } = {}) {
   const key = String(e.key);
@@ -20,17 +21,7 @@ export function keyAction(e, { keysOn = true, paletteOpen = false, typing = fals
   if (key === '/') return 'palette';
   if (key === '?') return 'help';
   if (key in VIEW_KEYS) return `view:${VIEW_KEYS[key]}`;
-  if (key === 'j') return 'next';
-  if (key === 'k') return 'prev';
   return null;
-}
-
-// The index to focus after `current` (-1: nothing focused) in a list of `count` rows: first row when nothing is focused, then one
-// step in the direction, never past either end. -1 when the list is empty.
-export function stepIndex(count, current, dir) {
-  if (count <= 0) return -1;
-  if (current < 0) return dir > 0 ? 0 : count - 1;
-  return Math.max(0, Math.min(count - 1, current + dir));
 }
 
 export function readKeysOn() {

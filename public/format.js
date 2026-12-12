@@ -83,6 +83,12 @@ export const OS_NAME = { windows: 'Windows', macos: 'macOS', linux: 'Linux' };
 export const degrees = (t) => (Number.isFinite(t) ? `${Math.round(t)} °C` : '');
 export const watts = (w, limit) => (Number.isFinite(w) ? `${Math.round(w)}${Number.isFinite(limit) ? ` / ${Math.round(limit)}` : ''} W` : '');
 
+// The colour family of a job kind (a kind the page does not know is cyan) and of a job state.
+const KIND_TONE = { build: 'blue', test: 'green', analysis: 'violet', check: 'cyan', bench: 'orange' };
+export const kindTone = (kind) => KIND_TONE[kind] || 'cyan';
+const STATE_TONE = { done: 'green', failed: 'red', queued: 'gray', degraded: 'orange' };
+export const jobTone = (job) => STATE_TONE[job.state] || kindTone(job.kind);
+
 // What a running job of a kind is doing, for a sentence ("building on Desktop"), and its tone.
 export const VERB = {
   build: { verb: 'building', tone: 'blue' },

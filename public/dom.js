@@ -28,10 +28,11 @@ export function setAttr(el, name, value) {
   if (el.getAttribute(name) !== text) el.setAttribute(name, text);
 }
 
-// Removes the entries of `map` whose key is not in `keep`: a machine or disk that went away must not stay in memory.
-export function prune(map, keep) {
-  const keys = new Set(keep);
-  for (const key of [...map.keys()]) if (!keys.has(key)) map.delete(key);
+// Sets a style property (a custom property such as --p, or `transform`) only when it differs. The only way the page styles an element
+// from script: through the CSSOM, never an inline style attribute.
+export function setVar(el, name, value) {
+  const text = String(value);
+  if (el.style.getPropertyValue(name) !== text) el.style.setProperty(name, text);
 }
 
 // Runs `move` (which reorders elements) and gives the focus back to the element that had it: moving a node blurs it.
@@ -99,14 +100,6 @@ export function syncList(parent, items, keyOf, create, update, fx = null) {
     });
   }
   if (fx) for (const el of added) fx.enter(el);
-}
-
-// Marks an element for a moment (a jump from the fleet strip or the feed): CSS draws the ring once, then the mark goes.
-export function ring(el, ms = 1300) {
-  el.dataset.ring = '';
-  setTimeout(() => {
-    delete el.dataset.ring;
-  }, ms);
 }
 
 // Does the page have a clipboard to copy to? (Not on plain http off localhost.)

@@ -71,7 +71,7 @@ such line (the `ghidra` collector prefixes them with `>`) and strip the prefix i
 
 ### `parse(stdout, options, ctx)`
 
-`stdout` is what your script printed, lines joined with `\n` (a trailing `\r` is already removed from each line). Throw an `Error` when the output is not what you expect: the card shows
+`stdout` is what your script printed, lines joined with `\n` (a trailing `\r` is already removed from each line). Throw an `Error` when the output is not what you expect: the machine's pane shows
 "no data: <id>" and the other collectors are not affected. `parse` may be `async`.
 
 `ctx`:
@@ -103,7 +103,7 @@ Return any of these (all optional). The server cleans every field and bounds siz
   },
   jobs: [ /* see "The job schema" below */ ],
   queue: { title, items: [{ n, state, label, owner }] },   // a queue section under the machines
-  notes: [{                                        // small facts in the card
+  notes: [{                                        // small facts in the machine's pane
     id, label, value, detail,
     tone,                                          // 'blue' | 'green' | 'orange' | 'red' | 'gray'
     items: [{ label, value, sub }],                // optional short list (for example the top processes)
@@ -116,17 +116,17 @@ Several collectors can fill `health` (their keys are merged), `jobs` and `notes`
 
 ### The job schema
 
-A job is a row under the machine card. **Every collector, built-in or yours, fills the same schema, and the page draws a row from it without knowing which collector made it**: nothing in the page looks at a collector id. Only `label` matters; every other field is optional, and the page draws what is there.
+A job is a row in the page's list (and in the pane of its machine and of its project); selecting it opens its own pane. **Every collector, built-in or yours, fills the same schema, and the page draws a row from it without knowing which collector made it**: nothing in the page looks at a collector id. Only `label` matters; every other field is optional, and the page draws what is there.
 
 ```js
 {
-  id,                       // stable while the job lasts: the row keeps its place and stays expanded (left out: a hash of machine, kind and label)
-  kind,                     // 'build' | 'test' | 'analysis' | any word: the badge of a running row
+  id,                       // stable while the job lasts: the row keeps its place and its pane stays selected (left out: a hash of machine, kind and label)
+  kind,                     // 'build' | 'test' | 'analysis' | any word: the icon of the row and the word on a running job's pane
   label, project,           // the title; a second-line part (a project, a worktree, an input file)
   projectId, worktree,      // which configured project (a project id) and worktree label the job belongs to; the page groups by these (see below)
   summary,                  // one line about what the job is doing
   detail,                   // another second-line part (older name for a second summary line)
-  state,                    // 'running' (default) | 'queued' | 'done' | 'failed' | 'degraded': the badge, the dot, the colour
+  state,                    // 'running' (default) | 'queued' | 'done' | 'failed' | 'degraded': the state word, the icon colour, the bar colour
   elapsedSec,               // running: seconds since it started (the page keeps counting between polls)
   finishedAgoSec,           // done / failed: seconds since it ended
   durationSec,              // done / failed: how long it took
@@ -134,7 +134,7 @@ A job is a row under the machine card. **Every collector, built-in or yours, fil
   cpu,                      // percent of one core (400 = four cores)
   rssBytes, children,       // memory and the number of child processes
 
-  progress: {               // a thin bar under the row
+  progress: {               // the bar and percent on the row and in the pane
     done, total,            // the bar is done / total; without a positive total there is no bar, only the label
     unit,                   // 'steps', 'units', 'files' ...: only for the reader, the bar is a ratio
     label,                  // the line under the bar ("step 12 of ~28: build the docs")
@@ -142,12 +142,12 @@ A job is a row under the machine card. **Every collector, built-in or yours, fil
     etaSeconds,             // seconds left, when you can say
   },
 
-  stats: [                  // the facts in the expanded row, in this order
+  stats: [                  // the facts in the job's pane, in this order
     { label: 'Memory', value: 123456, kind: 'bytes' },   // kind: text (default) | number | bytes | duration (seconds) | percent | time (epoch ms) | code
     { label: 'Files', value: 3, kind: 'number', unit: 'of 12' },
     { label: 'Command', value: 'cargo test -p a', kind: 'code' },   // monospace, wrapped; long values show "Show more"
   ],
-  sections: [               // named groups in the expanded row
+  sections: [               // named groups in the job's pane
     { title: 'Compiling now', items: [{ label: 'serde · lib', value: 41, kind: 'duration' }, 'a plain line'] },
     { title: 'Totals', stats: [{ label: 'x', value: 1 }] },    // a section may hold stats, items or both
   ],
@@ -156,11 +156,11 @@ A job is a row under the machine card. **Every collector, built-in or yours, fil
 }
 ```
 
-The page shows a row's badge as its kind while it runs and as the state word when it is `queued`, `done`, `failed` or `degraded`. Clicking the row (it is a button: Enter and Space work) opens it in place and shows what the row has itself (project, elapsed, CPU, memory, children), your `stats`, `sections`, `log` and `history`. Which rows are open survives polls and a reload: the page writes them into the address (`#open=<machine id>/<job id>,...`, by `history.replaceState`, so no history entries; at most 50 are kept or read) and reads them back when it loads. A row that is not on the page for 5 minutes is forgotten.
+The page shows a row's state as the percent (or `running`) while it runs and as the state word or the time when it is `queued`, `done`, `failed` or `degraded`. Selecting the row (a click, or the arrow keys) opens its pane, which shows what the row has itself (project, elapsed, CPU, memory, children), your `stats`, `sections`, `log` and `history`. Which job is selected survives polls and a reload: the page writes it into the address (`#sel=job:<machine id>/<job id>`, by `history.replaceState`, so no history entries) and reads it back when it loads. A job of a machine that is offline or paused is shown as "last seen …", grey, whatever its `state` was in the last report.
 
 **The server bounds everything**, so a buggy collector cannot break the page: at most 100 jobs, 30 stats, 8 sections of at most 30 stats and 20 items, 12 log lines of 240 characters, 16 history events; text is cut (200 characters; 1500 for `code`), control characters are dropped, an unknown `kind` or a number kind with a value that is not a number is shown as text, an unknown `state` is `running`, and a `progress` without a positive `total` has no bar.
 
-**Projects.** `projectId` and `worktree` are what the Projects tab groups by (one card per `(projectId, worktree)` across all machines); `project` stays the text the row shows. A job without `projectId` is grouped by its `project` text, or goes to "Unassigned". The server drops a `projectId` that is not a valid id (lowercase letters, digits, `-`, `_`, at most 32 characters) and cuts `worktree` at 80 characters. Three things set them:
+**Projects.** `projectId` and `worktree` are what the Projects section of the list groups by (one row, and one project pane, per `(projectId, worktree)` across all machines); `project` stays the text the row shows. A job without `projectId` is grouped by its `project` text, or goes to "Unassigned". The server drops a `projectId` that is not a valid id (lowercase letters, digits, `-`, `_`, at most 32 characters) and cuts `worktree` at 80 characters. Three things set them:
 
 - The built-in `processes` collector, when a project pattern that carries a `projectId` matches: `projectId` is the project's id and `worktree` is the pattern's label with the match filled in (`wt-x`; `main` when the folder has no worktree suffix). Projects in the config produce those patterns, see the README's [Projects](../README.md#projects).
 - Annotations from `progress-log` (below).

@@ -76,7 +76,7 @@ function contrast(a, b) {
 test('style.css: secondary and tertiary text reach 4.5:1 on the card surfaces', () => {
   const css = read('style.css');
   const token = (name) => new RegExp(`--${name}:\\s*(#[0-9a-f]{6})\\b`, 'i').exec(css)?.[1];
-  for (const text of ['text', 'text-2', 'text-3', 'text-dim']) {
+  for (const text of ['text', 'text-2', 'text-3']) {
     for (const surface of ['s1', 's2']) {
       assert.ok(contrast(token(text), token(surface)) >= 4.5, `--${text} on --${surface}`);
     }
@@ -84,14 +84,54 @@ test('style.css: secondary and tertiary text reach 4.5:1 on the card surfaces', 
   assert.ok(contrast(token('gray'), token('s2')) >= 3, 'grey fills of a dimmed row are visible');
 });
 
-test('style.css: rows and cards that are not live are dimmed by colour, never by opacity', () => {
+// The window is glass over the beams. The beams are brightest with mood "bad" (a failure or an offline machine on screen): acc is at
+// most 1.12 + 0.1 mood = 1.22, so the core is saturated and the colour is the shader's `hot` at (.35 + .5) strength plus its base
+// (about (0.88, 0.34, 0.40)). The colours come from the shader source, so a brighter beam fails this test. Text must hold 4.5:1
+// there, on the glass (both stops of its gradient) and on a tile (a white film over the glass), and so must the search placeholder.
+test('style.css: text on the window glass and on a tile reaches 4.5:1 even over the hottest beam, placeholder included', () => {
+  const css = read('style.css');
+  const beams = read('bg-beams.js');
+  assert.match(beams, /acc\*=1\.12\+\.1\*mood;/, 'the shader strength this test assumes');
+  assert.match(beams, /col\+=mix\(crimson,hot,core\*core\)\*g\*\(\.35\+\.5\*core\);/, 'the beam colour this test assumes');
+  const vec = (src) => src.split(',').map(Number);
+  const base = vec(/vec3 col=vec3\(([^)]*)\)/.exec(beams)[1]);
+  const hotColour = vec(/hot=vec3\(([^)]*)\)/.exec(beams)[1]);
+  const hot = base.map((v, i) => Math.min(1, v + hotColour[i] * 0.85)); // core = 1: the brightest
+  const glass = /\.win\s*\{[^}]*linear-gradient\(180deg,\s*rgb\((\d+) (\d+) (\d+) \/ ([\d.]+)\),\s*rgb\((\d+) (\d+) (\d+) \/ ([\d.]+)\)\)/.exec(css);
+  assert.ok(glass, 'the .win gradient is two rgb(r g b / alpha) stops');
+  const stops = [glass.slice(1, 5), glass.slice(5, 9)].map(([r, g, b, a]) => ({ rgb: [r, g, b].map(Number), alpha: Number(a) }));
+  const film = /\.tile\s*\{[^}]*background:\s*rgba\(255,\s*255,\s*255,\s*([\d.]+)\)/.exec(css);
+  assert.ok(film, 'a tile is a white film over the glass');
+  const hex = (rgb) => `#${rgb.map((v) => v.toString(16).padStart(2, '0')).join('')}`;
+  const token = (name) => new RegExp(`--${name}:\\s*(#[0-9a-f]{6})\\b`, 'i').exec(css)?.[1];
+  for (const { rgb, alpha } of stops) {
+    const over = rgb.map((v, i) => Math.round(alpha * v + (1 - alpha) * hot[i] * 255));
+    const tile = over.map((v) => Math.round(v * (1 - Number(film[1])) + 255 * Number(film[1])));
+    for (const text of ['text', 'text-2', 'text-3']) {
+      assert.ok(contrast(token(text), hex(over)) >= 4.5, `--${text} on the glass ${hex(over)}`);
+      assert.ok(contrast(token(text), hex(tile)) >= 4.5, `--${text} on a tile ${hex(tile)}`);
+    }
+  }
+  assert.match(css, /\.cmd input::placeholder\s*\{\s*color:\s*var\(--text-3\);?\s*\}/, 'the placeholder is --text-3, which is checked above');
+  assert.match(css, /\.pal-input::placeholder\s*\{\s*color:\s*var\(--text-3\);?\s*\}/);
+});
+
+test('index.html: the search field is the combobox of the list (its active row is announced while the focus stays in the field)', () => {
+  const field = /<input\b[^>]*\bid="q"[^>]*>/.exec(read('index.html'))?.[0] || '';
+  assert.match(field, /role="combobox"/);
+  assert.match(field, /aria-expanded="true"/);
+  assert.match(field, /aria-controls="list"/);
+  assert.match(read('index.html'), /id="list" role="listbox"/);
+});
+
+test('style.css: rows and tiles that are not live are dimmed by colour, never by opacity', () => {
   const css = read('style.css');
   for (const [, selector, body] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
-    if (/\.job\.dim|data-dim|data-status="(?:offline|paused)"\]\s+\.card-body/.test(selector)) {
+    if (/data-dim/.test(selector)) {
       assert.doesNotMatch(body, /opacity/, `${selector.trim()} must not use opacity`);
     }
   }
-  assert.match(css, /\.job\.dim \.job-head[^{]*\{[^}]*var\(--text-dim\)/);
+  assert.match(css, /\.row\[data-dim\] \.t\s*\{[^}]*var\(--text-2\)/);
   assert.match(css, /@media \(forced-colors: active\)[^@]*forced-color-adjust:\s*none/, 'meters keep their colours in forced-colors mode');
 });
 
@@ -117,21 +157,23 @@ test('hashWith: sets page settings, keeps the rest, an empty value removes, ever
   assert.equal(hashWith('', { m: 'desktop' }), '#m=desktop');
   assert.equal(hashWith('#m=desktop', { m: '' }), '');
   assert.equal(hashWith('#view=projects', {}), '#view=projects');
-  assert.equal(hashWith('#open=x', { open: 'y' }), '#open=x', 'open rows are not a page setting');
+  assert.equal(hashWith('#open=x&view=compact', { f: 'running' }), '#open=x&view=compact&f=running', 'an old #open= link is left alone unless it is named');
+  assert.equal(hashWith('#open=a%2F1&sel=job%3Aa%2F1&view=compact', { f: 'running', open: '' }), '#sel=job%3Aa%2F1&view=compact&f=running', 'the page drops it on its first write');
+  assert.equal(hashWith('#open=x', { open: 'y' }), '', 'it is never written back, only removed');
   assert.equal(hashWith('#f=attention&x=1&f=running', { f: 'all' }), '#f=all&x=1', 'one place: the first');
   assert.equal(hashWith('#f=attention&x=1&f=running', { f: '' }), '#x=1');
   assert.equal(hashWith('#f&f=a', { f: 'running' }), '#f=running', 'a bare name is an occurrence too');
 });
 
 test('readHash: the first occurrence counts, unknown values and bad machine ids are ignored', () => {
-  assert.deepEqual(readHash(''), { view: '', f: '', m: '' });
-  assert.deepEqual(readHash('#open=x&view=machines&f=running&m=desk-top_1'), { view: 'machines', f: 'running', m: 'desk-top_1' });
-  assert.deepEqual(readHash('#view=activity&f=attention'), { view: 'activity', f: 'attention', m: '' });
-  assert.deepEqual(readHash('#view=nope&f=all&m=%3Cimg%20src%3Dx%3E'), { view: '', f: '', m: '' });
-  assert.deepEqual(readHash('#m=Desk%20Top&view=%E0%A4%A'), { view: '', f: '', m: '' }, 'a bad id, a malformed value');
-  assert.deepEqual(readHash('#m=a&m=b&f=running&f=attention'), { view: '', f: 'running', m: 'a' }, 'the first one, like hashWith');
+  assert.deepEqual(readHash(''), { view: '', f: '', m: '', sel: '' });
+  assert.deepEqual(readHash('#open=x&view=machines&f=running&m=desk-top_1'), { view: 'machines', f: 'running', m: 'desk-top_1', sel: '' });
+  assert.deepEqual(readHash('#view=activity&f=attention'), { view: 'activity', f: 'attention', m: '', sel: '' });
+  assert.deepEqual(readHash('#view=nope&f=all&m=%3Cimg%20src%3Dx%3E'), { view: '', f: '', m: '', sel: '' });
+  assert.deepEqual(readHash('#m=Desk%20Top&view=%E0%A4%A'), { view: '', f: '', m: '', sel: '' }, 'a bad id, a malformed value');
+  assert.deepEqual(readHash('#m=a&m=b&f=running&f=attention'), { view: '', f: 'running', m: 'a', sel: '' }, 'the first one, like hashWith');
   assert.equal(readHash('#m=' + 'a'.repeat(33)).m, '', 'longer than a machine id can be');
-  assert.deepEqual(readHash('#f=bad&f=running'), { view: '', f: '', m: '' }, 'an invalid first value is not replaced by a later one');
+  assert.deepEqual(readHash('#f=bad&f=running'), { view: '', f: '', m: '', sel: '' }, 'an invalid first value is not replaced by a later one');
   const written = hashWith('#f=attention&f=running', { f: 'running' });
   assert.equal(readHash(written).f, 'running', 'what hashWith writes, readHash reads');
 });

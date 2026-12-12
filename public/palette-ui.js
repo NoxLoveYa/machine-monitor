@@ -2,27 +2,49 @@
 // combobox role and a listbox of options. What is listed and how it ranks lives in palette.js; what a choice does is the host's.
 
 import { h, setAttr, setData, setHidden, setText, syncList } from './dom.js';
-import { pieces, search } from './palette.js';
+import { icon, setIcon } from './icons.js';
+import { parseQuery, pieces, search } from './palette.js';
 
 const MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || '');
 const SHORTCUTS = [
   [[MAC ? '⌘K' : 'Ctrl K', '/'], 'Open this palette'],
   [['?'], 'Show these shortcuts'],
-  [['1', '2', '3'], 'Projects, Machines, Activity'],
-  [['j', 'k'], 'Next, previous job row'],
-  [['Enter', 'Space'], 'Open or close the focused row'],
-  [['←', '→', 'Home', 'End'], 'Move between the tabs'],
-  [['Esc'], 'Close the palette, else clear the filter'],
+  [['1', '2', '3'], 'Jump to Projects, Machines, Recently finished (in the search field a digit is text)'],
+  [['↑', '↓'], 'Move the selection in the list'],
+  [['A letter'], 'Type to filter the list'],
+  [['Enter'], 'Show the details (small screens)'],
+  [['Esc'], 'Close the palette, else clear the search'],
 ];
 
 const kbd = (text) => h('span', { class: 'kbd', text });
 
+// The icon and tone of an item that gives none (a test's entry, a future kind), and the heading of each kind of item.
+const TYPE_ICON = { action: 'cog', view: 'grid', filter: 'queue', machine: 'desktop', group: 'branch', job: 'job' };
+const TYPE_TONE = { view: 'violet', action: 'accent', filter: 'gray' };
+const TYPE_HEADING = { action: 'Actions', machine: 'Machines', group: 'Projects', job: 'Jobs' };
+
+// The heading above a result: shown only while the text is empty (a typed query lists by match, not by kind). null: none.
+function headingOf(item, prefixType) {
+  if (prefixType) return TYPE_HEADING[prefixType] || null;
+  if (item.attention) return 'Needs attention';
+  return item.type === 'view' ? 'Go to' : item.type === 'filter' ? 'Show' : null;
+}
+
+// A heading is not an option, and a listbox holds nothing else: it is hidden from assistive technology and named by each option
+// below it (aria-describedby) instead.
+const headingId = (label) => `pal-h-${label.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
+function createHeading(label) {
+  return h('li', { class: 'sec', role: 'presentation', 'aria-hidden': 'true', id: headingId(label) });
+}
+
 function createOption(counter) {
+  const svg = icon('grid');
+  const ico = h('span', { class: 'ico', 'aria-hidden': 'true' }, svg);
   const title = h('span', { class: 't' });
   const sub = h('span', { class: 'sub' });
   const type = h('span', { class: 'type' });
-  const el = h('li', { class: 'opt', role: 'option', id: `pal-opt-${counter}`, 'aria-selected': 'false' }, h('span', { class: 'g', 'aria-hidden': 'true' }, h('i')), h('span', { class: 'pt' }, title, ' ', sub), type);
-  return { el, title, sub, type };
+  const el = h('li', { class: 'opt', role: 'option', id: `pal-opt-${counter}`, 'aria-selected': 'false' }, ico, h('span', { class: 'pt' }, title, ' ', sub), type);
+  return { el, ico, svg, title, sub, type };
 }
 
 // dialog: <dialog id="palette">; button: the bar's search button (shown once this module is mounted).
@@ -37,20 +59,18 @@ export function mountPalette(dialog, button, host) {
   const foot = h(
     'div',
     { class: 'foot' },
-    h('span', {}, kbd('↑'), ' ', kbd('↓'), ' move'),
+    h('span', {}, kbd('↑'), kbd('↓'), ' move'),
     h('span', {}, kbd('↵'), ' open'),
-    h('span', {}, kbd('esc'), ' close'),
-    h('span', { class: 'prefixes' }, kbd('>'), ' actions ', kbd('@'), ' machines ', kbd('#'), ' groups ', kbd('!'), ' jobs'),
+    h('span', { class: 'prefixes' }, kbd('>'), ' actions ', kbd('@'), ' machines ', kbd('#'), ' projects ', kbd('!'), ' jobs'),
   );
-  dialog.append(h('div', { class: 'pal' }, h('div', { class: 'in' }, h('span', { class: 'glass-i', 'aria-hidden': 'true' }), input), list, empty, help, status, foot));
+  dialog.append(h('div', { class: 'pal' }, h('div', { class: 'in' }, icon('search'), input, kbd('esc')), list, empty, help, status, foot));
 
   const options = new Map(); // item id -> option parts
   let counter = 0;
   let results = [];
   let selectedId = null;
   let helpMode = false;
-  let opener = null; // the element that had the focus when the palette opened,
-  let openerKey = null; // and the key of the job row it was in (the row may be redrawn while the palette is open)
+  let opener = null; // the element that had the focus when the palette opened (it may be redrawn while the palette is open)
   let downOnBackdrop = false;
   const isOpen = () => dialog.open === true;
 
@@ -59,7 +79,8 @@ export function mountPalette(dialog, button, host) {
     for (const [key, o] of options) setAttr(o.el, 'aria-selected', key === id ? 'true' : 'false');
     const o = options.get(id);
     setAttr(input, 'aria-activedescendant', o ? o.el.id : null);
-    if (o && scroll && typeof o.el.scrollIntoView === 'function') o.el.scrollIntoView({ block: 'nearest' });
+    if (o && scroll && results[0]?.item.id === id) list.scrollTop = 0; // the first result: its heading comes into view too
+    else if (o && scroll && typeof o.el.scrollIntoView === 'function') o.el.scrollIntoView({ block: 'nearest' });
   }
 
   function refresh() {
@@ -73,26 +94,46 @@ export function mountPalette(dialog, button, host) {
       return;
     }
     results = search(host.index(), input.value);
+    // With an empty text the results come under headings (what needs attention, where to go, what to show); a typed query is a
+    // plain ranked list.
+    const prefix = parseQuery(input.value);
+    const entries = [];
+    let heading = '';
+    for (const r of results) {
+      const label = prefix.text.trim() ? null : headingOf(r.item, prefix.type);
+      if (label && label !== heading) entries.push({ head: true, label });
+      if (label) heading = label;
+      entries.push(heading && !prefix.text.trim() ? { ...r, under: headingId(heading) } : r);
+    }
     syncList(
       list,
-      results,
-      (r) => r.item.id,
-      (r) => {
+      entries,
+      (e) => (e.head ? `h:${e.label}` : e.item.id),
+      (e) => {
+        if (e.head) return createHeading(e.label);
         const o = createOption(++counter);
-        options.set(r.item.id, o);
-        o.el.addEventListener('click', () => choose(r.item.id));
+        options.set(e.item.id, o);
+        o.el.addEventListener('click', () => choose(e.item.id));
         return o.el;
       },
-      (el, r) => {
+      (el, e) => {
+        if (e.head) {
+          setText(el, e.label);
+          return;
+        }
+        const r = e;
         const o = options.get(r.item.id);
-        const sig = JSON.stringify([r.item.title, r.ranges, r.item.sub, r.item.type, r.item.key, host.keysOn()]);
+        const sig = JSON.stringify([r.item.title, r.ranges, r.item.sub, r.item.type, r.item.key, r.item.right, host.keysOn()]);
         if (o.sig !== sig) {
           o.sig = sig;
           o.title.replaceChildren(...pieces(r.item.title, r.ranges).map((p) => (p.mark ? h('mark', { text: p.text }) : p.text)));
           setText(o.sub, r.item.sub);
-          o.type.replaceChildren(...(r.item.key && host.keysOn() ? [kbd(r.item.key)] : [r.item.type]));
+          o.type.replaceChildren(...(r.item.key && host.keysOn() ? [kbd(r.item.key)] : [r.item.right || r.item.type]));
         }
+        setAttr(o.el, 'aria-describedby', r.under || null);
+        setIcon(o.svg, r.item.icon || TYPE_ICON[r.item.type] || 'grid');
         setData(o.el, 'type', r.item.type);
+        setData(o.ico, 'tone', r.item.tone || TYPE_TONE[r.item.type] || 'gray');
         setData(o.el, 'tone', r.item.tone || null);
       },
     );
@@ -106,7 +147,6 @@ export function mountPalette(dialog, button, host) {
   function open({ query = '', help: showHelp = false } = {}) {
     if (!isOpen()) {
       opener = document.activeElement;
-      openerKey = opener?.closest?.('.job')?.dataset.openKey ?? null;
       dialog.showModal();
     }
     helpMode = showHelp;
@@ -164,15 +204,16 @@ export function mountPalette(dialog, button, host) {
     downOnBackdrop = false;
     if (both) close();
   });
-  // Where the focus goes when the palette closes and nothing else took it. The opener, unless it is gone or fading out (its row was
-  // redrawn): then the row of the same job, else the selected tab.
+  // Where the focus goes when the palette closes and nothing else took it: the opener, unless it is gone or fading out (its row was
+  // redrawn); then the list.
   function restoreFocus() {
-    if (opener && opener.isConnected && !opener.closest?.('[inert]')) {
+    if (opener && opener.isConnected && !opener.closest?.('[inert], [data-exit]')) {
       opener.focus({ preventScroll: true });
       return;
     }
-    const row = openerKey === null ? null : [...document.querySelectorAll('.job')].find((el) => el.dataset.openKey === openerKey && !el.closest?.('[data-exit], [inert]'));
-    (row?.firstElementChild ?? document.querySelector('#tabs [aria-selected="true"]'))?.focus({ preventScroll: true });
+    // While the slide-over is open the list is inert: the pane's Back button takes the focus.
+    const back = document.getElementById('win')?.dataset.detail !== undefined ? document.getElementById('detail')?.querySelector('.back') : null;
+    (back || document.getElementById('list'))?.focus({ preventScroll: true });
   }
   dialog.addEventListener('close', () => {
     // The browser returns the focus to the opener; this covers one that does not, unless a choice already moved the focus. When it
@@ -180,7 +221,6 @@ export function mountPalette(dialog, button, host) {
     const active = document.activeElement;
     if (!active || active === document.body || dialog.contains(active)) restoreFocus();
     opener = null;
-    openerKey = null;
   });
 
   button.hidden = false;

@@ -1,0 +1,69 @@
+// The left list: sections (a group each, named by its header) of rows, kept in step with the list model (list-model.js) by key, plus
+// the highlight that slides to the selected row. Rows are built once and updated in place; a poll that changes nothing writes nothing.
+
+import { h, setAttr, setText, setVar, syncList } from './dom.js';
+import { createRow, markRow, updateRow } from './list-row.js';
+
+// root: the #list element (role="listbox"). host: { select(row, event) }. combo (optional): the search field, which controls the list
+// as a combobox and mirrors its active row (aria-activedescendant), so the screen reader hears the selection move while the focus
+// stays in the field.
+export function mount(root, host, combo = null) {
+  const hl = h('div', { class: 'hl', 'aria-hidden': 'true' });
+  const rows = h('div', { id: 'rows' });
+  const empty = h('p', { class: 'list-empty', role: 'presentation', hidden: true });
+  root.append(hl, rows, empty);
+  let ctx = { animate: false, fx: null };
+  let target = null; // the row the highlight goes to; placed once per frame, when the browser has laid the rows out
+  let placing = 0;
+
+  // One section: a group named by its header, holding the rows. A group is not a listbox child that a screen reader skips: the rows
+  // stay options of the one listbox.
+  function createGroup(section) {
+    const count = h('span');
+    const head = h('div', { class: 'sec', id: `sec-${section.id}` }, h('b'), count);
+    const list = h('div', { class: 'grp-rows' });
+    const el = h('div', { class: 'grp', role: 'group', 'aria-labelledby': head.id }, head, list);
+    el.parts = { head, count, list };
+    return el;
+  }
+
+  function updateGroup(el, section) {
+    const { head, count, list } = el.parts;
+    setText(head.firstChild, section.title);
+    setText(count, String(section.rows.length));
+    syncList(list, section.rows, (r) => r.key, () => createRow(host), (rowEl, r) => updateRow(rowEl, r, ctx.animate), ctx.animate ? ctx.fx : null);
+  }
+
+  const liveRows = () => [...rows.children].filter((g) => !('exit' in g.dataset)).flatMap((g) => [...g.parts.list.children].filter((el) => !('exit' in el.dataset) && el.parts));
+
+  function place() {
+    placing = 0;
+    if (target && target.isConnected) setVar(hl, 'transform', `translateY(${target.offsetTop}px)`);
+  }
+
+  return {
+    // list: from buildList. `current`: { key, sel } the selection (key of the row that was chosen, else the first row of `sel`).
+    // -> the key of the row that is highlighted, or '' when the selection is not in the list.
+    update(list, current, c) {
+      ctx = c;
+      syncList(rows, list.sections, (s) => s.id, createGroup, updateGroup, c.animate ? c.fx : null);
+      const live = liveRows();
+      const cur = live.find((el) => el.dataset.key === current.key) || live.find((el) => el.parts.row.sel === current.sel) || null;
+      for (const el of live) markRow(el, el === cur);
+      setAttr(root, 'aria-activedescendant', cur ? cur.id : null);
+      if (combo) setAttr(combo, 'aria-activedescendant', cur ? cur.id : null);
+      target = cur;
+      // offsetTop is a layout read: asked for after this render's writes it would lay the page out an extra time, so it waits for the frame
+      if (cur && !placing) placing = typeof requestAnimationFrame === 'function' ? requestAnimationFrame(place) : (place(), 0);
+      setVar(hl, 'opacity', cur ? '1' : '0');
+      empty.hidden = list.rows.length > 0 || !c.emptyText;
+      setText(empty, list.rows.length ? '' : c.emptyText || '');
+      return cur ? cur.dataset.key : '';
+    },
+    // Scrolls the row with this key into view.
+    reveal(key) {
+      const el = liveRows().find((x) => x.dataset.key === key);
+      if (el && typeof el.scrollIntoView === 'function') el.scrollIntoView({ block: 'nearest' });
+    },
+  };
+}

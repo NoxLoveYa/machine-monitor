@@ -2,7 +2,8 @@
 // no clock (the time is an argument), so all of it is tested with invented data. The dialog itself is palette-ui.js.
 
 import { agoShort, duration, OS_NAME, STATUS } from './format.js';
-import { groupJobs, groupSentence, isLive } from './model.js';
+import { kindIcon, machineIcon } from './icons.js';
+import { finishedAge, groupJobs, groupSentence, isLive, isStale, jobSince, lastSeen, progressOf } from './model.js';
 
 const MAX_RESULTS = 50;
 const FAILED_FRESH_SEC = 3600; // a failure this fresh is "attention" in the empty list
@@ -80,46 +81,52 @@ export function fuzzy(query, text) {
 
 const item = (id, type, title, sub, target, extra = {}) => ({ id, type, title, sub, target, keywords: '', ...extra });
 
-const jobState = (j, extraSec) => {
+const jobText = (j, extraSec, stale = '', age = 0) => {
+  if (stale) return stale;
   if (j.state === 'running' || j.state === 'degraded') return j.elapsedSec === undefined ? j.state : `${j.state} ${duration(j.elapsedSec + extraSec)}`;
-  if (j.state === 'done' || j.state === 'failed') return Number.isFinite(j.finishedAgoSec) ? `${j.state} ${agoShort(j.finishedAgoSec + extraSec)}` : j.state;
+  if (j.state === 'done' || j.state === 'failed') return Number.isFinite(j.finishedAgoSec) ? `${j.state} ${agoShort(age)}` : j.state;
   return j.state || 'job';
 };
 
 // What the palette can open, in index order: actions, views, filters, machines, groups, jobs. `state` is a normalized state,
 // `now` the page clock (ms). `opts`: { view, filter, keysOn, anyOpen }. Ids are stable across polls (a machine, a group key, a job key).
 // `attention` marks what the empty query lists first: a failure from the last hour, an offline or degraded machine.
-export function buildIndex(state, now, { view = '', filter = '', keysOn = true, anyOpen = false } = {}) {
+export function buildIndex(state, now, { view = '', filter = '', keysOn = true, shaderOn = true } = {}) {
   const extra = Math.max(0, (now - state.generatedAt) / 1000);
   const out = [];
-  if (anyOpen) out.push(item('action:close-open', 'action', 'Close all open rows', '', { kind: 'action', name: 'close-open' }));
-  out.push(item('action:keys', 'action', keysOn ? 'Turn single-key shortcuts off' : 'Turn single-key shortcuts on', '', { kind: 'action', name: 'keys' }, { keywords: 'keyboard keys 1 2 3 j k' }));
-  out.push(item('action:help', 'action', 'Keyboard shortcuts', '', { kind: 'action', name: 'help' }, { keywords: 'keys help ?' }));
-  [['projects', 'Projects', '1'], ['machines', 'Machines', '2'], ['activity', 'Activity', '3']].forEach(([id, title, key]) => {
-    out.push(item(`view:${id}`, 'view', title, 'view', { kind: 'view', view: id }, { key, current: view === id }));
+  // `icon` is an icon name of icons.js, `right` the small text at the end of the row (a keycap for a view).
+  out.push(item('action:keys', 'action', keysOn ? 'Turn single-key shortcuts off' : 'Turn single-key shortcuts on', '', { kind: 'action', name: 'keys' }, { keywords: 'keyboard keys 1 2 3', icon: 'cog', right: 'action' }));
+  out.push(item('action:shader', 'action', shaderOn ? 'Turn the background animation off' : 'Turn the background animation on', '', { kind: 'action', name: 'shader' }, { keywords: 'shader background gpu beams animation motion', icon: 'pulse', right: 'action' }));
+  out.push(item('action:help', 'action', 'Keyboard shortcuts', '', { kind: 'action', name: 'help' }, { keywords: 'keys help ?', icon: 'queue', right: 'action' }));
+  [['overview', 'Overview', '', 'grid'], ['projects', 'Projects', '1', 'branch'], ['machines', 'Machines', '2', 'desktop'], ['activity', 'Recently finished', '3', 'ok']].forEach(([id, title, key, glyph]) => {
+    out.push(item(`view:${id}`, 'view', title, 'view', { kind: 'view', view: id }, { key, current: view === id, icon: glyph, right: 'view' }));
   });
-  for (const [f, title] of [['running', 'Show running only'], ['attention', 'Show attention'], ['', 'Show all']]) {
+  for (const [f, title, glyph] of [['running', 'Show running only', 'pulse'], ['attention', 'Show attention', 'warn'], ['', 'Show all', 'grid']]) {
     if (f === filter) continue;
-    out.push(item(`filter:${f || 'all'}`, 'filter', title, '', { kind: 'filter', f }));
+    out.push(item(`filter:${f || 'all'}`, 'filter', title, '', { kind: 'filter', f }, { icon: glyph, right: 'filter' }));
   }
   for (const m of state.machines) {
     const live = isLive(m);
     const hl = m.health || {};
     const running = m.jobs.filter((j) => j.state === 'running' || j.state === 'degraded').length;
+    const jobsText = !running ? '' : live ? `${running} running` : `${running} not seen`;
     const status = (STATUS[m.paused ? 'paused' : m.status] || STATUS.offline)[1].toLowerCase();
-    const sub = [status, running ? `${running} running` : '', live && Number.isFinite(hl.cpu?.pct) ? `CPU ${Math.round(hl.cpu.pct)}%` : ''].filter(Boolean).join(' · ');
+    const sub = [status, jobsText, live && Number.isFinite(hl.cpu?.pct) ? `CPU ${Math.round(hl.cpu.pct)}%` : ''].filter(Boolean).join(' · ');
     const tone = (STATUS[m.paused ? 'paused' : m.status] || STATUS.offline)[0];
-    out.push(item(`machine:${m.id}`, 'machine', m.name || m.id, sub, { kind: 'machine', id: m.id }, { tone, keywords: `${OS_NAME[m.os] || m.os || ''} ${m.id}`, attention: m.status === 'offline' || m.status === 'degraded' }));
+    out.push(item(`machine:${m.id}`, 'machine', m.name || m.id, sub, { kind: 'machine', id: m.id }, { tone, icon: machineIcon(m), right: OS_NAME[m.os] || m.os || 'machine', keywords: `${OS_NAME[m.os] || m.os || ''} ${m.id}`, attention: m.status === 'offline' || m.status === 'degraded' }));
   }
   for (const g of groupJobs(state)) {
     const sentence = groupSentence(g, now).map((c) => (c.more ? c.verb : `${c.verb}${c.machines.length ? ` on ${c.machines.join(', ')}` : ''}`)).join(' · ');
     const name = g.type === 'project' ? `${g.name} / ${g.worktree}` : g.name;
-    out.push(item(`group:${g.key}`, 'group', name, g.idle ? `idle · ${g.machines.join(', ')}` : sentence || 'quiet', { kind: 'group', key: g.key }, { keywords: g.projectId }));
+    out.push(item(`group:${g.key}`, 'group', name, g.idle ? `idle · ${g.machines.join(', ')}` : sentence || 'quiet', { kind: 'group', key: g.key }, { keywords: g.projectId, tone: 'accent', icon: 'branch', right: g.type === 'project' ? 'project' : 'group' }));
     for (const r of g.rows) {
       const j = r.job;
+      const m = state.machines.find((x) => x.id === r.machineId);
+      const stale = isStale(m, j);
       const where = g.type === 'unassigned' ? '' : name;
-      const failedNow = j.state === 'failed' && (j.finishedAgoSec || 0) + extra < FAILED_FRESH_SEC;
-      out.push(item(`job:${r.key}`, 'job', j.label || j.id, [r.machineName, where, jobState(j, extra)].filter(Boolean).join(' · '), { kind: 'job', key: r.key }, { tone: JOB_TONE[j.state] || 'gray', keywords: `${j.kind || ''} ${j.project || ''}`, attention: failedNow }));
+      const failedNow = j.state === 'failed' && finishedAge(m, j, now, extra) < FAILED_FRESH_SEC;
+      const pct = !stale && (j.state === 'running' || j.state === 'degraded') ? progressOf(j, jobSince(m, now)).pct : null;
+      out.push(item(`job:${r.key}`, 'job', j.label || j.id, [r.machineName, where, jobText(j, extra, stale ? lastSeen(m, now) : '', finishedAge(m, j, now, extra))].filter(Boolean).join(' · '), { kind: 'job', key: r.key }, { tone: stale ? 'gray' : JOB_TONE[j.state] || 'gray', icon: j.state === 'failed' ? 'x' : kindIcon(j.kind), right: pct !== null ? `${pct}%` : stale ? 'last seen' : j.state, keywords: `${j.kind || ''} ${j.project || ''}`, attention: failedNow }));
     }
   }
   return out;

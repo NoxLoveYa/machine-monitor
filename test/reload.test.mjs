@@ -1,6 +1,6 @@
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, renameSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, renameSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { loadCollectors } from '../src/collectors.mjs';
@@ -102,10 +102,13 @@ test('a changed port or collectorPaths warns "needs a restart" and imports nothi
   assert.deepEqual(reloader.view().config.warnings, []);
 });
 
-// Polls the condition with a generous limit: the watcher runs on its own timers.
-const until = async (check) => {
+// Polls the condition with a generous limit: the watcher runs on its own timers. fs.watchFile takes its first stat on a worker
+// thread, so a change made right after watch() can already be part of the baseline and never fire. `nudge` changes the file again
+// every 8th poll (200 ms, longer than the test debounces, so it never starves them) until the watcher reacts.
+const until = async (check, nudge) => {
   for (let i = 0; i < 400; i++) {
     if (check()) return;
+    if (nudge && i % 8 === 0) nudge();
     await new Promise((r) => setTimeout(r, 25));
   }
   assert.fail('the watcher did not react within 10 s');
@@ -129,8 +132,8 @@ test('the watcher: deleting the file, then recreating it, shows an error and the
   const { file, reloader, ids } = setup(v2([machine('a')]));
   reloader.watch({ interval: 25, debounceMs: 10 });
   try {
-    rmSync(file);
-    await until(() => reloader.view().config.error);
+    // Remove the file; when the baseline already saw it missing, bring it back and remove it again (a change either way).
+    await until(() => reloader.view().config.error, () => (existsSync(file) ? rmSync(file) : writeFileSync(file, JSON.stringify(v2([machine('a')])))));
     assert.deepEqual(ids(), ['a'], 'the running config stays while the file is gone');
     writeFileSync(file, JSON.stringify(v2([machine('b')])));
     await until(() => ids().join() === 'b' && !reloader.view().config.error);
@@ -144,9 +147,11 @@ test('the watcher: a file renamed over the config (an editor\'s atomic save) is 
   reloader.watch({ interval: 25, debounceMs: 10 });
   try {
     const other = path.join(folder, 'config.json.new');
-    writeFileSync(other, JSON.stringify(v2([machine('a'), machine('renamed')]), null, 4));
-    renameSync(other, file);
-    await until(() => ids().join() === 'a,renamed');
+    let n = 0;
+    await until(() => ids().join() === 'a,renamed', () => {
+      writeFileSync(other, JSON.stringify(v2([machine('a'), machine('renamed')]), null, 4) + ' '.repeat(++n));
+      renameSync(other, file);
+    });
   } finally {
     reloader.stop();
   }
@@ -163,8 +168,8 @@ test('the watcher: after stop() a change of the file is not reloaded', async () 
   stopped.reloader.stop();
   sentinelWatch.watch({ interval: 25, debounceMs: 150 });
   try {
-    writeFileSync(file, JSON.stringify(v2([machine('a'), machine('later')])));
-    await until(() => sentinel.ids().join() === 'a,later');
+    let n = 0;
+    await until(() => sentinel.ids().join() === 'a,later', () => writeFileSync(file, JSON.stringify(v2([machine('a'), machine('later')])) + ' '.repeat(++n)));
     assert.equal(stopped.reloader.view().config.generation, 1, 'no reload after stop()');
     assert.deepEqual(stopped.ids(), ['a']);
   } finally {
@@ -208,8 +213,8 @@ test('the file watcher applies a save and reports a broken one, without a restar
   const { file, reloader, ids } = setup(v2([machine('a')]));
   reloader.watch({ interval: 25, debounceMs: 10 });
   try {
-    writeFileSync(file, JSON.stringify(v2([machine('a'), machine('w')])));
-    await until(() => ids().length === 2);
+    let n = 0;
+    await until(() => ids().length === 2, () => writeFileSync(file, JSON.stringify(v2([machine('a'), machine('w')])) + ' '.repeat(++n)));
     assert.equal(reloader.view().config.generation, 2);
     writeFileSync(file, '{ broken');
     await until(() => reloader.view().config.error);
