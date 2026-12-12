@@ -174,7 +174,7 @@ Animate `transform` and `opacity` only (plus colours of small elements). Never `
 |---|---|
 | Number change (tiles, group counts) | tween 400 ms `--ease-out`; one shared rAF loop, stopped when idle |
 | Bar value | full-width fill moved by `translateX(calc((var(--p) - 1) * 100%))` in an `overflow:hidden` track, `--dur-bar` (hatching keeps its shape) |
-| Row / tile / card enters (not first render) | opacity 0→1, `translateY(8px)→0`, `--dur-move --ease-out`; a new running row also gets one blue sheen sweep (900 ms) |
+| Row / tile / card enters (not first render) | opacity 0→1, `translateY(8px)→0`, `--dur-move --ease-out`; a job the event feed saw start (a poll, not a redraw) also gets one blue sheen sweep (900 ms). A change the user made (filter, tab, a group expanded, Esc) and the first render after a hidden tab redraw silently: no enter, no sheen |
 | → done | badge colour 300 ms; green inner glow fades in and out (1200 ms); bar to 100 % |
 | → failed | red ring + inner glow, once, 900 ms; then a static 2 px red left edge |
 | Any state change | the machine's tile glows the same, smaller (900 ms) |

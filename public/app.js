@@ -5,7 +5,7 @@ import { setText, setAttr, setData, setHidden, ring } from './dom.js';
 import { clockTime } from './format.js';
 import { openJobs, jobKey, hashWith, readHash, toggleJob, settleOpen, openFromHash, closeAllJobs } from './url.js';
 import { normalizeState, fleetOf, groupJobs, createFeed, seedEvents, mood, matchesFilter } from './model.js';
-import { fade, fx, reduced, rowFx } from './motion.js';
+import { fade, fx, reduced, rowFxFor } from './motion.js';
 import { freshMachines, mountBeams } from './beams.js';
 import { mountKeys, readKeysOn, saveKeysOn, stepIndex } from './keys.js';
 import { buildIndex } from './palette.js';
@@ -27,13 +27,16 @@ const POLL_MS = 2000;
 const STALE_MS = 6000; // no answer for this long: "Reconnecting"
 const MAX_EVENTS = 200;
 const WIDE = '(min-width: 1280px)'; // the activity rail needs this much room
+const NO_STATE = normalizeState({}); // what the palette indexes before the first data: the actions, views and filters
 
 function start() {
   const $ = (id) => document.getElementById(id);
   const root = document.documentElement;
   // state: the last normalized state; seeded/events: newest first; view/filter/machine: the page settings from the address.
-  // drawn: a render with data has happened (before it nothing animates); returning: the tab was hidden, the next render is silent.
-  const app = { state: null, feed: createFeed(), lastOk: 0, events: [], seeded: [], openedAt: 0, view: '', filter: '', machine: '', polling: false, drawn: false, returning: false, shownView: '', stale: false, keysOn: readKeysOn() };
+  // drawn: a render with data has happened (before it nothing animates); returning: the tab was hidden, the next render is silent;
+  // settingsChanged: the user changed view, filter or machine, so the next render is silent too (rows that appear were not "new");
+  // started: row keys of the jobs the feed saw start in the last poll (the only rows that get the sheen), used by one render.
+  const app = { state: null, feed: createFeed(), lastOk: 0, events: [], seeded: [], openedAt: 0, view: '', filter: '', machine: '', polling: false, drawn: false, returning: false, settingsChanged: false, started: new Set(), shownView: '', stale: false, keysOn: readKeysOn() };
 
   const fleet = mountFleet($('fleet'));
   const projects = mountProjects($('view-projects'));
@@ -63,6 +66,7 @@ function start() {
     app.view = view;
     app.filter = filter;
     app.machine = machine;
+    app.settingsChanged = true;
     try {
       history.replaceState(null, '', `${location.pathname}${location.search}${hashWith(location.hash, { view, f: filter, m: machine })}`);
     } catch {
@@ -103,8 +107,9 @@ function start() {
     if (!app.state) return;
     const m = app.state.machines.find((x) => key.startsWith(`${x.id}/`));
     const job = m && m.jobs.find((j) => jobKey(m.id, j.id) === key);
+    if (!job) return; // a job that is gone (a stale feed entry) opens nothing and writes nothing into the address
     if (!openJobs.has(key)) toggleJob(key);
-    const hidden = job && !matchesFilter(app.filter, { job, machine: m }, extraSec(Date.now()));
+    const hidden = !matchesFilter(app.filter, { job, machine: m }, extraSec(Date.now()));
     const view = effectiveView() === 'machines' ? 'machines' : 'projects';
     setSettings({ view, machine: '', filter: hidden ? '' : app.filter });
     if (view === 'projects') projects.reveal(key);
@@ -171,6 +176,10 @@ function start() {
       return;
     }
     const t = Date.now();
+    const silent = app.settingsChanged;
+    const started = app.started;
+    app.settingsChanged = false;
+    app.started = new Set();
     setText($('clock'), clockTime(t));
     renderConnection(t);
     setData(root, 'keys', app.keysOn ? null : 'off');
@@ -182,11 +191,13 @@ function start() {
       return;
     }
     const view = ctx.view;
-    // Nothing animates on the first draw, on the first render after the tab came back, or on a view that was just switched to.
-    ctx.animate = app.drawn && !app.returning && app.shownView === view && !reduced();
+    // Nothing animates on the first draw, on the first render after the tab came back, on a view that was just switched to, or when
+    // the user changed a setting (a filter shows rows that were already there).
+    ctx.animate = app.drawn && !app.returning && !silent && app.shownView === view && !reduced();
     if (ctx.animate) {
       ctx.fx = fx;
-      ctx.rowFx = rowFx;
+      ctx.started = started;
+      ctx.rowFx = rowFxFor(started);
     }
     const model = { state, fleet: fleetOf(state, ctx.now), groups: view === 'projects' ? groupJobs(state) : [], events: app.events, seeded: app.seeded, openedAt: app.openedAt };
     const empty = state.machines.length === 0;
@@ -222,6 +233,7 @@ function start() {
       app.events = [...fresh, ...app.events].slice(0, MAX_EVENTS);
       for (const e of fresh) if (!e.seeded && (e.type === 'failed' || e.type === 'done')) announcer.add({ type: e.type, text: `${e.label} ${e.type} on ${e.machineName}` });
     }
+    app.started = new Set(fresh.filter((e) => e.type === 'started' && !e.seeded && e.jobKey).map((e) => e.jobKey));
     app.state = next;
     app.lastOk = Date.now();
   }
@@ -261,7 +273,7 @@ function start() {
 
   const palette = mountPalette($('palette'), $('search'), {
     keysOn: () => app.keysOn,
-    index: () => (app.state ? buildIndex(app.state, serverNow(Date.now()), { view: effectiveView(), filter: app.filter, keysOn: app.keysOn, anyOpen: openJobs.size > 0 }) : []),
+    index: () => buildIndex(app.state || NO_STATE, serverNow(Date.now()), { view: effectiveView(), filter: app.filter, keysOn: app.keysOn, anyOpen: openJobs.size > 0 }),
     choose,
   });
 
@@ -314,6 +326,7 @@ function start() {
   window.addEventListener('hashchange', () => {
     readSettings();
     openFromHash(location.hash);
+    app.settingsChanged = true;
     render();
   });
   window.addEventListener('resize', () => {
@@ -325,6 +338,7 @@ function start() {
     if (!document.hidden) {
       app.returning = true;
       render();
+      poll(); // the data is as old as the tab was hidden: ask now, not at the next tick
     }
   });
   if (typeof wide.addEventListener === 'function') wide.addEventListener('change', render);

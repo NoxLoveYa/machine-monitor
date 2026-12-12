@@ -8,7 +8,11 @@ const TWEEN_MS = 400;
 const ENTER_MS = 450; // --dur-move
 const EXIT_FALLBACK_MS = 400;
 
-export const reduced = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+let motionQuery = null; // one MediaQueryList, made on first use; it stays live, so only `.matches` is read
+export const reduced = () => {
+  if (!motionQuery && typeof matchMedia === 'function') motionQuery = matchMedia('(prefers-reduced-motion: reduce)');
+  return Boolean(motionQuery && motionQuery.matches);
+};
 export const hiddenNow = () => typeof document !== 'undefined' && document.hidden === true;
 const still = () => reduced() || hiddenNow();
 
@@ -23,7 +27,7 @@ function finish(el, ms, fn) {
     fn();
   };
   const onEnd = (e) => {
-    if (e.target === el) end();
+    if (e.target === el && !e.pseudoElement) end(); // not a child's, not a ::before/::after's (the beam, the ring)
   };
   const timer = setTimeout(end, ms);
   el.addEventListener('animationend', onEnd);
@@ -66,22 +70,23 @@ export const fx = { enter, exit };
 
 const FLASH_MS = { done: 1300, failed: 1000, tile: 1000, sheen: 1000 };
 
-// The same for job rows: a new row that is running also gets one blue sheen.
-export const rowFx = {
+// The same for job rows. `started`: the row keys (data-open-key) of the jobs the event feed saw start in the poll just taken. Only
+// such a job gets the blue sheen: a running row that is new in the DOM (a filter change, a group expanded) did not just start.
+export const rowFxFor = (started) => ({
   exit,
   enter(el) {
     enter(el);
-    if (el.dataset.state === 'running') flash(el, 'sheen');
+    if (el.dataset.state === 'running' && started && started.has(el.dataset.openKey)) flash(el, 'sheen');
   },
-};
+});
 
-// After a row was updated: a job that just became done or failed glows once, one that just started (queued -> running) sweeps once.
+// After a row was updated: a job that just became done or failed glows once, one the feed saw start sweeps once (see rowFxFor).
 // `before` is the row's data-state before the update (undefined for a new row, which enters instead).
-export function settled(el, before) {
+export function settled(el, before, started) {
   const now = el.dataset.state;
   if (before === undefined || before === now) return;
   if (now === 'done' || now === 'failed') flash(el, now);
-  else if (now === 'running') flash(el, 'sheen');
+  else if (now === 'running' && started && started.has(el.dataset.openKey)) flash(el, 'sheen');
 }
 
 // A one-shot effect on an element: a span that holds the glow (only its opacity moves) and removes itself. kind: done, failed,

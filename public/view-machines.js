@@ -200,7 +200,7 @@ function updateColumn(c, m, ctx, filter) {
     (el, j) => {
       const before = el.dataset.state;
       updateJob(el, j, since, jobKey(m.id, j.id), hl.cpu ? hl.cpu.cores : undefined, opts);
-      if (ctx.animate) settled(el, before);
+      if (ctx.animate) settled(el, before, ctx.started);
     },
     ctx.rowFx,
   );

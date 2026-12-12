@@ -12,7 +12,8 @@ export const isTyping = (el) => Boolean(el) && (/^(input|textarea|select)$/i.tes
 // `paletteOpen`: the dialog has the keyboard, so only its own toggle key counts here.
 export function keyAction(e, { keysOn = true, paletteOpen = false, typing = false } = {}) {
   const key = String(e.key);
-  if ((e.ctrlKey || e.metaKey) && !e.altKey && key.toLowerCase() === 'k') return 'palette-toggle';
+  // Ctrl/Cmd K, also on a layout without a Latin "k" (the physical key); Ctrl+Shift+K belongs to the browser (the console).
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && (key.toLowerCase() === 'k' || e.code === 'KeyK')) return 'palette-toggle';
   if (paletteOpen) return null;
   if (key === 'Escape') return typing ? null : 'escape';
   if (e.ctrlKey || e.altKey || e.metaKey || typing || !keysOn) return null;
@@ -52,7 +53,7 @@ export function saveKeysOn(on) {
 // handlers: { keysOn(), paletteOpen(), run(action, event) }. One listener on the document.
 export function mountKeys(handlers) {
   document.addEventListener('keydown', (e) => {
-    if (e.defaultPrevented || e.isComposing) return;
+    if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return; // 229: an IME is composing
     const action = keyAction(e, { keysOn: handlers.keysOn(), paletteOpen: handlers.paletteOpen(), typing: isTyping(e.target) });
     if (action && handlers.run(action, e) !== false) e.preventDefault();
   });

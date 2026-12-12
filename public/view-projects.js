@@ -76,12 +76,17 @@ export function mount(root) {
   const rowGroup = new Map();
   let cur = null;
 
+  // A redraw the user caused (a group opened) is silent: the rows it adds did not just happen, so nothing enters or sweeps.
+  const redraw = () => {
+    if (cur) api.update(cur.model, { ...cur.ctx, animate: false, fx: null, rowFx: null });
+  };
+
   const uiFor = (key) => {
     let ui = uis.get(key);
     if (!ui) {
       ui = createGroup(() => {
         if (!open.delete(key)) open.add(key);
-        if (cur) api.update(cur.model, cur.ctx);
+        redraw();
       });
       uis.set(key, ui);
     }
@@ -148,7 +153,7 @@ export function mount(root) {
         const opts = { chip: r.machineName, dim: !live, lastSeenSec: !live && ageSec !== null ? ageSec : undefined };
         const before = el.dataset.state;
         updateJob(el, r.job, live ? Math.max(0, ageSec || 0) : 0, r.key, m.health?.cpu?.cores, opts);
-        if (ctx.animate) settled(el, before);
+        if (ctx.animate) settled(el, before, ctx.started);
       },
       ctx.rowFx,
     );
@@ -192,7 +197,7 @@ export function mount(root) {
       if (!ui || !ui.root.isConnected) return null;
       if (ui.root.dataset.mode === 'quiet' && !open.has(key)) {
         open.add(key);
-        if (cur) api.update(cur.model, cur.ctx);
+        redraw();
       }
       return ui.root;
     },
@@ -202,7 +207,7 @@ export function mount(root) {
       if (g === undefined) return false;
       if (uis.get(g)?.root.dataset.mode === 'quiet' && !open.has(g)) {
         open.add(g);
-        if (cur) api.update(cur.model, cur.ctx);
+        redraw();
       }
       return true;
     },

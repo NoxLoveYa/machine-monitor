@@ -28,7 +28,7 @@ function createOption(counter) {
 // dialog: <dialog id="palette">; button: the bar's search button (shown once this module is mounted).
 // host: { index() -> items (palette.js buildIndex), choose(item), keysOn() }.
 export function mountPalette(dialog, button, host) {
-  const input = h('input', { class: 'pal-input', type: 'text', role: 'combobox', 'aria-expanded': 'true', 'aria-controls': 'pal-list', 'aria-autocomplete': 'list', 'aria-label': 'Search machines, projects and jobs', autocomplete: 'off', spellcheck: 'false', placeholder: 'Search machines, projects, jobs…' });
+  const input = h('input', { class: 'pal-input', type: 'text', role: 'combobox', 'aria-expanded': 'false', 'aria-controls': 'pal-list', 'aria-autocomplete': 'list', 'aria-label': 'Search machines, projects and jobs', autocomplete: 'off', spellcheck: 'false', placeholder: 'Search machines, projects, jobs…' });
   const list = h('ul', { class: 'pal-list', id: 'pal-list', role: 'listbox', 'aria-label': 'Results' });
   const empty = h('p', { class: 'pal-empty', text: 'No match', hidden: true });
   const status = h('div', { class: 'sr-only', role: 'status' });
@@ -49,7 +49,9 @@ export function mountPalette(dialog, button, host) {
   let results = [];
   let selectedId = null;
   let helpMode = false;
-  let opener = null;
+  let opener = null; // the element that had the focus when the palette opened,
+  let openerKey = null; // and the key of the job row it was in (the row may be redrawn while the palette is open)
+  let downOnBackdrop = false;
   const isOpen = () => dialog.open === true;
 
   function select(id, scroll) {
@@ -66,6 +68,7 @@ export function mountPalette(dialog, button, host) {
     if (helpMode) {
       setText(state, host.keysOn() ? 'Single-key shortcuts are on. Turn them off from the palette (type ">").' : 'Single-key shortcuts are off. Turn them on from the palette (type ">").');
       setAttr(input, 'aria-activedescendant', null);
+      setAttr(input, 'aria-expanded', 'false');
       setHidden(empty, true);
       return;
     }
@@ -95,13 +98,15 @@ export function mountPalette(dialog, button, host) {
     );
     for (const id of [...options.keys()]) if (!results.some((r) => r.item.id === id)) options.delete(id);
     setHidden(empty, results.length > 0);
-    setText(status, results.length ? `${results.length} results` : 'No results');
+    setAttr(input, 'aria-expanded', results.length > 0 ? 'true' : 'false');
+    setText(status, results.length ? `${results.length} ${results.length === 1 ? 'result' : 'results'}` : 'No results');
     select(results.some((r) => r.item.id === selectedId) ? selectedId : results[0]?.item.id ?? null, false);
   }
 
   function open({ query = '', help: showHelp = false } = {}) {
     if (!isOpen()) {
       opener = document.activeElement;
+      openerKey = opener?.closest?.('.job')?.dataset.openKey ?? null;
       dialog.showModal();
     }
     helpMode = showHelp;
@@ -136,7 +141,7 @@ export function mountPalette(dialog, button, host) {
     refresh();
   });
   input.addEventListener('keydown', (e) => {
-    if (e.isComposing) return;
+    if (e.isComposing || e.keyCode === 229) return; // 229: an IME is composing
     const at = results.findIndex((r) => r.item.id === selectedId);
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
@@ -149,14 +154,33 @@ export function mountPalette(dialog, button, host) {
     }
   });
   list.addEventListener('mousedown', (e) => e.preventDefault()); // a click on an option keeps the focus in the input
-  dialog.addEventListener('click', (e) => {
-    if (e.target === dialog) close();
+  // The backdrop is the dialog element itself: it closes only when the press and the release both hit it (a drag that starts in the
+  // field and ends outside must not close it).
+  dialog.addEventListener('mousedown', (e) => {
+    downOnBackdrop = e.target === dialog;
   });
+  dialog.addEventListener('click', (e) => {
+    const both = e.target === dialog && downOnBackdrop;
+    downOnBackdrop = false;
+    if (both) close();
+  });
+  // Where the focus goes when the palette closes and nothing else took it. The opener, unless it is gone or fading out (its row was
+  // redrawn): then the row of the same job, else the selected tab.
+  function restoreFocus() {
+    if (opener && opener.isConnected && !opener.closest?.('[inert]')) {
+      opener.focus({ preventScroll: true });
+      return;
+    }
+    const row = openerKey === null ? null : [...document.querySelectorAll('.job')].find((el) => el.dataset.openKey === openerKey && !el.closest?.('[data-exit], [inert]'));
+    (row?.firstElementChild ?? document.querySelector('#tabs [aria-selected="true"]'))?.focus({ preventScroll: true });
+  }
   dialog.addEventListener('close', () => {
-    // The browser returns the focus to the opener; this covers one that does not, unless a choice already moved the focus.
+    // The browser returns the focus to the opener; this covers one that does not, unless a choice already moved the focus. When it
+    // cannot (the opener is gone) the focus is still on the field inside the closed dialog, or on <body>.
     const active = document.activeElement;
-    if (opener && opener.isConnected && (!active || active === document.body)) opener.focus({ preventScroll: true });
+    if (!active || active === document.body || dialog.contains(active)) restoreFocus();
     opener = null;
+    openerKey = null;
   });
 
   button.hidden = false;

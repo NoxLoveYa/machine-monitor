@@ -366,6 +366,7 @@ button.ev:focus-visible { outline: 2px solid #fffc; outline-offset: -2px; }
 .ev[data-enter] { animation: slide-in 300ms var(--ease-out) both; }
 [data-fade] { animation: fade-in var(--dur-ui) var(--ease-soft) both; }
 [data-exit] { animation: exit 250ms var(--ease-out) forwards; pointer-events: none; }
+.ev[data-exit] { animation: exit 250ms var(--ease-out) forwards; }
 #tabs { position: relative; }
 #tabs[data-ix]::before { content: ""; position: absolute; top: 3px; bottom: 3px; left: 0; width: var(--iw); transform: translateX(var(--ix)); border-radius: 999px; background: var(--select); box-shadow: inset 0 1px 0 #ffffff14; pointer-events: none; }
 #tabs[data-slide]::before { transition: transform 250ms var(--ease-out); }
