@@ -2,7 +2,7 @@
 //   - the device pixel ratio is capped at 1.5 and the canvas is `scale` of the CSS size, smoothly upscaled by CSS;
 //   - while the tab is visible, every n-th requestAnimationFrame is drawn, n = round(refresh rate / target), so the picture runs at
 //     about 60 fps (30 fps when the device is on battery) on any display, evenly spaced; the refresh rate is a running average of
-//     the rAF intervals. The clock `t` advances by the real time between drawn frames (times `speed(uniforms)`), so frame timing
+//     the rAF intervals (gaps over MAX_GAP_MS are dropped; n only changes when the ratio moves 0.6 away from it). The clock `t` advances by the real time between drawn frames (times `speed(uniforms)`), so frame timing
 //     never makes it stutter;
 //   - no frame while the tab is hidden or while the canvas is hidden by forced colors; one still frame under prefers-reduced-motion;
 //   - without WebGL (or after a lost context) the page keeps its CSS gradient: <html class="no-webgl">;
@@ -15,10 +15,10 @@ const MAX_DPR = 1.5;
 const EASE_S = 0.5; // time constant (seconds) of a uniform following its target
 const POINTER_EASE_S = 0.25;
 const MAX_DT_S = 0.1; // a longer gap (a stalled tab) does not make the beams jump
-const DEFAULT_PERIOD_S = 3600;
 const TARGET_FPS = 60;
 const BATTERY_FPS = 30;
-const MAX_GAP_MS = 100; // a longer rAF gap does not drag the refresh-rate average down
+const MAX_GAP_MS = 100; // a longer rAF gap (jank, a stall) is not a sample of the refresh rate: it is dropped
+const EVERY_HYSTERESIS = 0.6; // `every` only changes when the measured ratio is further than this from it (no flip-flop near x.5)
 
 export function readShaderOn() {
   try {
@@ -66,11 +66,13 @@ const VERTEX = 'attribute vec2 a;void main(){gl_Position=vec4(a,0.,1.);}';
 
 // -> { set(name, value), enable(bool), bench(frames), stats } or null when there is no WebGL (the class is set).
 // `speed(shownUniforms)` -> how fast the clock `t` runs (1 = real time); the clock is integrated, so a changing speed never jumps it.
-// `period`: the clock `t` wraps to 0 after this many seconds (a float that grows for days loses its precision). The shader must
-// repeat exactly with this period, or the wrap is a visible jump (see BEAMS_PERIOD_S in bg-beams.js).
+// `period` (required, > 0): the clock `t` wraps to 0 after this many seconds (a float that grows for days loses its precision). The
+// shader must repeat exactly with this period, or the wrap is a visible jump (see BEAMS_PERIOD_S in bg-beams.js). It throws without
+// one: a default would be a wrap that jumps for any shader that does not repeat with it.
 // The WebGL context is made when the shader is first turned on, so a page that starts with it "off" never makes one. A lost context
 // is rebuilt (program, buffer) when the browser gives it back.
-export function startShader(canvas, frag, { scale = 0.5, still = 7.5, speed = () => 1, uniforms = {}, on = true, period = DEFAULT_PERIOD_S } = {}) {
+export function startShader(canvas, frag, { scale = 0.5, still = 7.5, speed = () => 1, uniforms = {}, on = true, period } = {}) {
+  if (!(period > 0)) throw new TypeError('startShader: `period` (seconds the shader repeats in, > 0) is required');
   const root = document.documentElement;
   const fallback = () => {
     root.classList.toggle('no-webgl', true);
@@ -145,6 +147,8 @@ export function startShader(canvas, frag, { scale = 0.5, still = 7.5, speed = ()
   let measured = false;
   let targetFps = TARGET_FPS;
   let clock = still; // seconds the beams have drifted
+  const ratio = () => 1000 / frameMs / targetFps; // display refreshes per wanted frame
+  const everyFor = () => Math.max(1, Math.round(ratio()));
 
   // On battery the target drops to 30 fps. A browser without the Battery API (or a refusal) stays at 60.
   try {
@@ -152,6 +156,8 @@ export function startShader(canvas, frag, { scale = 0.5, still = 7.5, speed = ()
       const apply = () => {
         targetFps = battery.charging === false ? BATTERY_FPS : TARGET_FPS;
         stats.target = targetFps;
+        stats.every = everyFor(); // a new target: start from the plain rounding, not from the old n
+        skip = Math.min(skip, stats.every - 1);
       };
       apply();
       if (typeof battery.addEventListener === 'function') battery.addEventListener('chargingchange', apply);
@@ -207,8 +213,8 @@ export function startShader(canvas, frag, { scale = 0.5, still = 7.5, speed = ()
     if (!shouldRun()) return;
     raf = requestAnimationFrame(loop);
     if (tick !== null) {
-      const gap = Math.min(now - tick, MAX_GAP_MS);
-      if (gap > 0) {
+      const gap = now - tick;
+      if (gap > 0 && gap <= MAX_GAP_MS) {
         const sample = Math.max(gap, 2);
         frameMs = measured ? frameMs + (sample - frameMs) * 0.05 : sample;
         measured = true;
@@ -219,7 +225,7 @@ export function startShader(canvas, frag, { scale = 0.5, still = 7.5, speed = ()
       skip--;
       return;
     }
-    stats.every = Math.max(1, Math.round(1000 / frameMs / targetFps));
+    if (Math.abs(ratio() - stats.every) > EVERY_HYSTERESIS) stats.every = everyFor();
     skip = stats.every - 1;
     const dt = prev === null ? 0 : Math.min(Math.max((now - prev) / 1000, 0), MAX_DT_S);
     prev = now;

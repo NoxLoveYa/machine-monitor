@@ -1,6 +1,6 @@
 import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { startShader, readShaderOn, saveShaderOn, GLSL_HEAD } from '../public/shader.js';
+import { startShader as startShaderWith, readShaderOn, saveShaderOn, GLSL_HEAD } from '../public/shader.js';
 import { BEAMS_FRAG, BEAMS_PERIOD_S } from '../public/bg-beams.js';
 
 // The harness run against stubs: a WebGL context that counts draws, requestAnimationFrame by hand, and the page globals it reads.
@@ -18,6 +18,8 @@ const set = (k, v) => {
   saved.push([k, Object.getOwnPropertyDescriptor(globalThis, k)]);
   Object.defineProperty(globalThis, k, { value: v, configurable: true, writable: true });
 };
+// startShader needs a `period`; most tests do not care which.
+const start = (canvas, frag, options = {}) => startShaderWith(canvas, frag, { period: 3600, ...options });
 
 function glStub({ compiles = true } = {}) {
   const gl = { draws: 0, viewport: null, uniforms: {}, VERTEX_SHADER: 1, FRAGMENT_SHADER: 2, COMPILE_STATUS: 3, LINK_STATUS: 4, ARRAY_BUFFER: 5, STATIC_DRAW: 6, FLOAT: 7, TRIANGLES: 8, RGBA: 9, UNSIGNED_BYTE: 10 };
@@ -87,7 +89,7 @@ function drawnInOneSecond(p, from = 0) {
 test('no WebGL (no context, a context that throws, a shader that does not compile): no harness, and the CSS fallback class is set', () => {
   for (const ctx of [null, () => { throw new Error('webgl disabled'); }, glStub({ compiles: false })]) {
     const p = page({ ctx });
-    assert.equal(startShader(p.canvas, 'void main(){}'), null);
+    assert.equal(start(p.canvas, 'void main(){}'), null);
     assert.equal(p.classes.has('no-webgl'), true);
     assert.equal(p.pending(), 0, 'no frame is asked for');
     assert.equal(p.canvas.hidden, true, 'the canvas stays hidden');
@@ -96,7 +98,7 @@ test('no WebGL (no context, a context that throws, a shader that does not compil
 
 test('size: the device pixel ratio is capped at 1.5 and the canvas is half of that, and a resize follows the window', () => {
   const p = page({ dpr: 3, size: [1000, 800] });
-  const gfx = startShader(p.canvas, 'x');
+  const gfx = start(p.canvas, 'x');
   assert.deepEqual([p.canvas.width, p.canvas.height], [750, 600], '1000 x 1.5 x 0.5');
   assert.equal(gfx.stats.dpr, 1.5);
   p.window.innerWidth = 400;
@@ -115,7 +117,7 @@ test('size: the device pixel ratio is capped at 1.5 and the canvas is half of th
 
 test('resize: a burst of events is one resize, a size that did not change touches nothing, and a resized canvas is drawn at once', () => {
   const p = page();
-  startShader(p.canvas, 'x');
+  start(p.canvas, 'x');
   p.step(0);
   let sets = 0;
   let width = p.canvas.width;
@@ -145,7 +147,7 @@ function drawTimes(p, hz, ms, from = 0) {
 
 test('time: the clock follows the real time between frames and never jumps after a stall', () => {
   const p = page();
-  startShader(p.canvas, 'x', { still: 0 });
+  start(p.canvas, 'x', { still: 0 });
   p.step(10_000);
   assert.equal(p.gl.uniforms.t, 0, 'the first frame starts the clock');
   p.step(10_050);
@@ -154,17 +156,27 @@ test('time: the clock follows the real time between frames and never jumps after
   assert.ok(Math.abs(p.gl.uniforms.t - 0.15) < 1e-9, `got ${p.gl.uniforms.t}`);
 
   const fast = page();
-  startShader(fast.canvas, 'x', { still: 0, speed: () => 2 });
+  start(fast.canvas, 'x', { still: 0, speed: () => 2 });
   fast.step(0);
   fast.step(100);
   assert.ok(Math.abs(fast.gl.uniforms.t - 0.2) < 1e-9, 'the speed scales the clock');
 });
 
-test('time: the clock wraps at `period` (an hour by default), each step still moving it by dt x speed modulo the period', () => {
-  for (const period of [undefined, 2500]) {
-    const limit = period ?? 3600;
+test('period is required: startShader throws without a positive one, before it touches the page', () => {
+  const p = page();
+  for (const period of [undefined, 0, -5, NaN]) {
+    assert.throws(() => startShaderWith(p.canvas, 'x', period === undefined ? {} : { period }), /period/, `period ${String(period)}`);
+  }
+  assert.throws(() => startShaderWith(p.canvas, 'x'), /period/);
+  assert.equal(p.pending(), 0);
+  assert.equal(p.gl.draws, 0);
+});
+
+test('time: the clock wraps at `period`, each step still moving it by dt x speed modulo the period', () => {
+  for (const period of [3600, 2500]) {
+    const limit = period;
     const p = page();
-    startShader(p.canvas, 'x', { still: 0, speed: () => 1e4, ...(period ? { period } : {}) });
+    start(p.canvas, 'x', { still: 0, speed: () => 1e4, period });
     p.step(0);
     let previous = p.gl.uniforms.t;
     let wraps = 0;
@@ -183,7 +195,7 @@ test('time: the clock wraps at `period` (an hour by default), each step still mo
 
 test('speed changes the clock rate without moving it: the clock is integrated, never recomputed', () => {
   const p = page();
-  const gfx = startShader(p.canvas, 'x', { still: 0, uniforms: { energy: 0 }, speed: (u) => 1 + u.energy });
+  const gfx = start(p.canvas, 'x', { still: 0, uniforms: { energy: 0 }, speed: (u) => 1 + u.energy });
   p.step(0);
   for (let now = 16; now <= 1000; now += 16) p.step(now);
   const before = p.gl.uniforms.t;
@@ -197,7 +209,7 @@ test('frame rate: about 60 draws per second at 60, 120 and 144 Hz, evenly spaced
   // [display Hz, expected draws per second]: every n-th refresh with n = round(Hz / 60), so 144 Hz gives 72
   for (const [hz, expected] of [[60, 60], [120, 60], [144, 72]]) {
     const p = page();
-    const gfx = startShader(p.canvas, 'x', { uniforms: { mood: 0 } });
+    const gfx = start(p.canvas, 'x', { uniforms: { mood: 0 } });
     const times = drawTimes(p, hz, 4000);
     const settled = times.filter((t) => t >= 1000); // the refresh-rate average needs a moment to settle
     const perSecond = settled.length / 3;
@@ -208,8 +220,75 @@ test('frame rate: about 60 draws per second at 60, 120 and 144 Hz, evenly spaced
     assert.equal(p.canvas.hidden, false, 'the canvas shows once the harness runs');
   }
   const hidden = page({ hidden: true });
-  startShader(hidden.canvas, 'x');
+  start(hidden.canvas, 'x');
   assert.equal(drawnInOneSecond(hidden), 0, 'no frame while hidden');
+});
+
+// A display at `hz` whose refresh timestamps wobble by +-`jitter` ms (a fixed pseudo-random sequence) and that stalls for 120 ms every
+// `jankEvery` refreshes. Returns the refreshes (not milliseconds) between drawn frames after `settle` ms, and every `stats.every` seen
+// on a drawn frame after it.
+function runDisplay(p, gfx, hz, ms, { jitter = 0, jankEvery = 0, settle = 2000 } = {}) {
+  let seed = 7;
+  const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const everies = new Set();
+  const gaps = new Set();
+  let last = null;
+  let refresh = 0;
+  for (let t = 0; t < ms; t += 1000 / hz + (random() - 0.5) * 2 * jitter) {
+    refresh++;
+    if (jankEvery && refresh % jankEvery === 0) t += 120;
+    const before = p.gl.draws;
+    p.step(t);
+    if (p.gl.draws === before || t < settle) continue;
+    everies.add(gfx.stats.every);
+    if (last !== null) gaps.add(refresh - last);
+    last = refresh;
+  }
+  return { everies: [...everies], gaps: [...gaps] };
+}
+
+test('frame skip does not judder near x.5 ratios: 90 Hz with timing jitter keeps one gap size', () => {
+  const p = page();
+  const gfx = start(p.canvas, 'x');
+  const { everies, gaps } = runDisplay(p, gfx, 90, 12_000, { jitter: 0.3 });
+  assert.equal(everies.length, 1, `every stays put, saw ${everies}`);
+  assert.equal(gaps.length, 1, `one gap size, saw ${gaps}`);
+});
+
+test('frame skip on battery: 75 Hz (2.5 refreshes per frame) keeps one gap size; a new target moves n at once', async () => {
+  const listeners = [];
+  const battery = { charging: false, addEventListener: (type, fn) => type === 'chargingchange' && listeners.push(fn) };
+  set('navigator', { getBattery: () => Promise.resolve(battery) });
+  const p = page();
+  const gfx = start(p.canvas, 'x');
+  await Promise.resolve();
+  const { everies, gaps } = runDisplay(p, gfx, 75, 12_000, { jitter: 0.3 });
+  assert.equal(everies.length, 1, `every stays put, saw ${everies}`);
+  assert.equal(gaps.length, 1, `one gap size, saw ${gaps}`);
+
+  // 60 Hz: 60 fps target -> n = 1; unplugged -> 30 fps -> n = 2, and plugged in again -> 1
+  const q = page();
+  const slow = start(q.canvas, 'x');
+  await Promise.resolve();
+  battery.charging = true;
+  for (const fn of listeners) fn();
+  drawTimes(q, 60, 3000);
+  assert.equal(slow.stats.every, 1);
+  battery.charging = false;
+  for (const fn of listeners) fn();
+  assert.equal(slow.stats.every, 2, 'the target switch sets n at once');
+  drawTimes(q, 60, 1000, 3000);
+  assert.equal(slow.stats.every, 2);
+  battery.charging = true;
+  for (const fn of listeners) fn();
+  assert.equal(slow.stats.every, 1);
+});
+
+test('a long rAF gap (jank) is dropped, not averaged: 144 Hz with a 120 ms stall every 2 s keeps n at 2', () => {
+  const p = page();
+  const gfx = start(p.canvas, 'x');
+  const { everies } = runDisplay(p, gfx, 144, 14_000, { jankEvery: 288 });
+  assert.deepEqual(everies, [2]);
 });
 
 test('frame rate on battery: 30 draws per second, 60 again when the charger is plugged in; no Battery API or a refusal: 60', async () => {
@@ -218,13 +297,13 @@ test('frame rate on battery: 30 draws per second, 60 again when the charger is p
   set('navigator', { getBattery: () => Promise.resolve(battery) });
   for (const hz of [60, 120]) {
     const p = page();
-    startShader(p.canvas, 'x');
+    start(p.canvas, 'x');
     await Promise.resolve();
     const perSecond = drawTimes(p, hz, 4000).filter((t) => t >= 1000).length / 3;
     assert.ok(Math.abs(perSecond - 30) <= 1.5, `${hz} Hz on battery: ${perSecond} draws/s`);
   }
   const p = page();
-  startShader(p.canvas, 'x');
+  start(p.canvas, 'x');
   await Promise.resolve();
   drawTimes(p, 60, 1000);
   battery.charging = true;
@@ -234,12 +313,12 @@ test('frame rate on battery: 30 draws per second, 60 again when the charger is p
 
   set('navigator', { getBattery: () => Promise.reject(new Error('denied')) });
   const refused = page();
-  startShader(refused.canvas, 'x');
+  start(refused.canvas, 'x');
   await Promise.resolve();
   assert.ok(drawTimes(refused, 60, 1000).length >= 59, 'a refusal keeps 60');
   set('navigator', {});
   const none = page();
-  startShader(none.canvas, 'x');
+  start(none.canvas, 'x');
   assert.ok(drawTimes(none, 60, 1000).length >= 59, 'no getBattery keeps 60');
 });
 
@@ -252,7 +331,7 @@ test('a pause resets the clock step: the first frame after hidden, turned off or
   ];
   for (const [name, pause, resume] of resumes) {
     const p = page();
-    const gfx = startShader(p.canvas, 'x', { still: 0 });
+    const gfx = start(p.canvas, 'x', { still: 0 });
     for (let now = 0; now <= 200; now += 20) p.step(now);
     const before = p.gl.uniforms.t;
     assert.ok(before > 0, `${name}: the clock runs`);
@@ -267,7 +346,7 @@ test('a pause resets the clock step: the first frame after hidden, turned off or
 
 test('forced colors: no frame while the stylesheet hides the canvas, the loop returns when it is shown again', () => {
   const p = page({ forced: true });
-  startShader(p.canvas, 'x');
+  start(p.canvas, 'x');
   assert.equal(p.pending(), 0, 'starting under forced colors asks for nothing');
   assert.equal(p.gl.draws, 0);
   p.setForced(false);
@@ -287,7 +366,7 @@ test('forced colors: no frame while the stylesheet hides the canvas, the loop re
   assert.equal(p.pending(), 0, 'showing the tab does not start it either');
 
   const still = page({ reduced: true });
-  startShader(still.canvas, 'x');
+  start(still.canvas, 'x');
   still.setForced(true);
   const drawn = still.gl.draws;
   still.setForced(false);
@@ -297,7 +376,7 @@ test('forced colors: no frame while the stylesheet hides the canvas, the loop re
 
 test('a hidden tab: no frame is asked for, a pending one is cancelled, and the loop resumes when the tab is shown', () => {
   const p = page({ hidden: true });
-  startShader(p.canvas, 'x');
+  start(p.canvas, 'x');
   assert.equal(p.pending(), 0, 'starting hidden asks for nothing');
   assert.equal(p.gl.draws, 0, 'and draws nothing');
   p.document.hidden = false;
@@ -319,7 +398,7 @@ test('a hidden tab: no frame is asked for, a pending one is cancelled, and the l
 
 test('reduced motion: one still frame, never a loop; a changed uniform draws one more', () => {
   const p = page({ reduced: true });
-  const gfx = startShader(p.canvas, 'x', { uniforms: { mood: 0 } });
+  const gfx = start(p.canvas, 'x', { uniforms: { mood: 0 } });
   assert.equal(p.gl.draws, 1, 'one still frame');
   assert.equal(p.pending(), 0, 'no loop');
   gfx.set('mood', 1);
@@ -338,7 +417,7 @@ test('reduced motion: one still frame, never a loop; a changed uniform draws one
 
 test('reduced motion changed while the page is open: the loop stops and one still frame is drawn; turned off again, the loop returns', () => {
   const p = page();
-  startShader(p.canvas, 'x', { uniforms: { mood: 0.5 } });
+  start(p.canvas, 'x', { uniforms: { mood: 0.5 } });
   p.step(0);
   assert.equal(p.pending(), 1, 'the loop runs');
   const draws = p.gl.draws;
@@ -353,7 +432,7 @@ test('reduced motion changed while the page is open: the loop stops and one stil
   assert.ok(p.gl.draws > draws + 1);
 
   const still = page({ reduced: true });
-  startShader(still.canvas, 'x');
+  start(still.canvas, 'x');
   assert.equal(still.pending(), 0);
   still.setReduced(false);
   assert.equal(still.pending(), 1, 'a page that started still starts moving');
@@ -361,7 +440,7 @@ test('reduced motion changed while the page is open: the loop stops and one stil
 
 test('a lost context is rebuilt when the browser gives it back: the program is made again and the loop resumes', () => {
   const p = page();
-  startShader(p.canvas, 'x');
+  start(p.canvas, 'x');
   let programs = 0;
   const create = p.gl.createProgram;
   p.gl.createProgram = () => (programs++, create());
@@ -380,7 +459,7 @@ test('started "off": no WebGL context is made until it is turned on', () => {
   let asked = 0;
   const gl = glStub();
   const p = page({ ctx: () => (asked++, gl) });
-  const gfx = startShader(p.canvas, 'x', { on: false });
+  const gfx = start(p.canvas, 'x', { on: false });
   assert.ok(gfx, 'a harness comes back, and the CSS gradient stays');
   assert.equal(asked, 0, 'no context');
   assert.equal(p.classes.has('no-webgl'), false);
@@ -394,7 +473,7 @@ test('started "off": no WebGL context is made until it is turned on', () => {
   assert.ok(gl.draws >= 1, 'the first frame is drawn at once');
 
   const broken = page({ ctx: null });
-  const inert = startShader(broken.canvas, 'x', { on: false });
+  const inert = start(broken.canvas, 'x', { on: false });
   inert.enable(true);
   assert.equal(broken.classes.has('no-webgl'), true, 'no WebGL when it is asked for: the fallback');
   assert.equal(broken.canvas.hidden, true);
@@ -402,7 +481,7 @@ test('started "off": no WebGL context is made until it is turned on', () => {
 
 test('uniforms ease towards their target while the loop runs', () => {
   const p = page();
-  const gfx = startShader(p.canvas, 'x', { uniforms: { mood: 0, energy: 0.5 } });
+  const gfx = start(p.canvas, 'x', { uniforms: { mood: 0, energy: 0.5 } });
   p.step(0);
   assert.equal(p.gl.uniforms.mood, 0);
   gfx.set('mood', 1);
@@ -417,7 +496,7 @@ test('uniforms ease towards their target while the loop runs', () => {
 
 test('turned off: the loop stops and the canvas hides; turned on again it resumes; "off" at the start draws nothing', () => {
   const p = page();
-  const gfx = startShader(p.canvas, 'x');
+  const gfx = start(p.canvas, 'x');
   p.step(0);
   gfx.enable(false);
   assert.equal(p.pending(), 0);
@@ -430,7 +509,7 @@ test('turned off: the loop stops and the canvas hides; turned on again it resume
   assert.equal(p.pending(), 1);
 
   const off = page();
-  startShader(off.canvas, 'x', { on: false });
+  start(off.canvas, 'x', { on: false });
   assert.equal(off.pending(), 0);
   assert.equal(off.gl.draws, 0);
   assert.equal(off.canvas.hidden, true);
@@ -438,7 +517,7 @@ test('turned off: the loop stops and the canvas hides; turned on again it resume
 
 test('a lost context stops the loop and leaves the CSS gradient', () => {
   const p = page();
-  startShader(p.canvas, 'x');
+  start(p.canvas, 'x');
   assert.equal(p.pending(), 1);
   let prevented = false;
   p.fire('canvas', 'webglcontextlost', { preventDefault: () => { prevented = true; } });
@@ -470,12 +549,34 @@ test('the beams shader: a string with the uniforms the page sets', () => {
 
 // The clock wraps at BEAMS_PERIOD_S. That is only invisible if the picture repeats exactly then: tt = t*.05 and every sin() of tt has a
 // frequency that is a multiple of .1, so the period in tt is 20π, and in t 20π/.05 = 400π.
+// Every use of `tt` (the declaration `float tt=t*.05;` already removed from `body`) must be one term of a sin()/cos() argument, written
+// `[...+]tt` or `[...+]tt*<decimal>`, followed by `+` or `)`: a frequency we can read. Returns the frequencies and what is wrong.
+const TT_TERM = /\b(?:sin|cos)\((?:[^()]*\+)?tt(?:\*(\d+\.?\d*|\.\d+))?(?=[+)])/g;
+function ttFrequencies(body) {
+  const problems = [];
+  const terms = [...body.matchAll(TT_TERM)].map((m) => (m[1] === undefined ? 1 : Number(m[1])));
+  const uses = body.match(/\btt\b/g)?.length ?? 0;
+  if (terms.length !== uses) problems.push(`${uses} uses of tt, only ${terms.length} are a sin()/cos() term of the form [...+]tt(*decimal)`);
+  if (/[*/]\s*tt\b|=\s*tt\b|\btt\s*\//.test(body)) problems.push('tt is scaled, divided or copied outside a sin()/cos() term');
+  for (const f of terms) if (!(Math.abs(f * 10 - Math.round(f * 10)) < 1e-9)) problems.push(`tt frequency ${f} is not a multiple of .1`);
+  return { terms, problems };
+}
+
 test('the beams shader repeats every BEAMS_PERIOD_S: tt = t*.05 and each tt frequency is a multiple of .1', () => {
   assert.equal(BEAMS_PERIOD_S, 400 * Math.PI);
   assert.ok(BEAMS_FRAG.includes('float tt=t*.05;'), 'tt = t*.05, the scale BEAMS_PERIOD_S assumes');
   const body = BEAMS_FRAG.slice(GLSL_HEAD.length).replace('float tt=t*.05;', '');
   assert.doesNotMatch(body, /\bt\b/, 'only tt reads the clock');
-  const terms = [...body.matchAll(/\btt\b(?:\*([\d.]+))?/g)].map((m) => (m[1] === undefined ? 1 : Number(m[1])));
+  const { terms, problems } = ttFrequencies(body);
   assert.ok(terms.length >= 6, `found the tt terms, got ${terms.length}`);
-  for (const f of terms) assert.ok(Math.abs(f * 10 - Math.round(f * 10)) < 1e-9, `tt frequency ${f} is not a multiple of .1`);
+  assert.deepEqual(problems, []);
+});
+
+test('the period check catches what would break the repeat: aliasing, scaling outside sin(), divisions, unknown or odd frequencies', () => {
+  for (const ok of ['sin(tt*2.3+fi*1.9)', 'sin(fi*2.1+tt*1.3)', 'sin(fi*1.7+tt)', 'x*sin(fi*1.7+1.+tt*1.1)+cos(tt*.9)']) {
+    assert.deepEqual(ttFrequencies(ok).problems, [], ok);
+  }
+  for (const bad of ['sin(.35*tt)', 'sin(tt/3.)', 'sin(tt*k)', 'fract(tt*.1)', 'float u=tt;sin(u*.35)', 'sin(tt*1.25)', 'sin(tt*.35)', 'sin(fi*tt)', 'sin(pow(tt,2.))', 'sin(tt)*tt', 'sin(1./tt)']) {
+    assert.notDeepEqual(ttFrequencies(bad).problems, [], `${bad} must fail the check`);
+  }
 });
