@@ -1,4 +1,4 @@
-// Command line: serve (default), init, check.
+// Command line: serve (default), init, check, add, remove, list, expand, migrate, leakcheck.
 
 import { parseArgs } from 'node:util';
 import { spawn } from 'node:child_process';
@@ -7,6 +7,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { defaultConfigPath, initConfig, readConfigFile, validateConfig, collectorPathsOf, ConfigError } from './config.mjs';
 import { loadCollectors } from './collectors.mjs';
+import { resolveConfigFile, UsageError } from './configfile.mjs';
+import { addMachine, removeMachine, listMachines, expandMachines, migrateConfig } from './machinecmds.mjs';
+import { createReloader, fileStamp } from './reload.mjs';
 import { Poller } from './poller.mjs';
 import { killAll } from './runner.mjs';
 import { createServer, newToken } from './server.mjs';
@@ -16,16 +19,26 @@ import { scan, scanHistory, formatHits } from './leakcheck.mjs';
 
 const HELP = `machine-monitor: a read-only live monitor for your machines
 
-Usage: machine-monitor [serve|init|check|leakcheck] [options]
+Usage: machine-monitor [serve|init|check|add|remove|list|expand|migrate|leakcheck] [options]
 
-  serve      start the web page (default)
+  serve      start the web page (default); a changed config file is applied within about 2 s
   init       write a starter config with only this machine (never overwrites)
   check      validate the config, load the collectors and poll every machine once
+  add <id>   add a machine to the config file (a backup is kept as <file>.bak)
+               --ssh [user@]host  an ssh machine (without it: this computer)   --ssh-port <n>  ssh port   --key <file>  ssh key
+               --os auto|windows|macos|linux   --name <text>   --root <path>  folder holding the project checkouts
+               --paused   --no-probe  do not ask the machine for its OS (needs --os)   --dry-run  show, write nothing
+  remove <id>  remove a machine from the config file (--dry-run: show only)
+  list       the machines, their projects and collectors (--json for scripts); no ssh, no polling
+  expand [<id>]  the collector entries each machine runs after defaults and projects are applied (JSON)
+  migrate    turn a version 1 config into version 2: writes <name>.v2.json beside it (never over a file)
+               --in-place  replace the file after copying the original to <name>.v1.bak.json   --dry-run  show the result, write nothing
   leakcheck  scan the repository files for private values (IP and e-mail addresses, home folders, your deny-list);
              with --history also every file version and commit message in the git history. Exit code 1 on a hit.
 
 Options:
   --config <file>   config file (default: ${defaultConfigPath()})
+  --profile <name>  config file <name>.json beside the default one (not with --config)
   --port <n>        port (default: from the config, else 8787; 0 = any free port)
   --lan             listen on all interfaces; every request then needs the token printed at start
   --no-browser      do not open the page
@@ -52,6 +65,10 @@ async function loadAll(file) {
   return { config: validateConfig(raw, registry), registry };
 }
 
+const printWarnings = (config) => {
+  for (const w of config.warnings) console.log(`warning: ${w}`);
+};
+
 function lanUrls(port, token) {
   const urls = [];
   for (const list of Object.values(os.networkInterfaces())) {
@@ -71,12 +88,20 @@ async function serve(values) {
     getState = () => demoState(startedAt);
     port ??= 8787;
   } else {
-    const { config, registry } = await loadAll(values.config || defaultConfigPath());
+    const file = resolveConfigFile(values);
+    const since = fileStamp(file); // before the read: a save after this point is applied by the first watch
+    const { config, registry } = await loadAll(file);
+    printWarnings(config);
     port ??= config.port;
     const poller = new Poller(config.machines, registry);
     poller.start();
-    getState = () => poller.snapshot();
-    stop = () => poller.stop();
+    const reloader = createReloader({ file, registry, poller, config, log: console.log });
+    reloader.watch({ since });
+    getState = () => ({ ...reloader.view(), machines: poller.snapshot() });
+    stop = () => {
+      reloader.stop();
+      poller.stop();
+    };
   }
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('--port must be a whole number from 0 to 65535');
   const server = createServer({ getState, token });
@@ -106,9 +131,10 @@ async function serve(values) {
 }
 
 async function check(values) {
-  const file = values.config || defaultConfigPath();
+  const file = resolveConfigFile(values);
   const { config, registry } = await loadAll(file);
   console.log(`config ok: ${file}`);
+  printWarnings(config);
   console.log(`collectors: ${[...registry.keys()].join(', ')}`);
   const poller = new Poller(config.machines, registry);
   await Promise.all(poller.machines.filter((m) => !m.cfg.paused).map((m) => poller.pollOnce(m)));
@@ -134,14 +160,59 @@ function leakcheck(values) {
   return hits.length ? 1 : 0;
 }
 
-export async function main(argv) {
+const OPTIONS = {
+  config: { type: 'string' },
+  profile: { type: 'string' },
+  port: { type: 'string' },
+  lan: { type: 'boolean' },
+  'no-browser': { type: 'boolean' },
+  demo: { type: 'boolean' },
+  history: { type: 'boolean' },
+  ssh: { type: 'string' },
+  'ssh-port': { type: 'string' },
+  key: { type: 'string' },
+  os: { type: 'string' },
+  name: { type: 'string' },
+  root: { type: 'string' },
+  paused: { type: 'boolean' },
+  'no-probe': { type: 'boolean' },
+  'dry-run': { type: 'boolean' },
+  'in-place': { type: 'boolean' },
+  json: { type: 'boolean' },
+  help: { type: 'boolean', short: 'h' },
+};
+
+// Commands that take one machine id (as the only positional after the command) -> their handler.
+const ID_COMMANDS = { add: addMachine, remove: removeMachine, expand: expandMachines };
+
+// The options each command takes, besides the global ones. Any other option is a usage error: a flag that is silently
+// ignored (`add x --port 2222` writing an entry without an ssh port) is worse than a refusal.
+const GLOBAL_OPTIONS = ['config', 'profile', 'help'];
+const COMMAND_OPTIONS = {
+  serve: ['port', 'lan', 'no-browser', 'demo'],
+  init: [],
+  check: [],
+  add: ['ssh', 'ssh-port', 'key', 'os', 'name', 'root', 'paused', 'no-probe', 'dry-run'],
+  remove: ['dry-run'],
+  list: ['json'],
+  expand: [],
+  migrate: ['in-place', 'dry-run'],
+  leakcheck: ['history'],
+};
+
+function checkOptions(command, values) {
+  const allowed = COMMAND_OPTIONS[command];
+  if (!allowed) return; // an unknown command is reported by main
+  for (const name of Object.keys(values)) {
+    if (!GLOBAL_OPTIONS.includes(name) && !allowed.includes(name)) throw new UsageError(`${command}: --${name} is not an option of this command (see --help)`);
+  }
+}
+
+// `deps` is for tests: { probe } replaces the ssh OS probe of `add`.
+export async function main(argv, deps = {}) {
   let parsed;
   try {
-    parsed = parseArgs({
-      args: argv,
-      allowPositionals: true,
-      options: { config: { type: 'string' }, port: { type: 'string' }, lan: { type: 'boolean' }, 'no-browser': { type: 'boolean' }, demo: { type: 'boolean' }, history: { type: 'boolean' }, help: { type: 'boolean', short: 'h' } },
-    });
+    parsed = parseArgs({ args: argv, allowPositionals: true, options: OPTIONS });
   } catch (err) {
     console.error(`${err.message}\n\n${HELP}`);
     return 2;
@@ -153,21 +224,34 @@ export async function main(argv) {
     return 0;
   }
   try {
+    checkOptions(command, values);
     if (command === 'serve') {
       await serve(values);
       return null; // keeps running
     }
     if (command === 'init') {
-      const r = initConfig(values.config || defaultConfigPath());
+      const r = initConfig(resolveConfigFile(values));
       console.log(r.created ? `wrote ${r.path}` : `${r.path} already exists: left as it is`);
       return 0;
     }
     if (command === 'check') return await check(values);
     if (command === 'leakcheck') return leakcheck(values);
+    if (command === 'list') {
+      if (positionals.length > 1) throw new UsageError('list: no arguments');
+      return await listMachines(values, resolveConfigFile(values));
+    }
+    if (command === 'migrate') {
+      if (positionals.length > 1) throw new UsageError('migrate: no arguments');
+      return await migrateConfig(values, resolveConfigFile(values));
+    }
+    if (command in ID_COMMANDS) {
+      if (positionals.length > 2) throw new UsageError(`${command}: one machine id only`);
+      return await ID_COMMANDS[command](values, positionals[1], resolveConfigFile(values), command === 'add' ? { probe: deps.probe } : {});
+    }
     console.error(`unknown command "${command}"\n\n${HELP}`);
     return 2;
   } catch (err) {
     console.error(err instanceof ConfigError ? err.message : `error: ${err.message}`);
-    return 1;
+    return err.exitCode ?? 1;
   }
 }

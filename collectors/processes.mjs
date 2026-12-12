@@ -5,7 +5,9 @@
 //                     (case-insensitive) for the process name without ".exe", the executable path and the command line; every
 //                     pattern given must match. Named groups ((?<sub>...)) can be used in label as {sub} or {sub|fallback}.
 //                     Also available in label: {name} {exe} {pid}.
-//   projectPatterns:  [{ match, label }]  tried on the path and command line of the job's processes; names the project column.
+//   projectPatterns:  [{ match, label, projectId?, worktree? }]  tried on the path and command line of the job's processes; names the
+//                     project column. With `projectId` (a project id) the job also gets `projectId` and `worktree` (a label template,
+//                     default the label) so the page can group jobs of one project across machines.
 //   viaPatterns:      [pattern]  tried on the command line of the parents (script runners only); shown as "via <name>".
 //   ignoreChildren:   [name]  processes that are not counted as children of a job.
 //   groupChildren:    false to show every matching process as its own row.
@@ -21,6 +23,7 @@
 
 import { PROCS_ID, buildTree } from '../src/procs.mjs';
 import { compile, test, fill } from '../src/template.mjs';
+import { checkProjectFields } from '../src/ids.mjs';
 import { processFacts, trackPeaks, stat } from '../src/jobinfo.mjs';
 import { cargoFacts, unitsSince, parseBuckets, sameDir, BUCKET_SEC, MAX_BUCKETS } from '../src/cargo.mjs';
 
@@ -51,7 +54,10 @@ function compileRules(options) {
       name: compile(r.name, `rules[${i}].name`), path: compile(r.path, `rules[${i}].path`), cmd: compile(r.cmd, `rules[${i}].cmd`),
       kind: r.kind || 'process', label: r.label || '{name}',
     })),
-    projects: o.projectPatterns.map((p, i) => ({ re: compile(p.match, `projectPatterns[${i}].match`), label: p.label || '{project}' })),
+    projects: o.projectPatterns.map((p, i) => {
+      checkProjectFields(p, `projectPatterns[${i}]`);
+      return { re: compile(p.match, `projectPatterns[${i}].match`), label: p.label || '{project}', projectId: p.projectId, worktree: p.worktree };
+    }),
     via: o.viaPatterns.map((p, i) => compile(p, `viaPatterns[${i}]`)),
     ignore: new Set(o.ignoreChildren.map((n) => String(n).toLowerCase().replace(/\.exe$/, ''))),
     group: o.groupChildren !== false,
@@ -231,11 +237,18 @@ export function parse(stdout, options, ctx) {
     const children = members.filter((c) => !cfg.ignore.has(c.base));
     const all = [p, ...members];
     let project = '';
+    let projectId;
+    let worktree;
     for (const pp of cfg.projects) {
       for (const q of all) {
         const r = test(pp.re, `${q.exe} ${q.cmd}`);
         if (r.ok && pp.re) {
           project = fill(pp.label, r.groups);
+          // A pattern of a configured project also says which project and worktree the job belongs to.
+          if (project && pp.projectId) {
+            projectId = pp.projectId;
+            worktree = fill(pp.worktree ?? pp.label, r.groups) || undefined;
+          }
           break;
         }
       }
@@ -255,6 +268,8 @@ export function parse(stdout, options, ctx) {
       kind: m.kind,
       label: m.label,
       project: project || undefined,
+      projectId,
+      worktree,
       detail: via ? `via ${via}` : undefined,
       state: 'running',
       elapsedSec: p.elapsedSec,

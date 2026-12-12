@@ -27,10 +27,30 @@ test('local mode: page, state and assets are served; embedded state escapes "<"'
   }
 });
 
+test('/api/state and the boot JSON carry config, projects, machines[].projects and paused; the demo has its project', async () => {
+  const { server, base } = await listen({});
+  try {
+    const state = await (await fetch(`${base}/api/state`)).json();
+    const boot = JSON.parse(/id="boot">(.*?)<\/script>/s.exec(await (await fetch(`${base}/`)).text())[1]);
+    for (const s of [state, boot]) {
+      assert.equal(typeof s.generatedAt, 'number');
+      assert.deepEqual(Object.keys(s.config).sort(), ['error', 'generation', 'loadedAt', 'version', 'warnings']);
+      assert.equal(s.config.error, null);
+      assert.deepEqual(s.projects, [{ id: 'workspace', name: 'Workspace', machines: ['workstation', 'studio-mac'] }]);
+      assert.ok(s.machines.every((m) => m.paused === false && Array.isArray(m.projects)));
+      const cargo = s.machines[0].jobs.filter((j) => j.projectId);
+      assert.ok(cargo.length >= 2 && cargo.every((j) => j.projectId === 'workspace' && j.worktree), 'the demo cargo jobs carry projectId and worktree');
+    }
+    assert.deepEqual(state.machines.map((m) => m.projects), [['workspace'], [], ['workspace']]);
+  } finally {
+    server.close();
+  }
+});
+
 test('the embedded state survives "$\'", "$`" and "$&" in a value (a shell command line shown as a stat)', async () => {
   const commands = ["bash -c $'echo hi'", 'echo $`date` and $& and $1 $$ $<', "x $' y $` z"];
   const jobs = commands.map((value, i) => ({ id: `j${i}`, label: 'x', stats: [{ label: 'Command', value, kind: 'code' }] }));
-  const { server, base } = await listen({ getState: () => [{ id: 'm', jobs }] });
+  const { server, base } = await listen({ getState: () => ({ machines: [{ id: 'm', jobs }] }) });
   try {
     const page = await (await fetch(`${base}/`)).text();
     assert.equal((page.match(/src="\/app\.js"/g) || []).length, 1, 'the page after the boot script is intact');

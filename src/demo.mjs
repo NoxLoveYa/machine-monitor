@@ -3,11 +3,15 @@
 const GB = 1024 ** 3;
 const wave = (t, period, lo, hi, phase = 0) => lo + ((Math.sin((t / period) * 2 * Math.PI + phase) + 1) / 2) * (hi - lo);
 
+// The one invented project of the demo: its cargo jobs are its two worktrees.
+const PROJECT = { id: 'workspace', name: 'Workspace' };
+
+// Returns what /api/state serves: { config, projects, machines }.
 export function demoState(startedAt, now = Date.now()) {
   const t = (now - startedAt) / 1000;
-  const base = (id, name, os, transport) => ({ id, name, os, transport, status: 'online', error: null, updatedAt: now - 1200, ageMs: 1200, intervalMs: 3000, collectorErrors: {} });
+  const base = (id, name, os, transport, projects = []) => ({ id, name, os, transport, paused: false, projects, status: 'online', error: null, updatedAt: now - 1200, ageMs: 1200, intervalMs: 3000, collectorErrors: {} });
   const workstation = {
-    ...base('workstation', 'Workstation', 'windows', 'local'),
+    ...base('workstation', 'Workstation', 'windows', 'local', [PROJECT.id]),
     intervalMs: 5000,
     health: {
       cpu: { pct: wave(t, 23, 28, 74), cores: 16 },
@@ -17,7 +21,7 @@ export function demoState(startedAt, now = Date.now()) {
     },
     jobs: [
       {
-        id: 'a', kind: 'build', label: 'cargo build', project: 'parser-core', summary: 'build · -p parser-core · debug', detail: 'via build.ps1', state: 'running', elapsedSec: 252 + t, cpu: wave(t, 17, 380, 640), rssBytes: wave(t, 31, 2.6, 3.4) * GB, children: 14,
+        id: 'a', kind: 'build', label: 'cargo build', project: 'parser-core', projectId: PROJECT.id, worktree: 'parser-core', summary: 'build · -p parser-core · debug', detail: 'via build.ps1', state: 'running', elapsedSec: 252 + t, cpu: wave(t, 17, 380, 640), rssBytes: wave(t, 31, 2.6, 3.4) * GB, children: 14,
         progress: { done: 118 + Math.floor(t / 6), total: 212, unit: 'units', estimate: true, label: `${118 + Math.floor(t / 6)} of ~212 units · estimate from the last run of this command`, etaSeconds: 160 },
         stats: [
           { label: 'Cargo command', value: 'build -p parser-core --target-dir target\\dev', kind: 'code' },
@@ -30,7 +34,7 @@ export function demoState(startedAt, now = Date.now()) {
         ],
         sections: [{ title: 'Compiling now (6 rustc in parallel, longest first)', items: [{ label: 'regex_syntax · lib · ed. 2021 · opt 0', value: 41, kind: 'duration' }, { label: 'parser_core · lib · ed. 2021 · opt 0', value: 23, kind: 'duration' }, { label: 'serde_derive · proc-macro · ed. 2021 · opt 0', value: 9, kind: 'duration' }] }],
       },
-      { id: 'b', kind: 'test', label: 'cargo test', project: 'api-server', state: 'running', elapsedSec: 71 + t, cpu: wave(t, 13, 90, 260), rssBytes: 0.9 * GB, children: 5 },
+      { id: 'b', kind: 'test', label: 'cargo test', project: 'api-server', projectId: PROJECT.id, worktree: 'api-server', state: 'running', elapsedSec: 71 + t, cpu: wave(t, 13, 90, 260), rssBytes: 0.9 * GB, children: 5 },
       {
         id: 'c', kind: 'analysis', label: 'Ghidra · sample-app', project: 'sample-app.exe', detail: 'DecompilerSwitchAnalyzer · found 214 switch tables', state: 'running', elapsedSec: 1130 + t, cpu: wave(t, 19, 95, 130), rssBytes: 11.8 * GB,
         progress: { label: 'phase 4 · DecompilerSwitchAnalyzer' },
@@ -67,7 +71,7 @@ export function demoState(startedAt, now = Date.now()) {
     ],
   };
   const mac = {
-    ...base('studio-mac', 'Studio Mac', 'macos', 'ssh'),
+    ...base('studio-mac', 'Studio Mac', 'macos', 'ssh', [PROJECT.id]),
     intervalMs: 5000,
     health: {
       cpu: { pct: wave(t, 31, 24, 41), cores: 12 },
@@ -82,5 +86,9 @@ export function demoState(startedAt, now = Date.now()) {
     queues: [],
     notes: [],
   };
-  return [workstation, linuxBox, mac];
+  return {
+    config: { version: 2, generation: 1, loadedAt: startedAt, error: null, warnings: [] },
+    projects: [{ id: PROJECT.id, name: PROJECT.name, machines: ['workstation', 'studio-mac'] }],
+    machines: [workstation, linuxBox, mac],
+  };
 }

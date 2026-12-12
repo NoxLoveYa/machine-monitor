@@ -81,6 +81,25 @@ test('a cargo tree is one job: kind from the rule, project from the path, childr
   assert.equal(jobs.some((j) => j.id === 'proc-201'), false, 'children are not separate jobs');
 });
 
+test('a pattern with projectId gives its jobs projectId and worktree ("main" without a suffix); a plain pattern gives neither', () => {
+  const pattern = { match: 'demo(?:-wt-(?<wt>[\\w-]+))?', label: '{wt|main}' };
+  const jobs = jobsFrom(WINDOWS, 'windows', { projectPatterns: [{ ...pattern, projectId: 'demo', worktree: '{wt|main}' }] });
+  const byId = (id) => jobs.find((j) => j.id === id);
+  assert.deepEqual([byId('proc-200').project, byId('proc-200').projectId, byId('proc-200').worktree], ['fix', 'demo', 'fix']);
+  assert.deepEqual([byId('proc-300').project, byId('proc-300').projectId, byId('proc-300').worktree], ['main', 'demo', 'main']);
+  const plain = jobsFrom(WINDOWS, 'windows', { projectPatterns: [pattern] });
+  for (const j of plain) assert.deepEqual([j.projectId, j.worktree], [undefined, undefined]);
+  // the worktree template defaults to the label
+  assert.equal(jobsFrom(WINDOWS, 'windows', { projectPatterns: [{ ...pattern, projectId: 'demo' }] }).find((j) => j.id === 'proc-200').worktree, 'fix');
+});
+
+test('projectPatterns: a bad projectId or worktree fails validation', () => {
+  const at = (extra) => processes.validate({ projectPatterns: [{ match: 'demo', label: 'x', ...extra }] });
+  assert.deepEqual(at({ projectId: 'demo', worktree: '{wt|main}' }), []);
+  for (const bad of ['Demo', '', 'a b', 'x'.repeat(33), 5, null]) assert.match(at({ projectId: bad })[0] || '', /projectPatterns\[0\]\.projectId/, String(bad));
+  for (const bad of ['w'.repeat(81), 5]) assert.match(at({ projectId: 'demo', worktree: bad })[0] || '', /projectPatterns\[0\]\.worktree/);
+});
+
 test('a test executable under target/ with no cargo parent is a test job; the default project is the folder above target', () => {
   const jobs = jobsFrom(WINDOWS, 'windows');
   const bench = jobs.find((j) => j.id === 'proc-300');

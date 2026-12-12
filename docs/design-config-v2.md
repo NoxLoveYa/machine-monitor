@@ -33,7 +33,7 @@ per project keeps estimates apart; annotations reach jobs by `project` label; ss
 
 | Field | Meaning |
 |---|---|
-| `version` | `2`. Absent: v1 (section 3). Other values: error. |
+| `version` | `2`. Absent or `1`: v1 (section 3). Other values: error. |
 | `port`, `sshPath`, `collectorPaths` | As v1. |
 | `defaults.collectors` | Entries every machine starts from. Default `["health", "processes"]` (as v1). |
 | `defaults.roots` | `{ windows?, macos?, linux? }`: folder holding project checkouts, per OS. |
@@ -46,7 +46,7 @@ per project keeps estimates apart; annotations reach jobs by `project` label; ss
 |---|---|
 | `id` | Machine id rule (`^[a-z0-9][a-z0-9_-]{0,31}$`), unique. |
 | `name` | Display name, ≤ 40 chars (default: id). |
-| `folder` | Folder of the main checkout, `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`. Worktrees are `folder` + suffix. |
+| `folder` | Folder of the main checkout, `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`. Worktrees are `folder` + suffix. Two projects without `match` may not share a folder (error). |
 | `worktree` | Optional suffix pattern with a `wt` group: `"-wt-(?<wt>[\\w-]+)"`. |
 | `label` | Worktree label template (default `"{wt\|main}"`). |
 | `match` | Optional: replaces the derived pattern (2.2). |
@@ -152,10 +152,13 @@ Order: defaults, preset entries, then the machine's new entries; an override kee
   `intervalMs`, `enabled`, `project` replace.
 - The same name twice in one list: error.
 - Preset entries are named `<collector>@<project>` (`progress-log@app`), so a machine can override or disable them.
+  An own entry with the name of a preset entry that was not made (no root, preset set to `false` on the machine, project
+  excluded) is dropped with a warning: `a: entry "progress-log@app" overrides nothing: no root for project app`.
+- An own entry bound (`project`) to a project the machine excludes (`projects: { app: false }`) is kept, with a warning.
 
 ### 2.5 Presets (`src/presets.mjs`)
 
-| Preset | Options | Adds |
+| Preset | Allowed options (any other key is an error, reported with the preset's own checks) | Adds |
 |---|---|---|
 | `rust-cargo` | `targetDir` (default `"target"`) | `processes.targetDirs += <glob>/<targetDir>` |
 | `step-log` | `log` (required), `jobMatch`, `step`, `stepDone`, `total`, `activeMinutes` | entry `progress-log@<id>` with `path: <glob>/<log>`, `project: { match, label, projectId, worktree }`, the other options, and `project` binding |
@@ -203,7 +206,7 @@ quoting stays in the collector scripts. User-defined presets are out of scope.
 
 ## 3. v1 compatibility and `migrate`
 
-**Loading.** No `version`: v1 rules exactly (a listed `collectors` replaces `[health, processes]`; `machines` non-empty).
+**Loading.** No `version` (or `"version": 1`; `migrate` treats `1` like absent): v1 rules exactly (a listed `collectors` replaces `[health, processes]`; `machines` non-empty).
 `projects` and `defaults` in a v1 file are ignored with a warning ("needs \"version\": 2"). The additive shorthands
 (string `ssh`, inferred `transport`, local `os`) work in both, so `add` writes the same entry into either.
 
@@ -240,8 +243,13 @@ machine-monitor migrate [--in-place] [--dry-run]
 machine-monitor init [--profile <name>]          # the starter is version 2
 ```
 
-`--ssh-port`, because `--port` stays the web port. Exit codes: 0 ok; 1 invalid config, file error, id taken or unknown;
-2 usage; 3 probe failed, nothing written.
+`--ssh-port`, because `--port` stays the web port. Exit codes: 0 ok; 1 invalid config, file error, id taken or unknown,
+a bad *value* of a known option (`--os bogus`, `--ssh-port 0`, `--root` relative); 2 usage; 3 probe failed, nothing written.
+
+Exit 2 is a wrong command line only: unknown command or option, **an option the command does not take** (each command has
+an allow-list; `--config`, `--profile` and `--help` are global; `add x --port 2222` is refused, not ignored), missing or
+extra arguments, `--config` with `--profile`, a bad `--profile` name, `--in-place` with `--dry-run`, `--ssh-port`/`--key`
+without `--ssh`.
 
 ### 4.1 `add`
 
@@ -293,10 +301,16 @@ flags, watchdog and kill as a poll. Two fixed read-only scripts:
 
 ### 4.4 Writing the file (`src/configfile.mjs`)
 
-Read raw text (≤ 1 MB, BOM stripped), parse, change only what the command changes, keep key order, 2-space indent,
-trailing newline. Write `<file>.tmp-<pid>` (`wx`, `0o600` on POSIX); copy the current file to `<file>.bak` (one rolling
-backup); abort if `mtimeMs`/`size` changed since the read ("the config changed while editing; run again"); rename the
-temp over the file. On any error the temp is removed and the config is untouched.
+Read raw text (≤ 1 MB, BOM stripped), parse (`readRaw` returns `{ raw, text }`), change only what the command changes,
+keep key order, 2-space indent, trailing newline. A symlinked config is resolved first (`realpath`): the temp and the
+`.bak` sit beside the real file and the link stays a link. Write `<file>.tmp-<pid>` (`wx`, `0o600` on POSIX); abort if
+the file's text differs from the text read ("the config changed while editing; run again", compared by content, not
+mtime/size); copy the current file to `<file>.bak` (one rolling backup); compare again right before the rename; rename the
+temp over the file (Windows: up to 5 tries 50 ms apart on `EPERM`/`EBUSY`). On any error the temp this run created is
+removed (an existing temp of another run is never deleted) and the config is untouched.
+
+A JSON syntax error reports the reason and the position (`line L, column C`), never the text V8 quotes around it: the
+message reaches `/api/state` (`config.error`) and logs.
 
 ## 5. Hot reload (`src/reload.mjs`)
 
@@ -314,10 +328,15 @@ temp over the file. On any error the temp is removed and the config is untouched
 |---|---|
 | same | untouched: state, memory, loop |
 | changed | new state, loop restarted with the new cfg; `m.memory` and each entry's `memory` carried over when `name` + `id` + options JSON are equal (cargo and step estimates survive); last `view` kept until the first poll |
-| removed | `m.stopped = true`, gone from the snapshot at once; an in-flight poll ends by its timeout, result dropped |
+| removed | `m.stopped = true` and its `AbortController` aborted: the in-flight poll process is killed (`run(machine, script, { signal })`), result dropped; gone from the snapshot at once |
 | added | new state; loop started unless paused |
 
-The snapshot follows the new order. Loops test `this.stopped || m.stopped`.
+`apply` builds every new state first, assigns the list, aborts the old states, and only then starts the new loops, so at
+most one poll per machine id is in flight. `stop()` aborts every poll. The snapshot follows the new order. Loops test
+`this.stopped || m.stopped`.
+
+`watch({ since })`: `serve` takes a stamp (`mtimeMs`, `size`) of the file before the startup read; if the file differs when
+the watch starts, one reload is queued (a save between the read and the watch is not lost).
 
 ## 6. `/api/state` additions
 

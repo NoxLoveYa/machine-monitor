@@ -51,7 +51,7 @@ Rules for a safe script:
    `cmd.exe` limit of 8191 characters does not apply). Over ssh to Linux and macOS it is base64 in the command line, which
    those systems allow to be much longer. A **local** Windows machine passes the script (compressed when over about 4.5 KB of
    text) in the command line, which Windows limits to 32 KB. With every built-in collector (and the optional parts of `processes` and `progress-log` on) the combined Windows script is
-   about 7 KB of text, which a local machine sends compressed.
+   about 9 KB of text, which a local machine sends compressed.
 6. The script is **minified** before it is sent: each line is trimmed, and blank lines and lines that start with `#` are
    dropped. The minifier does not know about quoting, so inside a multi-line string or a here-doc the indentation is lost
    and a line that starts with `#` disappears. Put such text on one line (`\n`, `printf`, `"`a`n"`) instead.
@@ -96,6 +96,10 @@ Return any of these (all optional). The server cleans every field and bounds siz
     disks: [{ name, total, free }],                // bytes
     power: { source: 'ac' | 'battery', percent, charging, mode, sleepDisabled },
     uptimeSec,
+    gpus:  [{ name, vendor, util, memUsed, memTotal, temp, powerW, powerLimitW, encUtil, decUtil }],
+           // at most 8; only `name` is always there. vendor: 'nvidia' | 'amd' | 'intel' | 'apple' | 'other';
+           // util, encUtil, decUtil 0-100 %; memUsed, memTotal bytes; temp °C; powerW, powerLimitW watts.
+           // A value out of range or not a number is left out. No GPU: no `gpus` key.
   },
   jobs: [ /* see "The job schema" below */ ],
   queue: { title, items: [{ n, state, label, owner }] },   // a queue section under the machines

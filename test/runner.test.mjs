@@ -75,6 +75,31 @@ test('local Windows: a timeout frees the poll at once and the process tree is go
   for (const pid of pids) assert.equal(await gone(pid), true, `pid ${pid} is gone`);
 });
 
+test('an aborted signal ends the poll at once with { ok: false }, before and during the run', { skip: isWindows && 'POSIX only (the Windows variant is below)' }, async () => {
+  const before = new AbortController();
+  before.abort();
+  const never = await run(localLinux(), 'echo hi', { signal: before.signal });
+  assert.deepEqual([never.ok, never.error, never.stdout], [false, 'aborted', ''], 'an aborted signal spawns nothing');
+  const during = new AbortController();
+  const started = Date.now();
+  const pending = run(localLinux(30000), 'sleep 30; echo late', { signal: during.signal }); // the shell is spawned: abort at once
+  during.abort();
+  const r = await pending;
+  assert.equal(r.ok, false);
+  assert.equal(r.error, 'aborted');
+  assert.ok(Date.now() - started < 15000, 'it did not wait for the 30 s timeout');
+});
+
+test('local Windows: an abort frees the poll at once and its process is killed', { skip: !isWindows && 'Windows only' }, async () => {
+  const controller = new AbortController();
+  const started = Date.now();
+  const pending = run(localWindows(60000), 'Start-Sleep 30', { signal: controller.signal });
+  controller.abort();
+  const r = await pending;
+  assert.deepEqual([r.ok, r.error], [false, 'aborted']);
+  assert.ok(Date.now() - started < 15000, 'it did not wait for the 60 s timeout');
+});
+
 test('local Windows: a successful run returns the output and the exit code', { skip: !isWindows && 'Windows only' }, async () => {
   const r = await run(localWindows(), 'Write-Output hello');
   assert.deepEqual([r.ok, r.code, r.stdout.trim()], [true, 0, 'hello']);
