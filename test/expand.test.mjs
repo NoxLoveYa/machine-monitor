@@ -33,7 +33,7 @@ test('the design example expands: separator per OS, "~" kept, one pattern and on
   assert.deepEqual(r.errors, []);
   assert.deepEqual(r.warnings, []);
   const desktop = byId(r, 'desktop');
-  assert.deepEqual(names(desktop), ['health', 'processes', 'top', 'progress-log@app', 'ghidra', 'openchamber-heavy']);
+  assert.deepEqual(names(desktop), ['health', 'gpu', 'processes', 'top', 'progress-log@app', 'ghidra', 'openchamber-heavy']);
   assert.deepEqual(entry(desktop, 'processes'), {
     name: 'processes',
     id: 'processes',
@@ -60,7 +60,7 @@ test('the design example expands: separator per OS, "~" kept, one pattern and on
   const laptop = byId(r, 'laptop');
   assert.deepEqual(entry(laptop, 'processes').options.targetDirs, ['C:\\work\\app*\\target\\dev']);
   assert.equal(entry(laptop, 'progress-log@app'), undefined, '"step-log": false on the machine');
-  assert.deepEqual(names(laptop), ['health', 'processes', 'top', 'busy']);
+  assert.deepEqual(names(laptop), ['health', 'gpu', 'processes', 'top', 'busy']);
   assert.deepEqual(r.projects, [{ id: 'app', name: 'App', machines: ['desktop', 'mac', 'laptop'] }]);
   assert.equal(example.machines[0].collectors.length, 2, 'the input is not changed');
 });

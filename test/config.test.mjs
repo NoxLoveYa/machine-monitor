@@ -155,11 +155,11 @@ test('the shipped version 2 example loads: projects, expanded collectors, no war
   assert.deepEqual(c.projects, [{ id: 'app', name: 'App', machines: ['desktop', 'mac', 'laptop'] }]);
   assert.deepEqual(c.machines.map((m) => [m.id, m.transport, m.os]), [['desktop', 'local', 'windows'], ['mac', 'ssh', 'macos'], ['laptop', 'ssh', 'windows']]);
   const desktop = c.machines[0];
-  assert.deepEqual(desktop.collectors.map((e) => e.name), ['health', 'processes', 'top', 'progress-log@app', 'ghidra', 'openchamber-heavy']);
-  assert.deepEqual(desktop.collectors.find((e) => e.name === 'progress-log@app'), { name: 'progress-log@app', id: 'progress-log', project: 'app', options: desktop.collectors[3].options, intervalMs: 4000 });
+  assert.deepEqual(desktop.collectors.map((e) => e.name), ['health', 'gpu', 'processes', 'top', 'progress-log@app', 'ghidra', 'openchamber-heavy']);
+  assert.deepEqual(desktop.collectors.find((e) => e.name === 'progress-log@app'), { name: 'progress-log@app', id: 'progress-log', project: 'app', options: desktop.collectors[4].options, intervalMs: 4000 });
   assert.equal(desktop.collectors.find((e) => e.id === 'ghidra').project, 'app');
   assert.deepEqual(desktop.projects, ['app']);
-  assert.deepEqual(c.machines[2].collectors.map((e) => e.name), ['health', 'processes', 'top', 'busy']);
+  assert.deepEqual(c.machines[2].collectors.map((e) => e.name), ['health', 'gpu', 'processes', 'top', 'busy']);
   assert.equal(c.machines[1].ssh.host, 'mac');
 });
 
