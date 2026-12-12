@@ -86,7 +86,7 @@ export const watts = (w, limit) => (Number.isFinite(w) ? `${Math.round(w)}${Numb
 // The colour family of a job kind (a kind the page does not know is cyan) and of a job state.
 const KIND_TONE = { build: 'blue', test: 'green', analysis: 'violet', check: 'cyan', bench: 'orange' };
 export const kindTone = (kind) => KIND_TONE[kind] || 'cyan';
-const STATE_TONE = { done: 'green', failed: 'red', queued: 'gray', degraded: 'orange' };
+const STATE_TONE = { done: 'green', failed: 'red', stopped: 'gray', queued: 'gray', degraded: 'orange' };
 export const jobTone = (job) => STATE_TONE[job.state] || kindTone(job.kind);
 
 // What a running job of a kind is doing, for a sentence ("building on Desktop"), and its tone.

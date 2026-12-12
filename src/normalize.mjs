@@ -16,7 +16,7 @@ const stableId = (machine, kind, label) => `job-${createHash('sha1').update([mac
 
 const list = (v, max, f) => (Array.isArray(v) ? v.slice(0, max).map(f).filter((x) => x !== undefined && x !== null) : undefined);
 
-const STATES = new Set(['running', 'queued', 'done', 'failed', 'degraded']);
+const STATES = new Set(['running', 'queued', 'done', 'failed', 'stopped', 'degraded']);
 const STAT_KINDS = new Set(['text', 'number', 'bytes', 'duration', 'percent', 'time', 'code']);
 const NUMERIC_KINDS = new Set(['number', 'bytes', 'duration', 'percent', 'time']);
 

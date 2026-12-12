@@ -103,7 +103,7 @@ function machineRow(section, state, m, trouble) {
   };
 }
 
-const DETAIL_ORDER = { running: 0, degraded: 1, queued: 2, failed: 3, done: 4 };
+const DETAIL_ORDER = { running: 0, degraded: 1, queued: 2, failed: 3, stopped: 4, done: 4 };
 const DETAIL_LIMIT = 20;
 
 // The job rows of a machine's pane (running first, then queued, failed, done; at most 20). The same row shape as the list.
@@ -115,7 +115,7 @@ export function machineJobRows(state, m, now) {
 }
 
 const RESULT_LIMIT = 6;
-const isFinished = (j) => j.state === 'done' || j.state === 'failed';
+const isFinished = (j) => j.state === 'done' || j.state === 'failed' || j.state === 'stopped';
 
 // The job rows of a group's pane, across its machines. kind '' : all of them in the group's own order; 'active': the jobs that are
 // not finished (running, queued, degraded, and those of a machine that is not live); 'results': the last finished ones, the failed first, each newest first.

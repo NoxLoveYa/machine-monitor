@@ -10,7 +10,7 @@ const FAILED_FRESH_SEC = 3600; // "failed on Mac 3m ago" and the Attention filte
 const TILE_FAILED_SEC = 900; // the red "1 failed" on a fleet tile
 const MOOD_FAILED_SEC = 900;
 const SENTENCE_CLAUSES = 3;
-const STATE_ORDER = { running: 0, degraded: 1, queued: 2, failed: 3, done: 4 };
+const STATE_ORDER = { running: 0, degraded: 1, queued: 2, failed: 3, stopped: 4, done: 4 };
 
 const arr = (v) => (Array.isArray(v) ? v : []);
 const objects = (v) => arr(v).filter((x) => x && typeof x === 'object' && !Array.isArray(x));
@@ -212,7 +212,7 @@ export function groupOfJob(job, projects) {
   return job.project || undefined;
 }
 
-const FINISHED = new Set(['done', 'failed']);
+const FINISHED = new Set(['done', 'failed', 'stopped']);
 const jobMap = (m) => new Map(m.jobs.map((j) => [jobKey(m.id, j.id), j]));
 
 // The events of one machine's jobs the page did not see happen: running jobs as `started` at `generatedAt − elapsedSec`, finished
