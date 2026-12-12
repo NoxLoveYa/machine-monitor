@@ -1,6 +1,6 @@
 // Empty states: "nothing matches the filter" and "no machines yet". Fixed texts; nothing here comes from machine data.
 
-import { h, canCopy } from './dom.js';
+import { h, canCopy, setHidden } from './dom.js';
 
 const FILTER_NAME = { running: 'Running', attention: 'Attention' };
 
@@ -16,7 +16,7 @@ export function mountNoMatch(root) {
     // `shown`: how many items the view draws. The block shows when none and a filter is on.
     update(shown, filter, c) {
       ctx = c;
-      el.hidden = shown > 0 || !FILTER_NAME[filter];
+      setHidden(el, shown > 0 || !FILTER_NAME[filter]);
       const text = `Nothing matches "${FILTER_NAME[filter] || ''}"`;
       if (message.textContent !== text) message.textContent = text;
     },
@@ -47,7 +47,7 @@ export function mountNoMachines(root) {
   root.append(el);
   return {
     update(show) {
-      el.hidden = !show;
+      setHidden(el, !show);
     },
   };
 }

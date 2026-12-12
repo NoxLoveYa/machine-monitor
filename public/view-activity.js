@@ -1,7 +1,7 @@
 // The activity feed, used twice: as the rail beside Projects and Machines (compact) and as the Activity tab (day headers, filter).
 // Items come from model.js (diffSnapshots, seedEvents); labels and machine names are set as text.
 
-import { h, setText, syncList } from './dom.js';
+import { h, setText, setAttr, setData, setHidden, syncList } from './dom.js';
 import { clockShort as hm, duration } from './format.js';
 
 const TONE = { started: 'blue', queued: 'gray', done: 'green', failed: 'red', degraded: 'orange', ended: 'gray', 'machine-added': 'violet', 'machine-removed': 'violet', offline: 'gray', online: 'green', paused: 'gray', resumed: 'blue', config: 'violet' };
@@ -75,7 +75,8 @@ export function mount(root, { rail = false } = {}) {
   const empty = h('p', { class: 'ev-empty', text: 'Nothing has happened yet. Jobs that start or finish while this page is open show up here.' });
   root.append(title);
   if (!rail) root.append(filters);
-  root.append(list, empty);
+  const noMatch = h('p', { class: 'ev-empty', hidden: true });
+  root.append(list, empty, noMatch);
   let filter = 'all';
   let ctx = null;
   const items = new Map();
@@ -93,25 +94,30 @@ export function mount(root, { rail = false } = {}) {
       const live = model.events.filter((e) => matchesEventFilter(filter, e));
       const seeded = model.seeded.filter((e) => matchesEventFilter(filter, e));
       setText(title.lastChild, model.openedAt ? `since ${hm(model.openedAt)}` : '');
-      for (const b of filters.children) b.setAttribute('aria-pressed', b.getAttribute('data-filter') === filter ? 'true' : 'false');
+      for (const b of filters.children) setAttr(b, 'aria-pressed', b.getAttribute('data-filter') === filter ? 'true' : 'false');
       const rows = [];
       let lastDay = '';
+      // Live and seeded events can both be from today: their day headers get different ids.
       const push = (e) => {
         if (!rail) {
           const day = dayName(e.at, c.now);
-          if (day !== lastDay) rows.push({ id: `day:${day}`, day });
+          if (day !== lastDay) rows.push({ id: `day:${e.seeded ? 's' : 'l'}:${day}`, day });
           lastDay = day;
         }
         rows.push(e);
       };
       const cap = rail ? RAIL_MAX : Infinity;
       live.slice(0, cap).forEach(push);
-      if (seeded.length) {
+      const room = Math.max(0, cap - live.length);
+      if (seeded.length && room > 0) {
         rows.push({ id: 'opened', opened: true });
         lastDay = '';
-        seeded.slice(0, Math.max(0, cap - live.length)).forEach(push);
+        seeded.slice(0, room).forEach(push);
       }
-      empty.hidden = model.events.length + model.seeded.length > 0;
+      const any = model.events.length + model.seeded.length > 0;
+      setHidden(empty, any);
+      setHidden(noMatch, !any || rows.length > 0);
+      setText(noMatch, `Nothing matches "${(FILTERS.find(([id]) => id === filter) || ['', filter])[1]}"`);
       syncList(
         list,
         rows,
@@ -127,13 +133,13 @@ export function mount(root, { rail = false } = {}) {
           if (r.opened) return setText(el, `page opened ${hm(model.openedAt)}`);
           const ev = items.get(r.id);
           setText(ev.time, `${r.seeded ? '≈' : ''}${hm(r.at)}`);
-          ev.dot.dataset.tone = eventTone(r);
+          setData(ev.dot, 'tone', eventTone(r));
           el.classList.toggle('new', !r.seeded && r.type === 'failed');
           if (ev.textSig !== r.id) {
             ev.textSig = r.id;
             ev.body.replaceChildren(...eventText(r));
             setText(ev.sub, r.group || '');
-            ev.sub.hidden = !r.group;
+            setHidden(ev.sub, !r.group);
           }
         },
       );

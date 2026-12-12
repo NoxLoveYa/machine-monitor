@@ -76,11 +76,23 @@ function contrast(a, b) {
 test('style.css: secondary and tertiary text reach 4.5:1 on the card surfaces', () => {
   const css = read('style.css');
   const token = (name) => new RegExp(`--${name}:\\s*(#[0-9a-f]{6})\\b`, 'i').exec(css)?.[1];
-  for (const text of ['text', 'text-2', 'text-3']) {
+  for (const text of ['text', 'text-2', 'text-3', 'text-dim']) {
     for (const surface of ['s1', 's2']) {
       assert.ok(contrast(token(text), token(surface)) >= 4.5, `--${text} on --${surface}`);
     }
   }
+  assert.ok(contrast(token('gray'), token('s2')) >= 3, 'grey fills of a dimmed row are visible');
+});
+
+test('style.css: rows and cards that are not live are dimmed by colour, never by opacity', () => {
+  const css = read('style.css');
+  for (const [, selector, body] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    if (/\.job\.dim|data-dim|data-status="(?:offline|paused)"\]\s+\.card-body/.test(selector)) {
+      assert.doesNotMatch(body, /opacity/, `${selector.trim()} must not use opacity`);
+    }
+  }
+  assert.match(css, /\.job\.dim \.job-head[^{]*\{[^}]*var\(--text-dim\)/);
+  assert.match(css, /@media \(forced-colors: active\)[^@]*forced-color-adjust:\s*none/, 'meters keep their colours in forced-colors mode');
 });
 
 test('every view module is a mount() and no module touches the page at import time', () => {

@@ -11,7 +11,7 @@
   --edge: linear-gradient(135deg, #ffffff1a, #ffffff0f 38% 62%, #ffffff1a);
   --edge-accent: linear-gradient(180deg, #cfb8ff3d, #cfb8ff00);
   --glow: inset 0 0 12px #bf97ff3d, inset 0 -7px 11px #a48fff1f;
-  --text: #e6e6e6; --text-2: #a09fab; --text-3: #868591;
+  --text: #e6e6e6; --text-2: #a09fab; --text-3: #868591; --text-dim: #8a8994; /* text of a row or card that is not live: a colour, never opacity (opacity lowers the contrast of every child) */
   --line: #ffffff14; --fill: #ffffff0a; --fill-2: #ffffff14; --select: #ffffff1a;
   --green: #59d499; --red: #ff6161; --blue: #57c1ff; --orange: #ffc533; --gray: #8b8a97; --violet: #ba9cff;
   --r-card: 16px; --r-row: 12px;
@@ -145,7 +145,8 @@ html[data-mood="ok"] .sky .ok, html[data-mood="warn"] .sky .warn, html[data-mood
 .tile .name { font-weight: 600; font-size: 15px; letter-spacing: -0.01em; }
 .tile .os { margin-left: auto; color: var(--text-3); font-size: 12px; }
 .tile .bars { display: grid; grid-template-columns: auto 1fr auto; gap: 6px 8px; align-items: center; margin: 12px 0 10px; font-size: 12px; color: var(--text-2); }
-.tile .bars[data-dim="1"] { opacity: .45; }
+.tile .bars[data-dim="1"], .tile .bars[data-dim="1"] b { color: var(--text-dim); }
+.tile .bars[data-dim="1"] .mini i { background: var(--gray); }
 .tile .bars b { color: var(--text); font-weight: 600; min-width: 32px; text-align: right; }
 .mrow { display: contents; }
 .mini { display: block; height: 4px; border-radius: 999px; background: var(--fill-2); overflow: hidden; }
@@ -219,7 +220,9 @@ html[data-mood="ok"] .sky .ok, html[data-mood="warn"] .sky .warn, html[data-mood
 .age { color: var(--text-3); font-size: 12.5px; margin-top: -8px; }
 .age .err { color: var(--orange); }
 .card-body { display: flex; flex-direction: column; gap: 16px; transition: opacity .4s; }
-.machine[data-status="offline"] .card-body, .machine[data-status="paused"] .card-body { opacity: .45; }
+.machine[data-status="offline"] .card-body, .machine[data-status="paused"] .card-body { color: var(--text-dim); }
+.machine[data-status="offline"] .card-body :is(.meter-label, .meter-value, .meter-value small, .gpu-facts, .note-row .k, .note-row .v, .note-detail, .item .r, .item .r b, .badge), .machine[data-status="paused"] .card-body :is(.meter-label, .meter-value, .meter-value small, .gpu-facts, .note-row .k, .note-row .v, .note-detail, .item .r, .item .r b, .badge) { color: var(--text-dim); }
+.machine[data-status="offline"] .card-body .fill, .machine[data-status="paused"] .card-body .fill { background: var(--gray); }
 .meters { display: flex; flex-direction: column; gap: 13px; }
 .meters:empty { display: none; }
 .meter-top { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; font-size: 13px; }
@@ -265,7 +268,6 @@ html[data-mood="ok"] .sky .ok, html[data-mood="warn"] .sky .warn, html[data-mood
 .job:hover, .job.open { background: var(--fill); }
 .job[data-state="failed"] { box-shadow: inset 2px 0 0 var(--red); }
 .job + .job[data-state="failed"] { box-shadow: inset 2px 0 0 var(--red), 0 -1px 0 var(--line); }
-.job.dim .job-head { opacity: .55; }
 .job-head { appearance: none; display: grid; grid-template-columns: 76px minmax(0, 1fr) auto 10px; gap: 3px 12px; align-items: center; width: 100%; padding: 11px 12px; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; border-radius: var(--r-row); }
 .job-head:focus-visible { outline: 2px solid #fffc; outline-offset: -2px; }
 .job-main { display: block; min-width: 0; }
@@ -282,6 +284,11 @@ html[data-mood="ok"] .sky .ok, html[data-mood="warn"] .sky .warn, html[data-mood
 .job-stats b { color: var(--text); font-weight: 600; font-size: 14px; }
 .job[data-state="failed"] .job-stats b { color: var(--red); }
 .job[data-state="done"] .job-stats b { color: var(--green); }
+/* a machine that is not live: grey text and fills (colours that keep 4.5:1), not a faded row */
+.job.dim .job-head { color: var(--text-dim); --tone: var(--gray); }
+.job.dim .job-head :is(.job-label, .job-sub, .job-stats, .job-stats b, .job-pct, .job-caption, .chip) { color: var(--text-dim); }
+.job.dim .badge { --tone: var(--gray); color: var(--text-dim); }
+.job.dim .run-dot { background: var(--gray); }
 .chev { width: 7px; height: 7px; border-right: 1.6px solid var(--text-3); border-bottom: 1.6px solid var(--text-3); transform: rotate(45deg) translate(-1px, -1px); transition: transform .3s var(--ease-bar); }
 .job.open .chev { transform: rotate(225deg) translate(-1px, -1px); }
 
@@ -364,6 +371,7 @@ button.ev:focus-visible { outline: 2px solid #fffc; outline-offset: -2px; }
 @media (forced-colors: active) {
   .card::before { display: none; }
   .card, .pill, .seg, .search { border: 1px solid CanvasText; }
+  .fill, .mini i, .job-bar i, .dot, .run-dot { forced-color-adjust: none; } /* meters and status dots keep their colours */
   [data-ring]::after, .sky, body::before, body::after { display: none; }
 }
 @supports not (mask-composite: exclude) {

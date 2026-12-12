@@ -1,7 +1,7 @@
 // The page: boots from the embedded state, polls /api/state, and updates the views in place. All machine data reaches the DOM as
 // text (never HTML). This file only wires modules together; what the tests use is re-exported below.
 
-import { setText, ring } from './dom.js';
+import { setText, setAttr, setData, setHidden, ring } from './dom.js';
 import { clockTime } from './format.js';
 import { openJobs, jobKey, hashWith, readHash, toggleJob, settleOpen, openFromHash } from './url.js';
 import { normalizeState, fleetOf, groupJobs, createFeed, seedEvents, mood, matchesFilter } from './model.js';
@@ -11,6 +11,7 @@ import { mount as mountMachines } from './view-machines.js';
 import { mount as mountActivity } from './view-activity.js';
 import { mount as mountBanner, mountWarnings } from './view-banner.js';
 import { mountNoMachines } from './view-empty.js';
+import { createAnnouncer } from './announce.js';
 
 export { prune } from './dom.js';
 export { duration, bytes, formatStat, formatCores } from './format.js';
@@ -20,14 +21,13 @@ export { openJobs, fullValues, jobKey, fullKey, hashFor, toggleJob, settleOpen, 
 const POLL_MS = 2000;
 const STALE_MS = 6000; // no answer for this long: "Reconnecting"
 const MAX_EVENTS = 200;
-const ANNOUNCE_MS = 5000;
 const WIDE = '(min-width: 1280px)'; // the activity rail needs this much room
 
 function start() {
   const $ = (id) => document.getElementById(id);
   const root = document.documentElement;
   // state: the last normalized state; seeded/events: newest first; view/filter/machine: the page settings from the address.
-  const app = { state: null, feed: createFeed(), lastOk: 0, events: [], seeded: [], openedAt: 0, view: '', filter: '', machine: '', announce: [], announcedAt: 0, polling: false };
+  const app = { state: null, feed: createFeed(), lastOk: 0, events: [], seeded: [], openedAt: 0, view: '', filter: '', machine: '', polling: false };
 
   const fleet = mountFleet($('fleet'));
   const projects = mountProjects($('view-projects'));
@@ -38,6 +38,7 @@ function start() {
   const warnings = mountWarnings($('warns'));
   const noMachines = mountNoMachines($('empty'));
   const views = { projects, machines, activity };
+  const announcer = createAnnouncer($('live'), () => document.hidden);
   const wide = typeof matchMedia === 'function' ? matchMedia(WIDE) : { matches: false };
 
   const serverNow = (t) => (app.state ? app.state.generatedAt + (t - app.lastOk) : t);
@@ -100,42 +101,37 @@ function start() {
   function renderConnection(t) {
     const conn = $('conn');
     const stale = app.lastOk > 0 && t - app.lastOk > STALE_MS;
-    conn.dataset.state = !app.lastOk ? 'connecting' : stale ? 'lost' : 'live';
+    setData(conn, 'state', !app.lastOk ? 'connecting' : stale ? 'lost' : 'live');
     setText($('conn-text'), !app.lastOk ? 'Connecting' : stale ? `Reconnecting · ${Math.floor((t - app.lastOk) / 1000)}s` : 'Live');
-    if (stale) root.dataset.stale = '';
-    else delete root.dataset.stale;
+    setData(root, 'stale', stale ? '' : null);
   }
 
   function renderTabs(view) {
-    root.dataset.view = view;
+    setData(root, 'view', view);
     for (const tab of $('tabs').children) {
       const on = tab.dataset.view === view;
-      tab.setAttribute('aria-selected', on ? 'true' : 'false');
-      tab.tabIndex = on ? 0 : -1;
+      setAttr(tab, 'aria-selected', on ? 'true' : 'false');
+      if (tab.tabIndex !== (on ? 0 : -1)) tab.tabIndex = on ? 0 : -1;
     }
-    for (const b of $('filters').children) b.setAttribute('aria-pressed', b.dataset.filter === app.filter ? 'true' : 'false');
-    $('filters').hidden = view === 'activity';
-    for (const [name, el] of Object.entries(views)) $(`view-${name}`).hidden = name !== view;
-    $('rail').hidden = view === 'activity' || !wide.matches;
-  }
-
-  // The hidden live region: failures and completions, joined, at most one message per 5 seconds.
-  function flushAnnounce(t) {
-    if (!app.announce.length || t - app.announcedAt < ANNOUNCE_MS) return;
-    setText($('live'), app.announce.join('. '));
-    app.announce = [];
-    app.announcedAt = t;
+    for (const b of $('filters').children) setAttr(b, 'aria-pressed', b.dataset.filter === app.filter ? 'true' : 'false');
+    setHidden($('filters'), view === 'activity');
+    for (const name of Object.keys(views)) setHidden($(`view-${name}`), name !== view);
+    setHidden($('rail'), view === 'activity' || !wide.matches);
   }
 
   function render() {
     const t = Date.now();
     setText($('clock'), clockTime(t));
     renderConnection(t);
-    if (document.hidden) return; // a hidden tab: the DOM is left alone, one render runs when it is shown again
+    if (document.hidden) {
+      // A hidden tab: the DOM is left alone, one render runs when it is shown again; what was queued for the live region is dropped.
+      announcer.flush(t);
+      return;
+    }
     const state = app.state;
     const ctx = ctxFor(t);
     if (!state) {
-      $('content').hidden = true;
+      setHidden($('content'), true);
       fleet.update({ state: null }, ctx);
       return;
     }
@@ -143,7 +139,7 @@ function start() {
     const model = { state, fleet: fleetOf(state, ctx.now), groups: view === 'projects' ? groupJobs(state) : [], events: app.events, seeded: app.seeded, openedAt: app.openedAt };
     const empty = state.machines.length === 0;
     noMachines.update(empty);
-    $('content').hidden = empty;
+    setHidden($('content'), empty);
     banner.update(model);
     warnings.update(model);
     fleet.update(model, ctx);
@@ -154,8 +150,8 @@ function start() {
     }
     // Open rows stay open while their job is anywhere in the data, whichever tab shows it.
     settleOpen(new Set(state.machines.flatMap((m) => m.jobs.map((j) => jobKey(m.id, j.id)))), t);
-    root.dataset.mood = mood(state, app.feed.wentOffline, ctx.now);
-    flushAnnounce(t);
+    setData(root, 'mood', mood(state, app.feed.wentOffline, ctx.now));
+    announcer.flush(t);
   }
 
   function ingest(raw) {
@@ -167,7 +163,7 @@ function start() {
     const fresh = app.feed.step(next).reverse(); // the first step is only a baseline: no events
     if (fresh.length) {
       app.events = [...fresh, ...app.events].slice(0, MAX_EVENTS);
-      for (const e of fresh) if (!e.seeded && (e.type === 'failed' || e.type === 'done')) app.announce.push(`${e.label} ${e.type} on ${e.machineName}`);
+      for (const e of fresh) if (!e.seeded && (e.type === 'failed' || e.type === 'done')) announcer.add({ type: e.type, text: `${e.label} ${e.type} on ${e.machineName}` });
     }
     app.state = next;
     app.lastOk = Date.now();

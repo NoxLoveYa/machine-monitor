@@ -23,6 +23,7 @@ const FILES = {
   '/view-activity.js': ['view-activity.js', 'text/javascript; charset=utf-8'],
   '/view-banner.js': ['view-banner.js', 'text/javascript; charset=utf-8'],
   '/view-empty.js': ['view-empty.js', 'text/javascript; charset=utf-8'],
+  '/announce.js': ['announce.js', 'text/javascript; charset=utf-8'],
 };
 const HEADERS = {
   'Cache-Control': 'no-store',

@@ -1,6 +1,6 @@
 // The Machines view: one column per machine (card with meters, its jobs, its queues). Built once per machine, then updated in place.
 
-import { h, setText, syncList, prune } from './dom.js';
+import { h, setText, setAttr, setData, setHidden, syncList, prune } from './dom.js';
 import { duration, bytes, STATUS, OS_NAME, degrees, watts } from './format.js';
 import { gpusOf, isLive, matchesFilter } from './model.js';
 import { createJob, updateJob, meter, setMeter } from './rows.js';
@@ -61,11 +61,13 @@ function createGpu() {
 }
 
 function updateGpu(g, info, index, count) {
-  setText(g.load.name, count > 1 ? `GPU ${index} · ${info.name}` : info.name);
-  g.load.name.title = info.name;
+  // A GPU without a name (gpusOf calls it "GPU <n>") is not shown as "GPU 0 · GPU 0".
+  const unnamed = info.name === `GPU ${index}`;
+  setText(g.load.name, count > 1 && !unnamed ? `GPU ${index} · ${info.name}` : info.name);
+  setAttr(g.load.name, 'title', info.name);
   setMeter(g.load, info.util ?? NaN, `${Math.round(info.util ?? 0)}%`, '');
   const hasVram = info.memPct !== null;
-  g.vram.el.hidden = !hasVram;
+  setHidden(g.vram.el, !hasVram);
   if (hasVram) setMeter(g.vram, info.memPct, `${Math.round(info.memPct)}%`, `${bytes(info.memUsed)} of ${bytes(info.memTotal)}`);
   const facts = [
     !hasVram && info.memUsed !== null ? `${info.vendor === 'apple' ? 'Unified memory' : 'VRAM'} ${bytes(info.memUsed)} used` : '',
@@ -74,7 +76,7 @@ function updateGpu(g, info, index, count) {
     info.encUtil > 0 ? `enc ${Math.round(info.encUtil)}%` : '',
     info.decUtil > 0 ? `dec ${Math.round(info.decUtil)}%` : '',
   ].filter(Boolean);
-  g.facts.hidden = facts.length === 0;
+  setHidden(g.facts, facts.length === 0);
   setText(g.facts, facts.join(' · '));
 }
 
@@ -99,11 +101,10 @@ function updateNote(el, n) {
   const [k, v] = el.firstChild.children;
   setText(k, n.label);
   setText(v, n.value || '');
-  if (n.tone) v.dataset.tone = n.tone;
-  else delete v.dataset.tone;
+  setData(v, 'tone', n.tone || null);
   const d = el.children[1];
   setText(d, n.detail || '');
-  d.hidden = !n.detail;
+  setHidden(d, !n.detail);
   el.children[2].replaceChildren(...(n.items || []).map((i) => h('div', { class: 'item' }, h('span', { class: 'l', text: i.label }), h('span', { class: 'r' }, h('b', { text: i.value || '' }), i.sub || ''))));
 }
 
@@ -129,22 +130,22 @@ function updateQueue(el, q) {
 function updateColumn(c, m, ctx, filter) {
   const [tone, label] = STATUS[m.paused ? 'paused' : m.status] || STATUS.offline;
   const live = isLive(m);
-  c.root.dataset.status = m.paused ? 'paused' : m.status;
+  setData(c.root, 'status', m.paused ? 'paused' : m.status);
   setText(c.name, m.name || m.id);
   setText(c.sub, `${OS_NAME[m.os] || m.os || ''} · ${m.transport === 'ssh' ? 'remote' : 'this machine'}`);
   setText(c.status, label);
-  c.status.dataset.tone = tone;
+  setData(c.status, 'tone', tone);
   const ageSec = m.updatedAt ? (ctx.now - m.updatedAt) / 1000 : null;
   const ageText = m.paused ? 'Paused in the config' : m.updatedAt ? `Updated ${duration(Math.max(0, ageSec))} ago` : 'Waiting for the first data';
-  c.age.hidden = false;
+  setHidden(c.age, false);
   setText(c.age, ageText);
-  c.err.hidden = !m.error;
+  setHidden(c.err, !m.error);
   setText(c.err, m.error ? ` · ${m.error}` : '');
   const noData = live ? Object.keys(m.collectorErrors || {}) : [];
-  c.noData.hidden = noData.length === 0;
+  setHidden(c.noData, noData.length === 0);
   setText(c.noData, noData.length ? ` · no data: ${noData.join(', ')}` : '');
-  c.hint.hidden = !(typeof m.error === 'string' && /host key/i.test(m.error));
-  c.body.hidden = m.paused;
+  setHidden(c.hint, !(typeof m.error === 'string' && /host key/i.test(m.error)));
+  setHidden(c.body, m.paused);
 
   const hl = m.health || {};
   const cpu = hl.cpu || {};
@@ -184,7 +185,14 @@ function updateColumn(c, m, ctx, filter) {
     },
   );
   updatePills(c, hl.power);
-  syncList(c.notes, m.notes, (n) => n.id, () => h('div', { class: 'note' }, h('div', { class: 'note-row' }, h('span', { class: 'k' }), h('span', { class: 'v' })), h('div', { class: 'note-detail' }), h('div', { class: 'items' })), updateNote);
+  // Notes may share an id (normalize gives an id-less note the id "note"): the key is the id and the count of that id so far.
+  const noteSeen = new Map();
+  const notes = m.notes.map((n) => {
+    const at = noteSeen.get(n.id) || 0;
+    noteSeen.set(n.id, at + 1);
+    return { n, key: `${n.id}#${at}` };
+  });
+  syncList(c.notes, notes, (x) => x.key, () => h('div', { class: 'note' }, h('div', { class: 'note-row' }, h('span', { class: 'k' }), h('span', { class: 'v' })), h('div', { class: 'note-detail' }), h('div', { class: 'items' })), (el, x) => updateNote(el, x.n));
 
   const since = live ? Math.max(0, ageSec || 0) : 0;
   const extraSec = (ctx.now - ctx.state.generatedAt) / 1000;

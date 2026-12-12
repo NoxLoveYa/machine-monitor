@@ -3,6 +3,11 @@ import assert from 'node:assert/strict';
 import { prune, duration, bytes, formatStat, formatCores, createJob, updateJob, openJobs, fullValues, jobKey, fullKey, hashFor, toggleJob, settleOpen, openFromHash } from '../public/app.js';
 import { normalizeResult } from '../src/normalize.mjs';
 import { demoState } from '../src/demo.mjs';
+import { syncList } from '../public/dom.js';
+import { normalizeState, fleetOf } from '../public/model.js';
+import { mount as mountActivity } from '../public/view-activity.js';
+import { mount as mountMachines } from '../public/view-machines.js';
+import { mount as mountFleet } from '../public/view-fleet.js';
 
 test('prune drops the entries whose key is no longer present (machines and disks that went away)', () => {
   const cols = new Map([['a', 1], ['b', 2], ['c', 3]]);
@@ -225,9 +230,12 @@ test('an open row is not rebuilt for the same data: a later clock only moves the
   updateJob(row, job(), 12, key, 8); // a poll with identical data: still no rebuild
   assert.equal(body.all((n) => n.tag === 'pre')[0], pre);
   assert.equal(dd()[1], '1m 42s');
-  updateJob(row, job({ elapsedSec: 95 }), 0, key, 8); // new data: rebuilt
-  assert.notEqual(body.all((n) => n.tag === 'pre')[0], pre);
+  updateJob(row, job({ elapsedSec: 95 }), 0, key, 8); // a moving fact: written in place, no rebuild
+  assert.equal(body.all((n) => n.tag === 'pre')[0], pre);
   assert.equal(dd()[1], '1m 35s');
+  updateJob(row, job({ log: ['other line'] }), 0, key, 8); // new log: rebuilt
+  assert.notEqual(body.all((n) => n.tag === 'pre')[0], pre);
+  assert.equal(dd()[1], '1m 30s');
   openJobs.clear();
 });
 
@@ -457,4 +465,222 @@ test('start-up: app.js boots from the embedded state without throwing, polls and
       else globalThis[k] = v;
     }
   }
+});
+// ---- keyed lists, open bodies, and the views that use them (step 3-4 audit) ----
+
+// A document whose elements can be moved and removed (what syncList needs), and a list that counts its moves.
+function installPageDocument() {
+  globalThis.document = { createElement: (tag) => new Page_(tag), createTextNode: (t) => Object.assign(new Page_('#text'), { own: t }), activeElement: null };
+}
+function countMoves(parent) {
+  const counter = { inserts: 0 };
+  const insert = parent.insertBefore.bind(parent);
+  parent.insertBefore = (kid, before) => {
+    counter.inserts++;
+    return insert(kid, before);
+  };
+  return counter;
+}
+const dropDocument = () => { delete globalThis.document; };
+
+test('syncList: a key that repeats gets its own element, and a second identical sync moves nothing', () => {
+  installPageDocument();
+  try {
+    const parent = new Page_('div');
+    const make = () => new Page_('div');
+    const sync = (items) => syncList(parent, items, (i) => i.id, make, (el, i) => { el.own = i.text; });
+    sync([{ id: 'a', text: '1' }, { id: 'a', text: '2' }, { id: 'b', text: '3' }, { id: 'a', text: '4' }]);
+    assert.deepEqual(parent.children.map((c) => c.dataset.key), ['a', 'a#2', 'b', 'a#3']);
+    assert.deepEqual(parent.children.map((c) => c.own), ['1', '2', '3', '4'], 'no item lost');
+    const before = [...parent.children];
+    const moves = countMoves(parent);
+    sync([{ id: 'a', text: '1' }, { id: 'a', text: '2' }, { id: 'b', text: '3' }, { id: 'a', text: '4' }]);
+    assert.equal(moves.inserts, 0, 'an identical sync does not touch the list');
+    assert.deepEqual(parent.children, before, 'the same elements, in the same order');
+    sync([{ id: 'a', text: '1' }, { id: 'b', text: '3' }]); // the repeats go away
+    assert.deepEqual(parent.children.map((c) => c.dataset.key), ['a', 'b']);
+    assert.equal(parent.children[0], before[0]);
+  } finally {
+    dropDocument();
+  }
+});
+
+const ev = (id, type, at, extra = {}) => ({ id, type, at, label: `job ${id}`, machineId: 'a', machineName: 'A', ...extra });
+
+test('activity: live and seeded events of one day get separate headers, none is lost, and a second render moves nothing', () => {
+  installPageDocument();
+  try {
+    const now = Date.now();
+    const root = new Page_('div');
+    const feed = mountActivity(root);
+    const model = { events: [ev('l1', 'done', now - 1000), ev('l2', 'started', now - 2000)], seeded: [ev('s1', 'started', now - 60_000, { seeded: true })], openedAt: now - 5000 };
+    const ctx = { now, jumpToJob() {} };
+    feed.update(model, ctx);
+    const list = root.all((n) => n.classes.has('events'))[0];
+    assert.deepEqual(list.children.map((c) => c.dataset.key), ['day:l:Today', 'l1', 'l2', 'opened', 'day:s:Today', 's1']);
+    assert.deepEqual(list.children.filter((c) => c.classes.has('day')).map((c) => c.textContent), ['Today', 'Today']);
+    const moves = countMoves(list);
+    const before = [...list.children];
+    feed.update({ ...model }, { ...ctx, now: now + 1000 });
+    assert.equal(moves.inserts, 0);
+    assert.deepEqual(list.children, before);
+  } finally {
+    dropDocument();
+  }
+});
+
+test('activity: no "page opened" separator when the rail is full of live events; a filter that matches nothing says so', () => {
+  installPageDocument();
+  try {
+    const now = Date.now();
+    const rail = new Page_('div');
+    const feed = mountActivity(rail, { rail: true });
+    const live = Array.from({ length: 45 }, (_, i) => ev(`l${i}`, 'done', now - i * 1000));
+    feed.update({ events: live, seeded: [ev('s1', 'started', now - 99_000, { seeded: true })], openedAt: now }, { now, jumpToJob() {} });
+    const keys = rail.all((n) => n.classes.has('events'))[0].children.map((c) => c.dataset.key);
+    assert.equal(keys.length, 40, 'the rail shows the newest 40');
+    assert.equal(keys.includes('opened'), false, 'nothing seeded fits: no separator');
+
+    const tab = new Page_('div');
+    const full = mountActivity(tab);
+    full.update({ events: [ev('l1', 'done', now)], seeded: [], openedAt: now }, { now, jumpToJob() {} });
+    const [list, empty, none] = tab.children.slice(-3);
+    assert.equal(none.hidden, true, 'something is listed');
+    tab.all((n) => n.attrs['data-filter'] === 'failures')[0].click();
+    assert.equal(list.children.length, 0);
+    assert.equal(none.hidden, false);
+    assert.equal(none.textContent, 'Nothing matches "Failures"');
+    assert.equal(empty.hidden, true, 'the "nothing has happened" text is for an empty feed only');
+    tab.all((n) => n.attrs['data-filter'] === 'all')[0].click();
+    assert.equal(none.hidden, true);
+    assert.equal(list.children.length, 2, 'a day header and the event');
+  } finally {
+    dropDocument();
+  }
+});
+
+const machineState = (machine, now = Date.now()) => normalizeState({ generatedAt: now, machines: [{ id: 'a', name: 'A', os: 'linux', transport: 'local', status: 'online', updatedAt: now, jobs: [], queues: [], notes: [], collectorErrors: {}, ...machine }] });
+
+test('machine notes with the same id are all shown, each in its own element, stable across renders', () => {
+  installPageDocument();
+  try {
+    const now = Date.now();
+    const root = new Page_('div');
+    const view = mountMachines(root);
+    const state = machineState({ notes: [{ id: 'note', label: 'First', value: '1' }, { id: 'note', label: 'Second', value: '2' }, { id: 'x', label: 'Third', value: '3' }] }, now);
+    const ctx = { now, state, filter: '' };
+    view.update({ state }, ctx);
+    const notes = root.all((n) => n.classes.has('notes'))[0];
+    assert.deepEqual(notes.children.map((c) => c.dataset.key), ['note#0', 'note#1', 'x#0']);
+    assert.deepEqual(notes.children.map((c) => c.firstChild.firstChild.textContent), ['First', 'Second', 'Third']);
+    const before = [...notes.children];
+    const moves = countMoves(notes);
+    view.update({ state }, { ...ctx, now: now + 1000 });
+    assert.equal(moves.inserts, 0);
+    assert.deepEqual(notes.children, before);
+  } finally {
+    dropDocument();
+  }
+});
+
+test('a GPU without a name is "GPU 0", not "GPU 0 · GPU 0"; a named one keeps its index prefix', () => {
+  installPageDocument();
+  try {
+    const now = Date.now();
+    const root = new Page_('div');
+    const view = mountMachines(root);
+    const state = machineState({ health: { cpu: { pct: 1, cores: 2 }, mem: { used: 1, total: 2 }, gpus: [{ util: 5 }, { name: 'RTX 4090', util: 6 }] } }, now);
+    view.update({ state }, { now, state, filter: '' });
+    const labels = root.all((n) => n.classes.has('gpu')).map((g) => g.firstChild.firstChild.firstChild.textContent);
+    assert.deepEqual(labels, ['GPU 0', 'GPU 1 · RTX 4090']);
+  } finally {
+    dropDocument();
+  }
+});
+
+test('fleet tile: the accessible name of an offline machine does not change every second', () => {
+  installPageDocument();
+  try {
+    const now = Date.now();
+    const root = new Page_('div');
+    const tiles = mountFleet(root);
+    const state = machineState({ status: 'offline', updatedAt: now - 125_000, error: 'timed out' }, now);
+    const draw = (t) => tiles.update({ state, fleet: fleetOf(state, t) }, { now: t, jumpToMachine() {} });
+    draw(now);
+    const tile = root.children[0];
+    const label = tile.attrs['aria-label'];
+    assert.equal(label, 'A, offline, 2m ago · timed out');
+    draw(now + 1000);
+    draw(now + 2000);
+    assert.equal(tile.attrs['aria-label'], label);
+    assert.match(tile.all((n) => n.classes.has('why'))[0].textContent, /^Offline · 2m 0\ds · timed out$/, 'the visible line still counts the seconds');
+  } finally {
+    dropDocument();
+  }
+});
+
+test('an open running job keeps its body nodes while only time-dependent facts move, and shows the new values', () => {
+  installFakeDocument();
+  openJobs.clear();
+  fullValues.clear();
+  const key = jobKey('desk', 'sync-1');
+  const row = createJob();
+  toggleJob(key);
+  const run = (extra, live = 0) => updateJob(row, job({ progress: undefined, ...extra }), live, key, 8);
+  run({ elapsedSec: 90, cpu: 35, rssBytes: 150 * 1024 * 1024, quietSec: 10, children: 2 });
+  const body = row.children[1].firstChild.firstChild;
+  const nodes = body.all(() => true);
+  const dl = body.all((n) => n.tag === 'dl')[0];
+  const dd = () => body.all((n) => n.tag === 'dd').map((n) => n.textContent).join('|');
+  const first = dd();
+  run({ elapsedSec: 92, cpu: 180, rssBytes: 300 * 1024 * 1024, quietSec: 12, children: 3, progress: { done: 10, total: 100 } }, 1);
+  run({ elapsedSec: 94, cpu: 90, rssBytes: 310 * 1024 * 1024, quietSec: 14, children: 3, progress: { done: 20, total: 100 } }, 2);
+  assert.deepEqual(body.all(() => true), nodes, 'every body node is the same one');
+  assert.equal(body.all((n) => n.tag === 'dl')[0], dl);
+  assert.notEqual(dd(), first);
+  assert.match(dd(), /1m 36s/, 'elapsed 94 s + 2 s');
+  assert.match(dd(), /310 MB/);
+  assert.match(dd(), /(^|\|)3(\||$)/, 'child processes');
+  openJobs.clear();
+});
+
+test('"Show more" on one row is not stale on another row of the same job (the Projects and the Machines view)', () => {
+  installFakeDocument();
+  openJobs.clear();
+  fullValues.clear();
+  const key = jobKey('desk', 'sync-1');
+  toggleJob(key);
+  const a = createJob();
+  const b = createJob();
+  updateJob(a, job(), 0, key);
+  updateJob(b, job(), 0, key);
+  a.children[1].firstChild.firstChild.all((n) => n.tag === 'button')[0].click();
+  updateJob(b, job(), 0, key); // the other view's next poll
+  const text = b.children[1].firstChild.firstChild.all((n) => n.tag === 'pre')[0].textContent;
+  assert.equal(text.length, 'sync --all '.repeat(40).length, 'b shows the long value, like a');
+  assert.equal(b.children[1].firstChild.firstChild.all((n) => n.tag === 'button')[0].textContent, 'Show less');
+  openJobs.clear();
+  fullValues.clear();
+});
+
+test('updateJob writes nothing when nothing changed (no attribute, data or text write for the same values)', () => {
+  installFakeDocument();
+  openJobs.clear();
+  fullValues.clear();
+  const row = createJob();
+  const j = job();
+  updateJob(row, j, 0, 'k', 8, { chip: 'Desktop' });
+  let writes = 0;
+  const watch = (n) => {
+    for (const name of ['setAttribute', 'removeAttribute']) {
+      const orig = n[name].bind(n);
+      n[name] = (...a) => { writes++; return orig(...a); };
+    }
+    let data = n.dataset;
+    n.dataset = new Proxy(data, { set(t, k, v) { writes++; t[k] = v; return true; }, deleteProperty(t, k) { writes++; delete t[k]; return true; } });
+  };
+  row.all(() => true).forEach(watch);
+  updateJob(row, j, 0, 'k', 8, { chip: 'Desktop' });
+  updateJob(row, j, 0, 'k', 8, { chip: 'Desktop' });
+  assert.equal(writes, 0);
 });

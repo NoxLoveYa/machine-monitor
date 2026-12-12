@@ -1,7 +1,7 @@
 // The fleet strip: one tile per machine, always visible. A tile is a button: click jumps to the machine's column.
 
-import { h, setText, setAttr, syncList } from './dom.js';
-import { duration, pctTone, ratioOf, STATUS, OS_NAME } from './format.js';
+import { h, setText, setAttr, setData, setHidden, syncList } from './dom.js';
+import { duration, agoShort, pctTone, ratioOf, STATUS, OS_NAME } from './format.js';
 
 // One bar row of a tile: label, 4 px bar (--p moves the fill), percent. `display: contents` in CSS lets the three cells share the grid.
 function barRow(label) {
@@ -14,7 +14,7 @@ function barRow(label) {
 function setBar(row, pct) {
   const known = Number.isFinite(pct);
   row.fill.style.setProperty('--p', ratioOf(pct));
-  row.fill.dataset.tone = pctTone(known ? pct : 0);
+  setData(row.fill, 'tone', pctTone(known ? pct : 0));
   setText(row.value, known ? `${Math.round(pct)}%` : '—');
 }
 
@@ -44,9 +44,13 @@ const powerText = (p) => {
 };
 
 // Offline: "Offline · 4m 05s · <ssh message>"; degraded: the reason; paused: "Paused".
-function whyText(f, now) {
+// `coarse` (the accessible name) says "4m ago" instead of "4m 05s", so the name does not change every second.
+function whyText(f, now, coarse = false) {
   if (f.paused) return 'Paused';
-  if (f.status === 'offline') return ['Offline', f.updatedAt ? duration(Math.max(0, (now - f.updatedAt) / 1000)) : '', f.error].filter(Boolean).join(' · ');
+  if (f.status === 'offline') {
+    const sec = f.updatedAt ? Math.max(0, (now - f.updatedAt) / 1000) : null;
+    return [coarse ? '' : 'Offline', sec === null ? '' : coarse ? agoShort(sec) : duration(sec), f.error].filter(Boolean).join(' · ');
+  }
   if (f.status === 'connecting') return 'Connecting…';
   if (f.status === 'degraded') return f.reason;
   return '';
@@ -63,7 +67,7 @@ function labelOf(f, now) {
     if (f.running) parts.push(`${f.running} running`);
     if (f.failed) parts.push(`${f.failed} failed`);
   } else if (!f.paused) {
-    const why = whyText(f, now);
+    const why = whyText(f, now, true);
     if (why) parts.push(why);
   }
   return parts.join(', ');
@@ -72,39 +76,39 @@ function labelOf(f, now) {
 function updateTile(t, f, now) {
   const status = f.paused ? 'paused' : f.status;
   const [tone] = STATUS[status] || STATUS.offline;
-  t.root.dataset.status = status;
-  t.dot.dataset.tone = tone;
+  setData(t.root, 'status', status);
+  setData(t.dot, 'tone', tone);
   setText(t.name, f.name);
   setText(t.os, OS_NAME[f.os] || f.os || '');
   const showBars = !f.paused && status !== 'connecting';
-  t.bars.hidden = !showBars;
-  t.bars.dataset.dim = f.live ? '' : '1';
+  setHidden(t.bars, !showBars);
+  setData(t.bars, 'dim', f.live ? '' : '1');
   if (showBars) {
     setBar(t.cpu, f.cpu ?? NaN);
     setBar(t.mem, f.mem ?? NaN);
     const g = f.gpu && f.gpu.util !== null ? f.gpu : null;
-    t.gpu.el.hidden = !g;
+    setHidden(t.gpu.el, !g);
     if (g) {
       setBar(t.gpu, g.util);
       // The busiest GPU's name as a tooltip on the row (the title is read up the tree from each cell).
-      t.gpu.el.title = f.gpu.count > 1 ? `${g.name} (busiest of ${f.gpu.count} GPUs)` : g.name;
+      setAttr(t.gpu.el, 'title', f.gpu.count > 1 ? `${g.name} (busiest of ${f.gpu.count} GPUs)` : g.name);
     }
   }
   const running = f.live && f.running > 0;
-  t.run.hidden = !running;
+  setHidden(t.run, !running);
   setText(t.run, `${f.running} running`);
-  t.bad.hidden = !(f.live && f.failed > 0);
+  setHidden(t.bad, !(f.live && f.failed > 0));
   setText(t.bad, `${f.failed} failed`);
-  t.queue.hidden = !(f.live && f.queue);
+  setHidden(t.queue, !(f.live && f.queue));
   setText(t.queue, f.queue);
   const why = whyText(f, now);
-  t.why.hidden = !why;
+  setHidden(t.why, !why);
   setText(t.why, why);
   setAttr(t.why, 'title', why && why.length > 28 ? why : null);
   const pw = f.live ? powerText(f.power) : { text: '', tone: '' };
-  t.power.hidden = !pw.text;
+  setHidden(t.power, !pw.text);
   setText(t.power, pw.text);
-  t.power.dataset.tone = pw.tone;
+  setData(t.power, 'tone', pw.tone || null);
   setAttr(t.root, 'aria-label', labelOf(f, now));
 }
 

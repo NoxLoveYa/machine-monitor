@@ -41,13 +41,32 @@ export function keepFocus(move) {
   if (active && active !== document.activeElement && active.isConnected && typeof active.focus === 'function') active.focus({ preventScroll: true });
 }
 
+// `el.hidden = …` only when it differs: setting `hidden` to true again writes the attribute again.
+export const setHidden = (el, hidden) => {
+  if (el.hidden !== hidden) el.hidden = hidden;
+};
+
+// Writes a data-* attribute (by its dataset name) only when it differs; `null`/`undefined`/`false` removes it.
+export function setData(el, name, value) {
+  if (value === null || value === undefined || value === false) {
+    if (name in el.dataset) delete el.dataset[name];
+  } else if (el.dataset[name] !== String(value)) {
+    el.dataset[name] = String(value);
+  }
+}
+
 // Keeps `parent`'s children in step with `items`: reuses the element of an item with the same key, moves an element only when its
-// place changed, and keeps the focus on a moved element.
+// place changed, and keeps the focus on a moved element. A key that repeats gets "#2", "#3", ... in list order, so two items never
+// share an element (and a second identical sync moves nothing).
 export function syncList(parent, items, keyOf, create, update) {
   const existing = new Map([...parent.children].map((el) => [el.dataset.key, el]));
   const want = [];
+  const seen = new Map();
   for (const item of items) {
-    const key = String(keyOf(item));
+    const base = String(keyOf(item));
+    const n = (seen.get(base) || 0) + 1;
+    seen.set(base, n);
+    const key = n === 1 ? base : `${base}#${n}`;
     let el = existing.get(key);
     if (!el) {
       el = create(item);

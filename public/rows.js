@@ -1,6 +1,6 @@
 // The job row and the meter: built once, then updated in place. Machine data is only set as text.
 
-import { h, setText } from './dom.js';
+import { h, setText, setAttr, setData, setHidden } from './dom.js';
 import { duration, ago, bytes, clockTime, formatStat, formatCores, pctTone, ratioOf } from './format.js';
 import { openJobs, fullValues, fullKey, toggleJob } from './url.js';
 
@@ -23,7 +23,7 @@ export function setMeter(m, pct, main, small) {
   if (m.sig === sig) return;
   m.sig = sig;
   m.fill.style.setProperty('--p', ratioOf(pct));
-  m.fill.dataset.tone = pctTone(Number.isFinite(pct) ? pct : 0);
+  setData(m.fill, 'tone', pctTone(Number.isFinite(pct) ? pct : 0));
   m.value.replaceChildren(document.createTextNode(Number.isFinite(pct) ? main : '—'), ...(small ? [h('small', { text: small })] : []));
 }
 
@@ -75,20 +75,16 @@ function progressParts(p, live) {
   return { ratio, text: ratio === null ? '' : `${p.estimate ? '≈' : ''}${Math.floor(ratio * 100)}%`, caption };
 }
 
-// The facts every row has, then what the collector listed, as [label, text, kind, timed]. `timed` (a function of the seconds since
-// the data was taken) marks a fact that moves between polls.
+// The facts every row has, then what the collector listed, as [label, text, kind]. The texts move between polls (the clock, CPU,
+// memory, a counter); the labels and the "code" values are what the open body is built from.
 function factsOf(j, live, cores) {
   const facts = [];
   if (j.project) facts.push(['Project', j.project, 'text']);
   if (j.state === 'done' || j.state === 'failed') {
-    const since = (l) => ago((j.finishedAgoSec || 0) + l);
-    facts.push([j.state === 'failed' ? 'Failed' : 'Finished', since(live), 'text', since]);
+    facts.push([j.state === 'failed' ? 'Failed' : 'Finished', ago((j.finishedAgoSec || 0) + live), 'text']);
     if (j.durationSec !== undefined) facts.push(['Took', duration(j.durationSec), 'text']);
   } else {
-    if (j.elapsedSec !== undefined) {
-      const elapsed = (l) => duration(j.elapsedSec + l);
-      facts.push(['Elapsed', elapsed(live), 'text', elapsed]);
-    }
+    if (j.elapsedSec !== undefined) facts.push(['Elapsed', duration(j.elapsedSec + live), 'text']);
     if (j.cpu !== undefined) {
       facts.push(['CPU', formatCores(j.cpu, cores).long, 'text']);
       facts.push(['CPU (percent of one core)', `${Math.round(j.cpu)}%`, 'text']);
@@ -106,26 +102,24 @@ function statBlock(key, label, text) {
   return h('div', { class: 'job-block' }, h('div', { class: 'job-block-title', text: label }), h('pre', { class: 'code', text: long && !full ? `${text.slice(0, CODE_SHORT)}…` : text }), long ? h('button', { class: 'link', type: 'button', 'data-full': label, text: full ? 'Show less' : 'Show more' }) : null);
 }
 
-// The open body: its blocks, and the elements whose text moves with the clock ([{ el, fn }]).
-function expandedBody(j, live, key, cores) {
-  const facts = factsOf(j, live, cores);
-  const plain = facts.filter(([, , kind]) => kind !== 'code');
+// The open body: its blocks, and the <dd> of each plain fact (in order), whose text is moved in place by every update.
+function expandedBody(j, plain, code, key) {
   const blocks = [];
-  const timed = [];
+  const dds = [];
   if (plain.length) {
     blocks.push(
       h(
         'dl',
         { class: 'facts' },
-        plain.map(([k, v, , fn]) => {
+        plain.map(([k, v]) => {
           const dd = h('dd', { text: v });
-          if (fn) timed.push({ el: dd, fn });
+          dds.push(dd);
           return h('div', { class: 'fact' }, h('dt', { text: k }), dd);
         }),
       ),
     );
   }
-  for (const [k, v] of facts.filter(([, , kind]) => kind === 'code')) blocks.push(statBlock(key, k, v));
+  for (const [k, v] of code) blocks.push(statBlock(key, k, v));
   for (const s of j.sections || []) {
     const rows = [...(s.stats || []).map((x) => h('div', { class: 'item' }, h('span', { class: 'l', text: x.label }), h('span', { class: 'r' }, h('b', { text: formatStat(x) })))), ...(s.items || []).map((i) => h('div', { class: 'item' }, h('span', { class: 'l', text: i.label, title: i.label }), h('span', { class: 'r' }, i.value === '' || i.value === undefined ? '' : h('b', { text: formatStat(i) }))))];
     blocks.push(h('div', { class: 'job-block' }, s.title ? h('div', { class: 'job-block-title', text: s.title }) : null, h('div', { class: 'items' }, rows)));
@@ -134,49 +128,53 @@ function expandedBody(j, live, key, cores) {
   if (j.history && j.history.length) {
     blocks.push(h('div', { class: 'job-block' }, h('div', { class: 'job-block-title', text: 'History' }), h('div', { class: 'history' }, j.history.map((e) => h('div', {}, h('time', { text: clockTime(e.at) }), e.text)))));
   }
-  return { blocks, timed };
+  return { blocks, dds };
 }
 
 // Fills (or refreshes) a row. `live` is the seconds since the data was taken, so counters tick between polls.
 // `opts`: { chip: machine name (Projects view), dim: machine not live, lastSeenSec: seconds since an offline machine's last data }.
-// The open body is rebuilt only when the job (or the cores) changed, when the row was just opened, or after a "Show more" click; a
-// call with the same job and a later `live` only moves the clock text, so a text selection in the body survives.
+// Every write is skipped when the value is the same (a page with hundreds of rows must not touch the DOM once per second per row).
+// The open body is rebuilt only when what it is made of changed (its fact labels, long values, sections, log, history), when the row
+// was just opened, or after a "Show more" click; the moving facts (clock, CPU, memory, counters) are only written into their <dd>,
+// so a text selection in the body survives a poll.
 export function updateJob(el, j, live, key, cores, opts = {}) {
   const [head, more] = el.children;
   const [badge, main, stats, , progress] = head.children;
   const [, title, chip] = main.firstChild.children;
   const open = openJobs.has(key);
   el.jobData = { job: j, live, cores, opts };
-  el.dataset.openKey = key;
-  el.dataset.state = j.state;
+  setData(el, 'openKey', key);
+  setData(el, 'state', j.state);
   el.classList.toggle('open', open);
   el.classList.toggle('dim', opts.dim === true);
-  head.setAttribute('aria-expanded', open ? 'true' : 'false');
-  if (open) more.removeAttribute('inert');
-  else more.setAttribute('inert', '');
+  setAttr(head, 'aria-expanded', open ? 'true' : 'false');
+  setAttr(more, 'inert', open ? null : true);
   const [stateText, stateTone] = STATE_BADGE[j.state] || [j.kind, KIND_TONE[j.kind] || 'gray'];
-  badge.dataset.tone = stateTone;
+  setData(badge, 'tone', stateTone);
   setText(badge, stateText);
   setText(title, j.label);
-  chip.hidden = !opts.chip;
+  setHidden(chip, !opts.chip);
   setText(chip, opts.chip || '');
   const p = j.progress;
   const { ratio, text, caption: captionText } = progressParts(p, live);
   const [bar, pct, caption] = progress.children;
-  progress.hidden = !p;
+  setHidden(progress, !p);
   if (p) {
-    bar.hidden = ratio === null;
-    bar.firstChild.style.setProperty('--p', String(ratio === null ? 0 : Math.round(ratio * 1000) / 1000));
-    if (ratio !== null) bar.setAttribute('aria-valuenow', String(Math.floor(ratio * 100)));
-    if (p.estimate) progress.setAttribute('data-estimate', '');
-    else progress.removeAttribute('data-estimate');
+    setHidden(bar, ratio === null);
+    const fill = String(ratio === null ? 0 : Math.round(ratio * 1000) / 1000);
+    if (progress.fill !== fill) {
+      progress.fill = fill;
+      bar.firstChild.style.setProperty('--p', fill);
+    }
+    if (ratio !== null) setAttr(bar, 'aria-valuenow', String(Math.floor(ratio * 100)));
+    setAttr(progress, 'data-estimate', p.estimate ? true : null);
     setText(pct, text);
     setText(caption, captionText);
   }
   const quiet = j.state === 'running' && j.quietSec > 120 ? `log quiet ${duration(j.quietSec + live)}` : '';
   const sub = [opts.chip ? '' : j.project, j.children ? `${j.children} child ${j.children === 1 ? 'process' : 'processes'}` : '', j.summary, j.detail, quiet].filter(Boolean).join(' · ');
   setText(main.children[1], sub);
-  main.children[1].title = sub;
+  if (main.children[1].title !== sub) main.children[1].title = sub;
   const [first, second] = stats.children;
   let a = '';
   let b = '';
@@ -191,9 +189,9 @@ export function updateJob(el, j, live, key, cores, opts = {}) {
   }
   if (Number.isFinite(opts.lastSeenSec) && j.state !== 'done' && j.state !== 'failed') b = `last seen ${ago(opts.lastSeenSec)}`;
   setText(first, a);
-  first.hidden = !a;
+  setHidden(first, !a);
   setText(second, b);
-  second.hidden = !b;
+  setHidden(second, !b);
   // The body is only built while it is open: a closed row costs nothing.
   const body = more.firstChild.firstChild;
   if (!open) {
@@ -201,12 +199,16 @@ export function updateJob(el, j, live, key, cores, opts = {}) {
     el.built = null;
     return;
   }
-  const sig = `${cores}\0${JSON.stringify(j)}`;
+  const facts = factsOf(j, live, cores);
+  const plain = facts.filter(([, , kind]) => kind !== 'code');
+  const code = facts.filter(([, , kind]) => kind === 'code');
+  // The expanded "Show more" values of this row are part of what the body shows.
+  const expanded = [...fullValues].filter((k) => k.startsWith(`${key}\0`)).join();
+  const sig = JSON.stringify([j.state, plain.map(([k]) => k), code, j.sections, j.log, j.history, expanded]);
   if (!el.built || el.built.sig !== sig) {
-    const { blocks, timed } = expandedBody(j, live, key, cores);
+    const { blocks, dds } = expandedBody(j, plain, code, key);
     body.replaceChildren(...blocks);
-    el.built = { sig, timed };
-  } else {
-    for (const t of el.built.timed) setText(t.el, t.fn(live));
+    el.built = { sig, dds };
   }
+  el.built.dds.forEach((dd, i) => setText(dd, plain[i][1]));
 }
