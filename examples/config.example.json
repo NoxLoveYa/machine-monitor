@@ -8,6 +8,7 @@
       "os": "windows",
       "collectors": [
         { "id": "health" },
+        { "id": "gpu" },
         {
           "id": "processes",
           "options": {

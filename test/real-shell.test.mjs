@@ -12,6 +12,7 @@ import { helpers } from '../src/quote.mjs';
 import { minify } from '../src/script.mjs';
 import * as progressLog from '../collectors/progress-log.mjs';
 import * as ghidra from '../collectors/ghidra.mjs';
+import * as gpu from '../collectors/gpu.mjs';
 import * as processes from '../collectors/processes.mjs';
 
 const WIN = process.platform === 'win32';
@@ -196,6 +197,39 @@ test('processes (sh): the script skips a folder name with a line break, so no ou
   assert.match(script, /case "\$prof" in \*"\$nl"\*\) continue;; esac/);
   assert.match(script, /\| td="\$td" prof="\$prof" awk /, 'the folder names reach awk in its environment, not through -v (which reads escapes)');
   assert.doesNotMatch(script, /-v td=|-v prof=/);
+});
+
+// The machine running the tests may have no GPU, or no tool: the output then holds no GPU, which is fine. What must hold is that
+// the script runs to its end in the real shell and that the parser reads what it printed.
+test('gpu (sh): the script runs under a POSIX shell and its output parses', { skip: skipSh }, () => {
+  const out = sh(gpu.script('linux', {}, helpers));
+  assert.match(out, /^#smi$/m);
+  for (const g of gpu.parseLinux(out)) assert.ok(g.name && g.vendor);
+});
+
+test('gpu (PowerShell): both the nvidia-smi path and the CIM path run to their end, in a scriptblock like the monitor builds', { skip: skipPs }, () => {
+  const root = tmp();
+  try {
+    const original = gpu.script('windows', {}, helpers);
+    // the second script never takes the nvidia-smi branch, so the CIM queries run on every machine
+    const cim = original.replace('if ($smi) {', 'if ($false) {');
+    assert.notEqual(cim, original);
+    const run = (script, name) => {
+      const file = path.join(root, name);
+      writeFileSync(file, `& {\n${minify(script)}\n}\n`);
+      return execFileSync(PS, ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', file], { encoding: 'utf8', timeout: 60_000, windowsHide: true });
+    };
+    const viaSmi = run(original, 'smi.ps1');
+    const viaCim = run(cim, 'cim.ps1');
+    assert.match(viaCim, /^#vc\r?$/m);
+    assert.match(viaCim, /^#mem\r?$/m);
+    for (const out of [viaSmi, viaCim]) {
+      assert.ok(Buffer.byteLength(out) < 4000, `${Buffer.byteLength(out)} bytes`);
+      for (const g of gpu.parseWindows(out)) assert.ok(g.name && g.vendor);
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test('processes (PowerShell): the same tree gives a small output and the same units', { skip: skipPs }, () => {
