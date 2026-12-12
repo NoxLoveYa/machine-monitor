@@ -79,6 +79,83 @@ test('apply: a removed machine stops and leaves the snapshot at once; the poll s
   assert.equal(a.view.jobs.length, 0);
 });
 
+test('apply: a changed machine\'s late result is dropped and its memory is not touched by the old poll', async () => {
+  let release;
+  const gate = new Promise((r) => (release = r));
+  const list = (path) => machines([{ id: 'a', collectors: [{ id: 'fake' }, flag(path)] }]);
+  const poller = new Poller(list('C:\\one'), reg, { runner: runner([], gate) });
+  const [old] = poller.machines;
+  old.memory.cpu = 1;
+  const polling = poller.pollOnce(old);
+  poller.apply(list('C:\\two'));
+  const [next] = poller.machines;
+  assert.notEqual(next, old);
+  release();
+  await polling;
+  assert.equal(old.status, 'connecting', 'the old state was not written');
+  assert.equal(old.collectors[0].result, null);
+  assert.equal(next.status, 'connecting', 'the new state was not written either');
+  assert.equal(next.collectors[0].result, null);
+  assert.deepEqual(next.memory, { cpu: 1 }, 'the carried memory was not changed by the old poll');
+  assert.equal(next.view.jobs.length, 0);
+});
+
+// A runner that never answers by itself: each call stays open until its signal aborts (or `answer` is called).
+function hangingRunner() {
+  const r = { calls: [], inFlight: 0, peak: 0, aborted: 0, signals: [] };
+  r.runner = (machine, script, { signal } = {}) => {
+    r.calls.push(machine.id);
+    r.signals.push(signal);
+    r.inFlight++;
+    r.peak = Math.max(r.peak, r.inFlight);
+    return new Promise((resolve) => {
+      signal.addEventListener('abort', () => {
+        r.aborted++;
+        r.inFlight--;
+        resolve({ ok: false, stdout: '', error: 'aborted' });
+      }, { once: true });
+    });
+  };
+  return r;
+}
+
+test('apply: a change aborts the old poll; with quick saves at most one call per machine is in flight', async () => {
+  const hung = hangingRunner();
+  const list = (interval) => machines([{ id: 'a', intervalMs: interval, collectors: [{ id: 'fake' }] }, { id: 'b', collectors: [{ id: 'fake' }] }]);
+  const poller = new Poller(list(5000), reg, { runner: hung.runner, sleep: () => new Promise(() => {}) });
+  poller.start();
+  assert.deepEqual(hung.calls, ['a', 'b']);
+  const first = hung.signals[0];
+  for (const interval of [6000, 7000, 8000]) {
+    poller.apply(list(interval));
+    await new Promise((r) => setImmediate(r));
+  }
+  assert.equal(first.aborted, true, 'the first poll of a was aborted');
+  assert.equal(hung.aborted, 3, 'one abort per change; b is untouched');
+  assert.equal(hung.inFlight, 2, 'one call for a, one for b');
+  assert.equal(hung.peak, 2, 'never two calls for the same machine');
+  assert.equal(hung.signals[1].aborted, false, 'the unchanged b keeps its poll');
+  poller.apply(machines([{ id: 'b', collectors: [{ id: 'fake' }] }]));
+  assert.equal(hung.aborted, 4, 'a removed machine is aborted too');
+  poller.stop();
+  assert.equal(hung.inFlight, 0, 'stop() aborts every poll');
+  assert.equal(hung.signals.every((s) => s.aborted), true);
+});
+
+test('apply: the new states are in place before an old one is aborted and before a new loop starts', async () => {
+  const seen = [];
+  let poller;
+  const runnerSeesList = (machine, script, { signal }) => {
+    seen.push(poller.machines.map((m) => m.cfg.id).join(','));
+    return new Promise((resolve) => signal.addEventListener('abort', () => resolve({ ok: false, stdout: '', error: 'aborted' }), { once: true }));
+  };
+  poller = new Poller(machines([{ id: 'a', collectors: [{ id: 'fake' }] }]), reg, { runner: runnerSeesList, sleep: () => new Promise(() => {}) });
+  poller.start();
+  poller.apply(machines([{ id: 'x', collectors: [{ id: 'fake' }] }, { id: 'a', intervalMs: 9000, collectors: [{ id: 'fake' }] }, { id: 'y', collectors: [{ id: 'fake' }] }]));
+  assert.deepEqual(seen, ['a', 'x,a,y', 'x,a,y', 'x,a,y'], 'every new loop sees the finished list');
+  poller.stop();
+});
+
 test('apply: an added machine starts polling at once when the poller runs, not when it is paused or the poller never started', async () => {
   const calls = [];
   let seen;

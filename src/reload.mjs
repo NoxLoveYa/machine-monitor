@@ -2,7 +2,7 @@
 // running config and shows up as `config.error` in /api/state; the next valid save clears it. No collector code is loaded here: the
 // registry from the start is used, so a changed collectorPaths or port only produces a warning.
 
-import { watchFile, unwatchFile } from 'node:fs';
+import { watchFile, unwatchFile, statSync } from 'node:fs';
 import { ConfigError, validateConfig } from './config.mjs';
 import { readRaw } from './configfile.mjs';
 
@@ -10,6 +10,16 @@ const MAX_MESSAGES = 20;
 const MAX_TEXT = 300;
 const MAX_PROJECTS = 50;
 const clip = (list) => list.slice(0, MAX_MESSAGES).map((s) => String(s).slice(0, MAX_TEXT));
+
+// { mtimeMs, size } of the file, or null when it is not there: what `watch({ since })` compares.
+export function fileStamp(file) {
+  try {
+    const { mtimeMs, size } = statSync(file);
+    return { mtimeMs, size };
+  } catch {
+    return null;
+  }
+}
 
 // config: the config the poller started with (validateConfig's result). `poller.apply(machines)` receives every valid change.
 export function createReloader({ file, registry, poller, config, log = () => {}, now = Date.now }) {
@@ -54,13 +64,16 @@ export function createReloader({ file, registry, poller, config, log = () => {},
   const queued = () => (running = running.then(reload, reload));
 
   // fs.watchFile, not fs.watch: it keeps working when an editor saves by rename and behaves the same on every platform.
-  function watch({ interval = 2000, debounceMs = 300 } = {}) {
+  // `since` is the fileStamp taken before the startup read: watchFile only sees changes after it starts, so a file that already
+  // differs from `since` (saved between the startup read and now) queues one reload.
+  function watch({ interval = 2000, debounceMs = 300, since } = {}) {
     listener = () => {
       clearTimeout(timer);
       timer = setTimeout(queued, debounceMs);
       timer.unref?.();
     };
     watchFile(file, { interval, persistent: false }, listener);
+    if (since !== undefined && JSON.stringify(fileStamp(file)) !== JSON.stringify(since)) listener();
   }
 
   function stop() {

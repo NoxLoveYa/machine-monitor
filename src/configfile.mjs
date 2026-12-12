@@ -1,10 +1,11 @@
 // Reading and editing the config file as raw JSON: profile paths, a size-capped read, and an atomic write with a backup.
 // The only writes this program makes (besides `init`) are made here, to the user's own config file.
 
-import { statSync, readFileSync, writeFileSync, copyFileSync, renameSync, unlinkSync } from 'node:fs';
+import { statSync, lstatSync, realpathSync, readFileSync, writeFileSync, copyFileSync, renameSync, unlinkSync } from 'node:fs';
 import path from 'node:path';
 import { ID } from './ids.mjs';
 import { defaultConfigPath } from './config.mjs';
+import { jsonProblem } from './jsonproblem.mjs';
 
 export const MAX_CONFIG_BYTES = 1024 * 1024;
 
@@ -29,12 +30,11 @@ export function resolveConfigFile(values, base = defaultConfigPath()) {
   return values.config || base;
 }
 
-// Returns { raw, stat: { mtimeMs, size } }; stat is what writeConfig compares against, so take it before anything is changed.
+// Returns { raw, text }; `text` is the file as read, and what writeConfig compares the file against, so take it before anything is changed.
 export function readRaw(file) {
-  let stat;
   let text;
   try {
-    stat = statSync(file);
+    const stat = statSync(file);
     if (!stat.isFile()) throw new ConfigFileError('cannot read the file: not a file');
     if (stat.size > MAX_CONFIG_BYTES) throw new ConfigFileError(`the file is larger than ${MAX_CONFIG_BYTES / 1024 / 1024} MB`);
     text = readFileSync(file, 'utf8');
@@ -43,35 +43,64 @@ export function readRaw(file) {
     throw new ConfigFileError(`cannot read the file: ${err.code === 'ENOENT' ? 'file not found (run "machine-monitor init" to create one)' : err.code || 'read error'}`);
   }
   try {
-    return { raw: JSON.parse(text.replace(/^﻿/, '')), stat: { mtimeMs: stat.mtimeMs, size: stat.size } };
+    return { raw: JSON.parse(text.replace(/^﻿/, '')), text };
   } catch (err) {
-    throw new ConfigFileError(`the file is not valid JSON: ${err.message}`);
+    throw new ConfigFileError(`the file is not valid JSON: ${jsonProblem(err)}`);
+  }
+}
+
+const sleepSync = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+
+// Windows: an editor, an antivirus scan or a file watcher can hold the target for a moment (EPERM, EBUSY): try again a few times.
+export function renameWithRetry(from, to, { platform = process.platform, rename = renameSync, sleep = sleepSync, tries = 5, delayMs = 50 } = {}) {
+  for (let n = 1; ; n++) {
+    try {
+      return rename(from, to);
+    } catch (err) {
+      if (platform !== 'win32' || !['EPERM', 'EBUSY'].includes(err.code) || n >= tries) throw err;
+      sleep(delayMs);
+    }
   }
 }
 
 // Writes `raw` over `file` through a temp file in the same folder. The current file is copied to `<file>.bak` (one rolling backup),
-// unless it changed since `before` (readRaw's stat): then nothing is replaced. On any error the temp file is removed.
+// unless its text differs from `before` (readRaw's text): then nothing is replaced. On any error the temp file this run created is removed.
+// A symlinked config stays a symlink: the real file is replaced, and the temp and backup files are beside the real file.
 // Returns the backup path.
 export function writeConfig(file, raw, before) {
+  try {
+    // Only a link is resolved: a plain path stays as the caller wrote it (realpath would also rewrite 8.3 names and the case on Windows).
+    if (lstatSync(file).isSymbolicLink()) file = realpathSync(file);
+  } catch {
+    /* missing: the check below says so */
+  }
   const tmp = `${file}.tmp-${process.pid}`;
   const backup = `${file}.bak`;
-  try {
-    writeFileSync(tmp, `${JSON.stringify(raw, null, 2)}\n`, { flag: 'wx', mode: 0o600 });
+  let created = false;
+  const unchanged = () => {
     let now;
     try {
-      now = statSync(file);
+      now = readFileSync(file, 'utf8');
     } catch {
       throw new ConfigFileError('the config changed while editing (it is gone); run again');
     }
-    if (now.mtimeMs !== before.mtimeMs || now.size !== before.size) throw new ConfigFileError('the config changed while editing; run again');
+    if (now !== before) throw new ConfigFileError('the config changed while editing; run again');
+  };
+  try {
+    writeFileSync(tmp, `${JSON.stringify(raw, null, 2)}\n`, { flag: 'wx', mode: 0o600 });
+    created = true;
+    unchanged();
     copyFileSync(file, backup);
-    renameSync(tmp, file);
+    unchanged(); // again right before the rename: the copy takes time too
+    renameWithRetry(tmp, file);
     return backup;
   } catch (err) {
-    try {
-      unlinkSync(tmp);
-    } catch {
-      /* no temp file to remove */
+    if (created) {
+      try {
+        unlinkSync(tmp);
+      } catch {
+        /* no temp file to remove */
+      }
     }
     throw err instanceof ConfigFileError ? err : new ConfigFileError(`cannot write the config: ${err.code || err.message}`);
   }

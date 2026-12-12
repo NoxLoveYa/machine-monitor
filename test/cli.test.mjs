@@ -158,9 +158,64 @@ test('add without --no-probe asks the probe hook for the os of an ssh machine; a
 
 test('add: usage errors exit 2', async () => {
   const file = config();
-  for (const argv of [['add'], ['add', 'a', 'b'], ['add', 'a', '--ssh-port', '22'], ['add', 'a', '--key', 'k'], ['add', 'a', '--os', 'beos'], ['list', 'x'], ['remove']]) {
+  for (const argv of [['add'], ['add', 'a', 'b'], ['add', 'a', '--ssh-port', '22'], ['add', 'a', '--key', 'k'], ['list', 'x'], ['remove']]) {
     assert.equal((await run([...argv, '--config', file])).code, 2, argv.join(' '));
   }
+});
+
+test('a bad value of an option exits 1 (a wrong command line exits 2): add --os bogus leaves the file as it was', async () => {
+  const file = config();
+  const before = text(file);
+  const r = await run(['add', 'a', '--os', 'bogus', '--config', file]);
+  assert.equal(r.code, 1);
+  assert.match(r.err, /--os: use auto, windows, macos, linux/);
+  assert.equal(text(file), before);
+});
+
+test('an option the command does not take is a usage error (exit 2) and nothing is written', async () => {
+  const file = config();
+  const before = text(file);
+  const ok = ['--no-probe', '--os', 'macos', '--ssh', 'alice@mac'];
+  const cases = [
+    ['add', 'mac', ...ok, '--port', '2222'], // the web port, not the ssh port
+    ['add', 'mac', ...ok, '--json'],
+    ['add', 'mac', ...ok, '--in-place'],
+    ['remove', 'desk', '--ssh', 'alice@mac'],
+    ['remove', 'desk', '--name', 'x'],
+    ['list', '--dry-run'],
+    ['list', '--port', '1'],
+    ['expand', '--json'],
+    ['migrate', '--ssh', 'alice@mac'],
+    ['migrate', '--json'],
+    ['init', '--port', '1'],
+    ['check', '--lan'],
+    ['serve', '--dry-run'],
+    ['serve', '--json'],
+    ['leakcheck', '--port', '1'],
+  ];
+  for (const argv of cases) {
+    const r = await run([...argv, '--config', file]);
+    assert.equal(r.code, 2, argv.join(' '));
+    assert.match(r.err, /is not an option of this command/, argv.join(' '));
+  }
+  assert.equal(text(file), before);
+  assert.equal(existsSync(`${file}.bak`), false);
+  noTemp();
+});
+
+test('the options a command takes still work, with the global --config and --profile', async () => {
+  const file = config();
+  assert.equal((await run(['list', '--json', '--config', file])).code, 0);
+  assert.equal((await run(['remove', 'desk', '--dry-run', '--config', file])).code, 0);
+  assert.equal((await run(['migrate', '--dry-run', '--config', config(v1())])).code, 0);
+  assert.equal((await run(['add', 'mac', '--ssh', 'alice@mac', '--ssh-port', '22', '--key', 'k', '--os', 'macos', '--name', 'Mac', '--root', '~/work', '--paused', '--no-probe', '--dry-run', '--config', file])).code, 0);
+});
+
+test('a "version" written as text is a clear config error, not a version 1 file', async () => {
+  const file = config({ version: '2', machines: [{ id: 'desk', transport: 'local', os: here }] });
+  const r = await run(['list', '--config', file]);
+  assert.equal(r.code, 1);
+  assert.match(r.err, /version must be the number 1 or 2/);
 });
 
 test('remove: deletes the machine with a backup; an unknown id exits 1; --dry-run writes nothing', async () => {

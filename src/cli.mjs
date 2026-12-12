@@ -9,7 +9,7 @@ import { defaultConfigPath, initConfig, readConfigFile, validateConfig, collecto
 import { loadCollectors } from './collectors.mjs';
 import { resolveConfigFile, UsageError } from './configfile.mjs';
 import { addMachine, removeMachine, listMachines, expandMachines, migrateConfig } from './machinecmds.mjs';
-import { createReloader } from './reload.mjs';
+import { createReloader, fileStamp } from './reload.mjs';
 import { Poller } from './poller.mjs';
 import { killAll } from './runner.mjs';
 import { createServer, newToken } from './server.mjs';
@@ -89,13 +89,14 @@ async function serve(values) {
     port ??= 8787;
   } else {
     const file = resolveConfigFile(values);
+    const since = fileStamp(file); // before the read: a save after this point is applied by the first watch
     const { config, registry } = await loadAll(file);
     printWarnings(config);
     port ??= config.port;
     const poller = new Poller(config.machines, registry);
     poller.start();
     const reloader = createReloader({ file, registry, poller, config, log: console.log });
-    reloader.watch();
+    reloader.watch({ since });
     getState = () => ({ ...reloader.view(), machines: poller.snapshot() });
     stop = () => {
       reloader.stop();
@@ -181,8 +182,31 @@ const OPTIONS = {
   help: { type: 'boolean', short: 'h' },
 };
 
-// Commands that take an id: how many positionals follow the command.
+// Commands that take one machine id (as the only positional after the command) -> their handler.
 const ID_COMMANDS = { add: addMachine, remove: removeMachine, expand: expandMachines };
+
+// The options each command takes, besides the global ones. Any other option is a usage error: a flag that is silently
+// ignored (`add x --port 2222` writing an entry without an ssh port) is worse than a refusal.
+const GLOBAL_OPTIONS = ['config', 'profile', 'help'];
+const COMMAND_OPTIONS = {
+  serve: ['port', 'lan', 'no-browser', 'demo'],
+  init: [],
+  check: [],
+  add: ['ssh', 'ssh-port', 'key', 'os', 'name', 'root', 'paused', 'no-probe', 'dry-run'],
+  remove: ['dry-run'],
+  list: ['json'],
+  expand: [],
+  migrate: ['in-place', 'dry-run'],
+  leakcheck: ['history'],
+};
+
+function checkOptions(command, values) {
+  const allowed = COMMAND_OPTIONS[command];
+  if (!allowed) return; // an unknown command is reported by main
+  for (const name of Object.keys(values)) {
+    if (!GLOBAL_OPTIONS.includes(name) && !allowed.includes(name)) throw new UsageError(`${command}: --${name} is not an option of this command (see --help)`);
+  }
+}
 
 // `deps` is for tests: { probe } replaces the ssh OS probe of `add`.
 export async function main(argv, deps = {}) {
@@ -200,6 +224,7 @@ export async function main(argv, deps = {}) {
     return 0;
   }
   try {
+    checkOptions(command, values);
     if (command === 'serve') {
       await serve(values);
       return null; // keeps running

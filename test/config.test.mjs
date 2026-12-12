@@ -164,7 +164,7 @@ test('the shipped version 2 example loads: projects, expanded collectors, no war
 });
 
 test('"version": a file without it is version 1, 2 turns on the new rules, anything else is an error', () => {
-  for (const bad of [3, 0, '2', '1', null, 2.5]) assert.match(errorsOf({ version: bad, machines: [machine()] }), /version: use 2/, String(bad));
+  for (const bad of [3, 0, '2', '1', null, 2.5]) assert.match(errorsOf({ version: bad, machines: [machine()] }), /version must be the number 1 or 2/, String(bad));
   assert.equal(validateConfig({ version: 2, machines: [machine()] }, registry).version, 2);
   assert.equal(validateConfig({ machines: [machine()] }, registry).version, 1);
   // an explicit 1 is the same file as one without "version": v1 rules, projects ignored with the warning

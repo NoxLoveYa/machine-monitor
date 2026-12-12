@@ -243,8 +243,13 @@ machine-monitor migrate [--in-place] [--dry-run]
 machine-monitor init [--profile <name>]          # the starter is version 2
 ```
 
-`--ssh-port`, because `--port` stays the web port. Exit codes: 0 ok; 1 invalid config, file error, id taken or unknown;
-2 usage; 3 probe failed, nothing written.
+`--ssh-port`, because `--port` stays the web port. Exit codes: 0 ok; 1 invalid config, file error, id taken or unknown,
+a bad *value* of a known option (`--os bogus`, `--ssh-port 0`, `--root` relative); 2 usage; 3 probe failed, nothing written.
+
+Exit 2 is a wrong command line only: unknown command or option, **an option the command does not take** (each command has
+an allow-list; `--config`, `--profile` and `--help` are global; `add x --port 2222` is refused, not ignored), missing or
+extra arguments, `--config` with `--profile`, a bad `--profile` name, `--in-place` with `--dry-run`, `--ssh-port`/`--key`
+without `--ssh`.
 
 ### 4.1 `add`
 
@@ -296,10 +301,16 @@ flags, watchdog and kill as a poll. Two fixed read-only scripts:
 
 ### 4.4 Writing the file (`src/configfile.mjs`)
 
-Read raw text (≤ 1 MB, BOM stripped), parse, change only what the command changes, keep key order, 2-space indent,
-trailing newline. Write `<file>.tmp-<pid>` (`wx`, `0o600` on POSIX); copy the current file to `<file>.bak` (one rolling
-backup); abort if `mtimeMs`/`size` changed since the read ("the config changed while editing; run again"); rename the
-temp over the file. On any error the temp is removed and the config is untouched.
+Read raw text (≤ 1 MB, BOM stripped), parse (`readRaw` returns `{ raw, text }`), change only what the command changes,
+keep key order, 2-space indent, trailing newline. A symlinked config is resolved first (`realpath`): the temp and the
+`.bak` sit beside the real file and the link stays a link. Write `<file>.tmp-<pid>` (`wx`, `0o600` on POSIX); abort if
+the file's text differs from the text read ("the config changed while editing; run again", compared by content, not
+mtime/size); copy the current file to `<file>.bak` (one rolling backup); compare again right before the rename; rename the
+temp over the file (Windows: up to 5 tries 50 ms apart on `EPERM`/`EBUSY`). On any error the temp this run created is
+removed (an existing temp of another run is never deleted) and the config is untouched.
+
+A JSON syntax error reports the reason and the position (`line L, column C`), never the text V8 quotes around it: the
+message reaches `/api/state` (`config.error`) and logs.
 
 ## 5. Hot reload (`src/reload.mjs`)
 
@@ -317,10 +328,15 @@ temp over the file. On any error the temp is removed and the config is untouched
 |---|---|
 | same | untouched: state, memory, loop |
 | changed | new state, loop restarted with the new cfg; `m.memory` and each entry's `memory` carried over when `name` + `id` + options JSON are equal (cargo and step estimates survive); last `view` kept until the first poll |
-| removed | `m.stopped = true`, gone from the snapshot at once; an in-flight poll ends by its timeout, result dropped |
+| removed | `m.stopped = true` and its `AbortController` aborted: the in-flight poll process is killed (`run(machine, script, { signal })`), result dropped; gone from the snapshot at once |
 | added | new state; loop started unless paused |
 
-The snapshot follows the new order. Loops test `this.stopped || m.stopped`.
+`apply` builds every new state first, assigns the list, aborts the old states, and only then starts the new loops, so at
+most one poll per machine id is in flight. `stop()` aborts every poll. The snapshot follows the new order. Loops test
+`this.stopped || m.stopped`.
+
+`watch({ since })`: `serve` takes a stamp (`mtimeMs`, `size`) of the file before the startup read; if the file differs when
+the watch starts, one reload is queued (a save between the read and the watch is not lost).
 
 ## 6. `/api/state` additions
 

@@ -32,6 +32,7 @@ export class Poller {
       cfg: m,
       fingerprint: stableJson(m),
       stopped: false, // set when the machine is removed or replaced by apply(): its loop ends and an in-flight poll is dropped
+      abort: new AbortController(), // aborted with `stopped`: the runner kills the poll process of this state
       status: m.paused ? 'paused' : 'connecting',
       error: null,
       updatedAt: null,
@@ -51,14 +52,23 @@ export class Poller {
 
   stop() {
     this.stopped = true;
+    for (const m of this.machines) m.abort.abort();
+  }
+
+  // Ends a state: its loop stops and the poll in flight is killed and dropped.
+  retire(m) {
+    m.stopped = true;
+    m.abort.abort();
   }
 
   // Applies a new machine list without a restart, diffing by machine id (see docs/design-config-v2.md section 5):
   // same: untouched; changed: new state and loop, memory of equal entries carried over; removed: stopped; added: started.
+  // Every new state is built first, then the list is swapped and the old states are aborted, and only then do the new loops start.
   apply(next) {
     const before = new Map(this.machines.map((m) => [m.cfg.id, m]));
     const kept = new Set();
-    this.machines = next.map((cfg) => {
+    const started = [];
+    const machines = next.map((cfg) => {
       const old = before.get(cfg.id);
       const fresh = this.makeState(cfg);
       if (old && old.fingerprint === fresh.fingerprint) {
@@ -76,10 +86,12 @@ export class Poller {
           if (i >= 0) c.memory = spare.splice(i, 1)[0].memory;
         }
       }
-      if (this.started && !this.stopped && !cfg.paused) this.loop(fresh);
+      started.push(fresh);
       return fresh;
     });
-    for (const old of before.values()) if (!kept.has(old)) old.stopped = true;
+    this.machines = machines;
+    for (const old of before.values()) if (!kept.has(old)) this.retire(old);
+    if (this.started && !this.stopped) for (const m of started) if (!m.cfg.paused) this.loop(m);
   }
 
   async loop(m) {
@@ -127,11 +139,11 @@ export class Poller {
     if (sections.length) {
       let res;
       try {
-        res = await this.runner(m.cfg, combine(os, sections, nonce));
+        res = await this.runner(m.cfg, combine(os, sections, nonce), { signal: m.abort.signal });
       } catch (err) {
         res = { ok: false, stdout: '', error: String(err?.message || err) };
       }
-      if (m.stopped) return; // removed or replaced while the poll ran: the result is dropped
+      if (m.stopped || this.stopped) return; // removed or replaced while the poll ran: the result is dropped
       out = splitSections(res.stdout || '', nonce);
       if (res.ok === false) partial = (res.error || 'the poll failed').slice(0, 160);
       if (!Object.keys(out).length) {

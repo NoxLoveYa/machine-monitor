@@ -63,21 +63,32 @@ export function killAll(platform = process.platform) {
 }
 
 // Resolves { ok, stdout, stderr, error }. Never rejects and never throws.
-export function run(machine, script) {
+// `signal` (an AbortSignal, optional): when it aborts, the process and everything it started are killed and the result is { ok: false }.
+export function run(machine, script, { signal } = {}) {
   return new Promise((resolve) => {
     let stdout = '';
     let stderr = '';
     let settled = false;
     let timer;
+    const onAbort = () => {
+      if (child) {
+        killTree(child);
+        child.stdout?.destroy();
+        child.stderr?.destroy();
+      }
+      done({ ok: false, stdout, stderr, error: 'aborted' });
+    };
     const done = (r) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
       if (child) running.delete(child);
       resolve(r);
     };
     let file = '';
     let child;
+    if (signal?.aborted) return done({ ok: false, stdout, stderr, error: 'aborted' });
     try {
       const command = commandFor(machine, script);
       file = command.file;
@@ -98,6 +109,7 @@ export function run(machine, script) {
       child.stderr.destroy();
       done({ ok: false, stdout, stderr, error: `timed out after ${machine.timeoutMs / 1000} s` });
     }, machine.timeoutMs);
+    signal?.addEventListener('abort', onAbort, { once: true });
     child.stdout.setEncoding('utf8');
     child.stderr.setEncoding('utf8');
     child.stdout.on('data', (d) => {

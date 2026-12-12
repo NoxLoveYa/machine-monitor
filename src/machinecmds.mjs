@@ -67,7 +67,7 @@ function summarise(log, file, next, entry, machine, verb, backup) {
 function buildEntry(id, values, hostOs) {
   if (!ID.test(id)) throw new Error(`id: use lowercase letters, digits, "-" or "_" (max 32), not "${id}"`);
   const wantsOs = values.os ?? 'auto';
-  if (wantsOs !== 'auto' && !OSES.includes(wantsOs)) throw new UsageError(`--os: use auto, ${OSES.join(', ')}`);
+  if (wantsOs !== 'auto' && !OSES.includes(wantsOs)) throw new Error(`--os: use auto, ${OSES.join(', ')}`);
   const entry = { id };
   if (values.name !== undefined) {
     if (!values.name || values.name.length > 40) throw new Error('--name: 1 to 40 characters');
@@ -107,7 +107,7 @@ function buildEntry(id, values, hostOs) {
 export async function addMachine(values, id, file, { probe = probeOs, log = console.log, hostOs = detectOs() } = {}) {
   if (!id) throw new UsageError('add: give the machine id (machine-monitor add <id> [--ssh [user@]host] ...)');
   const { entry, ssh, wantsOs } = buildEntry(id, values, hostOs);
-  const { raw, stat } = read(file);
+  const { raw, text } = read(file);
   const machines = machinesOf(raw);
   if (machines.some((m) => isObj(m) && m.id === id)) throw new Error(`a machine "${id}" already exists in ${file}`);
   if (ssh) {
@@ -138,7 +138,7 @@ export async function addMachine(values, id, file, { probe = probeOs, log = cons
     log('dry run: nothing written');
     return 0;
   }
-  const backup = writeConfig(file, next, stat);
+  const backup = writeConfig(file, next, text);
   summarise(log, file, next, entry, machine, 'added', backup);
   log('a running monitor picks this up within 2 s');
   return 0;
@@ -146,7 +146,7 @@ export async function addMachine(values, id, file, { probe = probeOs, log = cons
 
 export async function removeMachine(values, id, file, { log = console.log } = {}) {
   if (!id) throw new UsageError('remove: give the machine id (machine-monitor remove <id>)');
-  const { raw, stat } = read(file);
+  const { raw, text } = read(file);
   const machines = machinesOf(raw);
   if (!machines.some((m) => isObj(m) && m.id === id)) throw new Error(`no machine "${id}" in ${file}`);
   if (raw.version !== 2 && machines.length === 1) throw new Error('a version 1 config needs at least one machine: add another before removing this one');
@@ -156,7 +156,7 @@ export async function removeMachine(values, id, file, { log = console.log } = {}
     log(`would remove ${id} from ${file}\ndry run: nothing written`);
     return 0;
   }
-  const backup = writeConfig(file, next, stat);
+  const backup = writeConfig(file, next, text);
   log(`removed ${id} from ${file}`);
   log(`  backup:     ${backup}`);
   log('a running monitor picks this up within 2 s');
@@ -182,7 +182,7 @@ function backupOriginal(file) {
 // a copy of the original. --dry-run writes nothing. The source is only replaced through writeConfig (atomic, aborts when it changed).
 export async function migrateConfig(values, file, { log = console.log } = {}) {
   if (values['in-place'] && values['dry-run']) throw new UsageError('migrate: use --in-place or --dry-run, not both');
-  const { raw, stat } = read(file);
+  const { raw, text } = read(file);
   if (isObj(raw) && raw.version === 2) {
     log(`${file} is already version 2: nothing to do`);
     return 0;
@@ -199,7 +199,7 @@ export async function migrateConfig(values, file, { log = console.log } = {}) {
   }
   if (values['in-place']) {
     const original = backupOriginal(file);
-    writeConfig(file, v2, stat);
+    writeConfig(file, v2, text);
     log(`migrated ${file} to version 2`);
     log(`  original:   ${original}`);
   } else {

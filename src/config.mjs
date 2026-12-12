@@ -6,6 +6,7 @@ import path from 'node:path';
 import { ID, isObj } from './ids.mjs';
 import { detectOs } from './hostos.mjs';
 import { expand, resolveMachine } from './expand.mjs';
+import { jsonProblem } from './jsonproblem.mjs';
 
 export const DEFAULT_PORT = 8787;
 export const LIMITS = {
@@ -57,7 +58,7 @@ export function readConfigFile(file) {
   try {
     return JSON.parse(text.replace(/^﻿/, ''));
   } catch (err) {
-    throw new ConfigError([`${file} is not valid JSON: ${err.message}`]);
+    throw new ConfigError([`${file} is not valid JSON: ${jsonProblem(err)}`]); // no excerpt of the file: it ends up in logs
   }
 }
 
@@ -148,7 +149,7 @@ function validateMachine(m, i, registry, errors, seen, v2 = false) {
 export function validateConfig(raw, registry, { hostOs = detectOs() } = {}) {
   const errors = [];
   if (!isObj(raw)) throw new ConfigError(['the config must be a JSON object']);
-  if (raw.version !== undefined && raw.version !== 1 && raw.version !== 2) errors.push('version: use 2, or leave it out (or write 1) for a version 1 file');
+  if (raw.version !== undefined && raw.version !== 1 && raw.version !== 2) errors.push('version must be the number 1 or 2 (not text such as "2"); leave it out for a version 1 file');
   const v2 = raw.version === 2;
   const config = { version: v2 ? 2 : 1, port: raw.port ?? DEFAULT_PORT, collectorPaths: [], machines: [], projects: [], warnings: [] };
   if (!(Number.isInteger(config.port) && config.port >= 0 && config.port < 65536)) errors.push('port: 0-65535');
