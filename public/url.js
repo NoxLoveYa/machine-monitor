@@ -25,7 +25,8 @@ export function hashFor(keys, current = '') {
 }
 
 // The address fragment with the page settings set: { view, f, m }. An empty value removes the setting; a setting not named
-// stays, and so do all other parts (open=, unknown names). A changed setting keeps its place; a new one goes last.
+// stays, and so do all other parts (open=, unknown names). A changed setting keeps the place of its first occurrence (the one
+// readHash reads), later repeats of it are dropped; a new one goes last.
 const SETTINGS = ['view', 'f', 'm'];
 export function hashWith(current = '', settings = {}) {
   let parts = partsOf(current);
@@ -33,24 +34,37 @@ export function hashWith(current = '', settings = {}) {
     if (!(name in settings)) continue;
     const value = settings[name];
     const part = value === undefined || value === null || value === '' ? null : `${name}=${encodeURIComponent(value)}`;
-    const at = parts.findIndex((p) => p === name || p.startsWith(`${name}=`));
+    const mine = (p) => p === name || p.startsWith(`${name}=`);
+    const at = parts.findIndex(mine);
     if (at < 0) {
       if (part) parts.push(part);
-    } else if (part) parts[at] = part;
-    else parts = parts.filter((_, i) => i !== at);
+      continue;
+    }
+    parts = parts.filter((p, i) => i === at || !mine(p));
+    if (part) parts[at] = part;
+    else parts.splice(at, 1);
   }
   return parts.length ? `#${parts.join('&')}` : '';
 }
 
-// The page settings in an address fragment: { view, f, m } with '' for the ones not set.
+export const VIEWS = ['projects', 'machines', 'activity'];
+export const FILTERS = ['running', 'attention'];
+const MACHINE_ID = /^[a-z0-9][a-z0-9_-]{0,31}$/; // the rule of config.mjs for a machine id
+const ALLOWED = { view: (v) => VIEWS.includes(v), f: (v) => FILTERS.includes(v), m: (v) => MACHINE_ID.test(v) };
+
+// The page settings in an address fragment: { view, f, m } with '' for the ones not set, repeated, malformed or unknown. The
+// first occurrence of a setting counts.
 export function readHash(hash) {
   const out = { view: '', f: '', m: '' };
+  const seen = new Set();
   for (const part of partsOf(hash)) {
     const i = part.indexOf('=');
     const name = i < 0 ? part : part.slice(0, i);
-    if (!SETTINGS.includes(name) || i < 0) continue;
+    if (!SETTINGS.includes(name) || i < 0 || seen.has(name)) continue;
+    seen.add(name);
     try {
-      out[name] = decodeURIComponent(part.slice(i + 1));
+      const value = decodeURIComponent(part.slice(i + 1));
+      if (ALLOWED[name](value)) out[name] = value;
     } catch {
       /* a malformed value in the address is ignored */
     }

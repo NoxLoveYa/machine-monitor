@@ -194,6 +194,7 @@ export function mergeResults(results) {
     if (r.notes) merged.notes.push(...r.notes);
     if (r.annotations) annotations.push(...r.annotations);
   }
+  uniqueIds(merged.jobs); // ids are unique per collector only; the later of two equal ids gets a counter, in collector order
   annotate(merged.jobs, annotations);
   return merged;
 }

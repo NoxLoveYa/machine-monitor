@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { prune, duration, bytes, formatStat, formatCores, createJob, updateJob, openJobs, fullValues, jobKey, fullKey, hashFor, toggleJob, settleOpen, openFromHash } from '../public/app.js';
 import { normalizeResult } from '../src/normalize.mjs';
+import { demoState } from '../src/demo.mjs';
 
 test('prune drops the entries whose key is no longer present (machines and disks that went away)', () => {
   const cols = new Map([['a', 1], ['b', 2], ['c', 3]]);
@@ -379,4 +380,81 @@ test('"Show more" keys: a job id or a label with "|" does not mix up two rows', 
   assert.deepEqual([...fullValues], [fullKey('m/a', 'x|y')]);
   openJobs.clear();
   fullValues.clear();
+});
+
+// The page's start-up: app.js run against a fake document that has every element of index.html and the embedded #boot state.
+class Page_ extends Node_ {
+  get isConnected() {
+    return true;
+  }
+
+  get hidden() {
+    return this.isHidden ?? false;
+  }
+
+  set hidden(v) {
+    this.isHidden = v;
+  }
+
+  insertBefore(kid, before) {
+    this.children = this.children.filter((c) => c !== kid);
+    const at = before ? this.children.indexOf(before) : -1;
+    kid.parent = this;
+    this.children.splice(at < 0 ? this.children.length : at, 0, kid);
+  }
+
+  remove() {
+    if (this.parent) this.parent.children = this.parent.children.filter((c) => c !== this);
+    this.parent = null;
+  }
+
+  focus() {}
+
+  scrollIntoView() {}
+
+  querySelector() {
+    return null;
+  }
+
+  querySelectorAll() {
+    return [];
+  }
+}
+
+const IDS = ['search', 'warns', 'conn', 'conn-text', 'clock', 'banner', 'fleet', 'empty', 'content', 'tabs', 'filters', 'view-projects', 'view-machines', 'view-activity', 'rail', 'live'];
+
+test('start-up: app.js boots from the embedded state without throwing, polls and ticks the clock', async () => {
+  const saved = Object.fromEntries(['document', 'location', 'history', 'window', 'setInterval'].map((k) => [k, globalThis[k]]));
+  const intervals = [];
+  const els = new Map(IDS.map((id) => [id, new Page_('div')]));
+  const boot = { textContent: JSON.stringify({ generatedAt: Date.now(), machines: demoState(Date.now() - 5000) }) };
+  Object.assign(globalThis, {
+    document: {
+      createElement: (tag) => new Page_(tag),
+      createTextNode: (t) => Object.assign(new Page_('#text'), { own: t }),
+      getElementById: (id) => (id === 'boot' ? boot : els.get(id)),
+      documentElement: new Page_('html'),
+      addEventListener() {},
+      querySelectorAll: () => [],
+      hidden: false,
+      activeElement: null,
+    },
+    window: { addEventListener() {} },
+    location: { pathname: '/', search: '', hash: '' },
+    history: { replaceState() {} },
+    setInterval: (fn, ms) => intervals.push({ fn, ms }),
+  });
+  try {
+    await import('../public/app.js?boot');
+    assert.deepEqual(intervals.map((i) => i.ms).sort((a, b) => a - b), [1000, 2000], 'the clock and the poll are registered');
+    assert.ok(els.get('clock').textContent.length > 0, 'the clock shows a time');
+    assert.equal(els.get('conn').dataset.state, 'live', 'the embedded state counts as an answer');
+    assert.ok(els.get('fleet').children.length > 0, 'the fleet strip is drawn from the embedded state');
+    assert.doesNotThrow(() => intervals.find((i) => i.ms === 1000).fn(), 'a clock tick renders again');
+  } finally {
+    for (const [k, v] of Object.entries(saved)) {
+      if (v === undefined) delete globalThis[k];
+      else globalThis[k] = v;
+    }
+  }
 });

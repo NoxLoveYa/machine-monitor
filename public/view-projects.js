@@ -7,7 +7,7 @@ import { groupSentence, isLive, matchesFilter } from './model.js';
 import { createJob, updateJob } from './rows.js';
 import { mountNoMatch } from './view-empty.js';
 
-const COUNT_TONE = { running: 'blue', queued: 'gray', degraded: 'orange', failed: 'red', done: 'green' };
+const COUNT_TONE = { running: 'blue', queued: 'gray', degraded: 'orange', failed: 'red', done: 'green', stale: 'gray' };
 let groupSeq = 0;
 
 // "Desktop", "Desktop and Mac", "Desktop, Mac and Laptop", each name bold.
@@ -120,10 +120,13 @@ export function mount(root) {
       if (ui.qnameSig !== sigName) fillName(ui.qname, g);
       ui.qnameSig = sigName;
       const last = lastFinished(g.rows, extraSec);
-      const lastSig = last ? `${last.state}|${last.ago}|${last.machine}` : '';
+      const lastSig = `${g.counts.stale}|${last ? `${last.state}|${last.ago}|${last.machine}` : ''}`;
       if (ui.lastSig !== lastSig) {
         ui.lastSig = lastSig;
-        ui.last.replaceChildren(...(last ? ['last: ', h('b', { 'data-tone': last.state === 'failed' ? 'red' : 'green', text: last.state }), ` ${last.ago} on ${last.machine}`] : []));
+        // Jobs "running" on a machine that is not live are not shown as activity: only as a count.
+        const stale = g.counts.stale ? [h('b', { 'data-tone': 'gray', text: `${g.counts.stale} stale` }), ' (machine not live)'] : [];
+        const lastNodes = last ? ['last: ', h('b', { 'data-tone': last.state === 'failed' ? 'red' : 'green', text: last.state }), ` ${last.ago} on ${last.machine}`] : [];
+        ui.last.replaceChildren(...stale, ...(stale.length && lastNodes.length ? [' · '] : []), ...lastNodes);
       }
     } else {
       const where = g.machines.length ? ` (${g.machines.join(', ')})` : '';

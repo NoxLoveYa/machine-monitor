@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { normalizeState, fleetOf, gpusOf, gpuSummary, groupJobs, groupSentence, diffSnapshots, seedEvents, mood, pickBeams, matchesFilter } from '../public/model.js';
-import { hashWith, readHash } from '../public/url.js';
+import { normalizeState, fleetOf, gpusOf, gpuSummary, groupJobs, groupSentence, createFeed, seedEvents, mood, pickBeams, matchesFilter } from '../public/model.js';
 import { agoShort, ratioOf, pctTone, degrees, watts } from '../public/format.js';
 
 const T = 1_700_000_000_000;
@@ -12,6 +11,13 @@ const machine = (id, name, jobs = [], extra = {}) => ({ id, name, os: 'linux', t
 const snap = (machines, extra = {}) => normalizeState({ generatedAt: T, config: { version: 2, generation: 1 }, projects: [{ id: 'app', name: 'App', machines: ['desktop', 'laptop'] }], machines, ...extra });
 const at = (s, ms) => ({ ...s, generatedAt: s.generatedAt + ms, machines: s.machines.map((m) => ({ ...m, updatedAt: (m.updatedAt || 0) + ms })) });
 const inApp = (worktree) => ({ projectId: 'app', worktree });
+// The events between two snapshots, from a feed that has seen `prev` (a new feed for every call).
+const diff = (prev, next) => {
+  if (!prev) return [];
+  const feed = createFeed();
+  feed.step(prev);
+  return feed.step(next);
+};
 
 test('normalizeState: v1 data gets the v2 shape, and the input is left alone', () => {
   const raw = { generatedAt: T, machines: [{ id: 'desktop', status: 'paused' }, { id: 'mac', status: 'online', jobs: [job('a', 'running')] }] };
@@ -55,7 +61,7 @@ test('groupJobs: one group per project and worktree, across machines; "main" apa
   assert.equal(wt.name, 'App');
   assert.equal(wt.projectId, 'app');
   assert.equal(wt.worktree, 'wt-x');
-  assert.deepEqual(wt.counts, { running: 2, queued: 0, degraded: 0, failed: 1, done: 0 });
+  assert.deepEqual(wt.counts, { running: 2, queued: 0, degraded: 0, failed: 1, done: 0, stale: 0 });
   assert.equal(wt.active, true);
   assert.deepEqual(wt.machines, ['Desktop', 'Laptop']);
   // rows: running (machine order), then failed
@@ -131,76 +137,76 @@ test('groupSentence: two machines in one clause, old failures left out, five cla
   assert.deepEqual(offline, [], 'an offline machine builds nothing now');
 });
 
-test('diffSnapshots: the first snapshot gives nothing', () => {
-  assert.deepEqual(diffSnapshots(null, snap([machine('desktop', 'Desktop', [job('a', 'running')])])), []);
+test('feed: the first snapshot gives nothing', () => {
+  assert.deepEqual(diff(null, snap([machine('desktop', 'Desktop', [job('a', 'running')])])), []);
 });
 
-test('diffSnapshots: started, then done once with its duration, never again', () => {
+test('feed: started, then done once with its duration, never again', () => {
   const s0 = snap([machine('desktop', 'Desktop')]);
   const s1 = at(snap([machine('desktop', 'Desktop', [job('a', 'running', { label: 'cargo test', elapsedSec: 5, ...inApp('wt-x') })])]), 2000);
-  const started = diffSnapshots(s0, s1);
+  const started = diff(s0, s1);
   assert.equal(started.length, 1);
   assert.deepEqual([started[0].type, started[0].machineId, started[0].machineName, started[0].jobKey, started[0].label, started[0].group, started[0].seeded], ['started', 'desktop', 'Desktop', 'desktop/a', 'cargo test', 'App / wt-x', false]);
   assert.equal(started[0].at, T + 2000);
 
   const s2 = at(snap([machine('desktop', 'Desktop', [job('a', 'done', { label: 'cargo test', finishedAgoSec: 1, durationSec: 252, ...inApp('wt-x') })])]), 4000);
-  const done = diffSnapshots(s1, s2);
+  const done = diff(s1, s2);
   assert.deepEqual(done.map((e) => [e.type, e.durationSec]), [['done', 252]]);
   assert.equal(done[0].at, T + 4000 - 1000);
 
   const s3 = at(s2, 2000);
-  assert.deepEqual(diffSnapshots(s2, s3), [], 'not again on the next poll');
+  assert.deepEqual(diff(s2, s3), [], 'not again on the next poll');
   assert.equal(new Set([...started, ...done].map((e) => e.id)).size, 2, 'ids differ');
 });
 
-test('diffSnapshots: failed, a new key that is already finished, queued to running, degraded', () => {
+test('feed: failed, a new key that is already finished, queued to running, degraded', () => {
   const s0 = snap([machine('desktop', 'Desktop', [job('a', 'running', { elapsedSec: 90 }), job('q', 'queued'), job('g', 'running')])]);
   const s1 = at(snap([machine('desktop', 'Desktop', [job('a', 'failed', { finishedAgoSec: 0 }), job('q', 'running'), job('g', 'degraded'), job('n', 'done', { finishedAgoSec: 2 })])]), 2000);
-  const e = diffSnapshots(s0, s1);
-  assert.deepEqual(e.map((x) => [x.type, x.jobKey]), [['failed', 'desktop/a'], ['started', 'desktop/q'], ['degraded', 'desktop/g'], ['done', 'desktop/n']]);
-  assert.equal(e[0].durationSec, 90, 'the last elapsed time when the collector gives no duration');
-  const queued = diffSnapshots(snap([machine('desktop', 'Desktop')]), at(snap([machine('desktop', 'Desktop', [job('q', 'queued')])]), 2000));
+  const e = diff(s0, s1);
+  assert.deepEqual(e.map((x) => [x.type, x.jobKey]), [['done', 'desktop/n'], ['failed', 'desktop/a'], ['started', 'desktop/q'], ['degraded', 'desktop/g']]);
+  assert.equal(e[1].durationSec, 92, 'the last elapsed time plus the poll gap when the collector gives no duration');
+  const queued = diff(snap([machine('desktop', 'Desktop')]), at(snap([machine('desktop', 'Desktop', [job('q', 'queued')])]), 2000));
   assert.deepEqual(queued.map((x) => x.type), ['queued']);
 });
 
-test('diffSnapshots: a key that vanishes from a live machine ended; from an offline or stale one, nothing', () => {
+test('feed: a key that vanishes from a live machine ended; from an offline or stale one, nothing', () => {
   const s0 = snap([machine('desktop', 'Desktop', [job('a', 'running', { elapsedSec: 60 })])]);
-  const gone = diffSnapshots(s0, at(snap([machine('desktop', 'Desktop')]), 2000));
+  const gone = diff(s0, at(snap([machine('desktop', 'Desktop')]), 2000));
   assert.deepEqual(gone.map((e) => [e.type, e.jobKey, e.durationSec]), [['ended', 'desktop/a', 62]]);
 
-  const offline = diffSnapshots(s0, at(snap([machine('desktop', 'Desktop', [], { status: 'offline' })]), 2000));
+  const offline = diff(s0, at(snap([machine('desktop', 'Desktop', [], { status: 'offline' })]), 2000));
   assert.deepEqual(offline.map((e) => e.type), ['offline'], 'only the machine event, no job events');
 
   const stale = snap([machine('desktop', 'Desktop')]);
   stale.machines[0].updatedAt = T; // the machine has not produced new data
-  assert.deepEqual(diffSnapshots(s0, { ...stale, generatedAt: T + 2000 }), [], 'same updatedAt: jobs are not compared');
+  assert.deepEqual(diff(s0, { ...stale, generatedAt: T + 2000 }), [], 'same updatedAt: jobs are not compared');
 });
 
-test('diffSnapshots: machines coming and going, offline and online, paused and resumed', () => {
+test('feed: machines coming and going, offline and online, paused and resumed', () => {
   const s0 = snap([machine('desktop', 'Desktop'), machine('laptop', 'Laptop', [], { status: 'offline' }), machine('mac', 'Mac')]);
   const s1 = at(snap([machine('desktop', 'Desktop', [], { status: 'offline' }), machine('laptop', 'Laptop'), machine('new', 'New')]), 2000);
-  const types = diffSnapshots(s0, s1).map((e) => [e.type, e.machineId]);
+  const types = diff(s0, s1).map((e) => [e.type, e.machineId]);
   assert.deepEqual(types, [['machine-removed', 'mac'], ['offline', 'desktop'], ['online', 'laptop'], ['machine-added', 'new']]);
 
   const a = snap([machine('desktop', 'Desktop')]);
-  const paused = diffSnapshots(a, at(snap([machine('desktop', 'Desktop', [], { status: 'paused' })]), 2000));
+  const paused = diff(a, at(snap([machine('desktop', 'Desktop', [], { status: 'paused' })]), 2000));
   assert.deepEqual(paused.map((e) => e.type), ['paused'], 'paused is not "offline"');
-  const resumed = diffSnapshots(at(snap([machine('desktop', 'Desktop', [], { status: 'paused' })]), 0), at(a, 2000));
+  const resumed = diff(at(snap([machine('desktop', 'Desktop', [], { status: 'paused' })]), 0), at(a, 2000));
   assert.deepEqual(resumed.map((e) => e.type), ['resumed']);
-  const degraded = diffSnapshots(a, at(snap([machine('desktop', 'Desktop', [], { status: 'degraded' })]), 2000));
+  const degraded = diff(a, at(snap([machine('desktop', 'Desktop', [], { status: 'degraded' })]), 2000));
   assert.deepEqual(degraded, [], 'online to degraded is still live');
 });
 
-test('diffSnapshots: config generation and error', () => {
+test('feed: config generation and error', () => {
   const g4 = snap([], { config: { version: 2, generation: 4 } });
   const g5 = at(snap([], { config: { version: 2, generation: 5 } }), 2000);
-  assert.deepEqual(diffSnapshots(g4, g5).map((e) => [e.type, e.detail]), [['config', 'applied']]);
-  assert.deepEqual(diffSnapshots(g5, at(g5, 2000)), []);
+  assert.deepEqual(diff(g4, g5).map((e) => [e.type, e.detail]), [['config', 'applied']]);
+  assert.deepEqual(diff(g5, at(g5, 2000)), []);
   const bad = at(snap([], { config: { version: 2, generation: 5, error: { at: T, messages: ['x'] } } }), 4000);
-  assert.deepEqual(diffSnapshots(g5, bad).map((e) => [e.type, e.detail]), [['config', 'error']]);
-  assert.deepEqual(diffSnapshots(bad, at(bad, 2000)), [], 'the same error is not repeated');
+  assert.deepEqual(diff(g5, bad).map((e) => [e.type, e.detail]), [['config', 'error']]);
+  assert.deepEqual(diff(bad, at(bad, 2000)), [], 'the same error is not repeated');
   const fixed = at(snap([], { config: { version: 2, generation: 5 } }), 6000);
-  assert.deepEqual(diffSnapshots(bad, fixed).map((e) => [e.type, e.detail]), [['config', 'cleared']]);
+  assert.deepEqual(diff(bad, fixed).map((e) => [e.type, e.detail]), [['config', 'cleared']]);
 });
 
 test('seedEvents: running jobs started when they began, finished ones when they finished, all seeded', () => {
@@ -214,18 +220,18 @@ test('seedEvents: running jobs started when they began, finished ones when they 
 
 test('mood: bad, warn, ok', () => {
   const calm = snap([machine('desktop', 'Desktop', [job('a', 'running'), job('old', 'failed', { finishedAgoSec: 3600 })])]);
-  assert.equal(mood(calm, [], T), 'ok');
+  assert.equal(mood(calm, new Set(), T), 'ok');
   const failed = snap([machine('desktop', 'Desktop', [job('f', 'failed', { finishedAgoSec: 100 })])]);
-  assert.equal(mood(failed, [], T), 'bad');
-  assert.equal(mood(failed, [], T + 900_000), 'ok', 'a failure older than 15 minutes no longer colors the page');
+  assert.equal(mood(failed, new Set(), T), 'bad');
+  assert.equal(mood(failed, new Set(), T + 900_000), 'ok', 'a failure older than 15 minutes no longer colors the page');
   const offline = snap([machine('desktop', 'Desktop', [], { status: 'offline' })]);
-  assert.equal(mood(offline, [], T), 'ok', 'offline since before the page opened');
-  assert.equal(mood(offline, [{ type: 'offline', machineId: 'desktop' }], T), 'bad', 'went offline this session');
-  assert.equal(mood(calm, [{ type: 'offline', machineId: 'desktop' }], T), 'ok', 'and came back');
-  assert.equal(mood(snap([machine('desktop', 'Desktop', [], { status: 'degraded' })]), [], T), 'warn');
-  assert.equal(mood(snap([machine('desktop', 'Desktop', [job('a', 'degraded')])]), [], T), 'warn');
-  assert.equal(mood(snap([], { config: { version: 2, generation: 2, error: { at: T, messages: ['x'] } } }), [], T), 'warn');
-  assert.equal(mood(failed, [], T), 'bad', 'bad wins over warn');
+  assert.equal(mood(offline, new Set(), T), 'ok', 'offline since before the page opened');
+  assert.equal(mood(offline, new Set(['desktop']), T), 'bad', 'went offline this session');
+  assert.equal(mood(calm, new Set(['desktop']), T), 'ok', 'and came back');
+  assert.equal(mood(snap([machine('desktop', 'Desktop', [], { status: 'degraded' })]), new Set(), T), 'warn');
+  assert.equal(mood(snap([machine('desktop', 'Desktop', [job('a', 'degraded')])]), new Set(), T), 'warn');
+  assert.equal(mood(snap([], { config: { version: 2, generation: 2, error: { at: T, messages: ['x'] } } }), new Set(), T), 'warn');
+  assert.equal(mood(failed, new Set(), T), 'bad', 'bad wins over warn');
 });
 
 test('matchesFilter: running and attention, for rows and for machines', () => {
@@ -325,14 +331,95 @@ test('format: coarse ages, meter ratios, tones, units', () => {
   assert.deepEqual([degrees(61.6), degrees(undefined), watts(118.4, 200), watts(80), watts(null)], ['62 °C', '', '118 / 200 W', '80 W', '']);
 });
 
-test('hashWith: sets page settings, keeps the rest, an empty value removes', () => {
-  assert.equal(hashWith('#open=a%2F1&view=compact', { f: 'running' }), '#open=a%2F1&view=compact&f=running');
-  assert.equal(hashWith('#open=a%2F1&view=compact', { view: '' }), '#open=a%2F1');
-  assert.equal(hashWith('#view=machines&f=running', { view: 'projects' }), '#view=projects&f=running');
-  assert.equal(hashWith('', { m: 'desktop' }), '#m=desktop');
-  assert.equal(hashWith('#m=desktop', { m: '' }), '');
-  assert.equal(hashWith('#view=projects', {}), '#view=projects');
-  assert.equal(hashWith('#open=x', { open: 'y' }), '#open=x', 'open rows are not a page setting');
-  assert.deepEqual(readHash('#open=x&view=machines&f=running&m=desk%20top'), { view: 'machines', f: 'running', m: 'desk top' });
-  assert.deepEqual(readHash(''), { view: '', f: '', m: '' });
+// A feed that has seen every snapshot in order: the events of each step after the first.
+const runFeed = (...snaps) => {
+  const feed = createFeed();
+  return { feed, steps: snaps.map((s) => feed.step(s)) };
+};
+const brief = (events) => events.map((e) => `${e.type}:${e.jobKey ?? e.machineId}`);
+const ghidra = (extra = {}) => job('g1', 'running', { kind: 'analysis', label: 'ghidra', elapsedSec: 10, ...extra });
+const cargo = (extra = {}) => job('c1', 'done', { kind: 'build', label: 'cargo', finishedAgoSec: 5, durationSec: 60, ...extra });
+
+test('feed: a collector that fails for one poll does not end its jobs or report them twice', () => {
+  const ok = (ms) => at(snap([machine('desktop', 'Desktop', [ghidra(), cargo()])]), ms);
+  const noData = at(snap([machine('desktop', 'Desktop', [], { collectorErrors: { ghidra: 'no data' } })]), 2000);
+  const { steps } = runFeed(ok(0), noData, ok(4000), ok(6000));
+  assert.deepEqual(steps.map(brief), [[], [], [], []]);
+});
+
+test('feed: ended only when the machine has no collector errors; jobs kept while it is degraded, ended when it is clean', () => {
+  const s0 = snap([machine('desktop', 'Desktop', [ghidra()])]);
+  const bad = at(snap([machine('desktop', 'Desktop', [], { status: 'degraded' })]), 2000);
+  const clean = at(snap([machine('desktop', 'Desktop', [])]), 4000);
+  const { steps } = runFeed(s0, bad, clean);
+  assert.deepEqual(steps.map(brief), [[], [], ['ended:desktop/g1']]);
+  assert.equal(steps[2][0].durationSec, 14, 'elapsed 10 s at the last poll, plus 4 s since it was last seen');
+});
+
+test('feed: a finished key is reported once per run: not when it leaves and returns, again after a new run', () => {
+  const run = (ms, jobs) => at(snap([machine('desktop', 'Desktop', jobs)]), ms);
+  const { steps } = runFeed(run(0, [ghidra({ elapsedSec: 5 })]), run(2000, [cargo({ id: 'g1', state: 'failed', finishedAgoSec: 0, durationSec: 7 })]), run(4000, []), run(6000, [cargo({ id: 'g1', state: 'failed', finishedAgoSec: 8 })]), run(8000, [ghidra()]), run(10000, [cargo({ id: 'g1', state: 'done', finishedAgoSec: 0 })]));
+  assert.deepEqual(steps.map(brief), [[], ['failed:desktop/g1'], [], [], ['started:desktop/g1'], ['done:desktop/g1']]);
+});
+
+test('feed: a job that finished while the machine was offline is reported when it is back', () => {
+  const o1 = snap([machine('desktop', 'Desktop', [ghidra()])]);
+  const o2 = at(snap([machine('desktop', 'Desktop', [ghidra()], { status: 'offline' })]), 2000);
+  o2.machines[0].updatedAt = T; // the poller keeps the old view and updatedAt while a machine is offline
+  const o3 = at(snap([machine('desktop', 'Desktop', [ghidra({ state: 'failed', finishedAgoSec: 1, durationSec: 12 })])]), 4000);
+  const { steps } = runFeed(o1, o2, o3);
+  assert.deepEqual(steps.map(brief), [[], ['offline:desktop'], ['failed:desktop/g1', 'online:desktop']]);
+  assert.equal(steps[2][0].durationSec, 12);
+});
+
+test('feed: a machine that first gets data later (added by a reload) gives seeded events; one that never had any gives none', () => {
+  const connecting = snap([machine('desktop', 'Desktop', []), machine('mac', 'Mac', [], { status: 'connecting', updatedAt: null })]);
+  const online = at(snap([machine('desktop', 'Desktop', []), machine('mac', 'Mac', [ghidra({ elapsedSec: 60 }), cargo({ finishedAgoSec: 300 }), job('f', 'failed', { finishedAgoSec: 30 })])]), 2000);
+  const { steps } = runFeed(connecting, online, at(online, 2000));
+  assert.deepEqual(steps[1].map((e) => [e.type, e.jobKey, e.seeded]), [['done', 'mac/c1', true], ['started', 'mac/g1', true], ['failed', 'mac/f', true]]);
+  assert.deepEqual(steps[2], [], 'and nothing again');
+  const added = runFeed(snap([]), at(snap([machine('mac', 'Mac', [ghidra()])]), 2000)).steps[1];
+  assert.deepEqual(added.map((e) => [e.type, e.seeded]), [['started', true], ['machine-added', false]]);
+});
+
+test('feed: events come oldest first, even when a job finished before the poll', () => {
+  const p = snap([machine('desktop', 'Desktop', [ghidra({ id: 'x' })])]);
+  const n = at(snap([machine('desktop', 'Desktop', [ghidra({ id: 'y' }), cargo({ id: 'z', finishedAgoSec: 30 })])]), 2000);
+  const e = diff(p, n);
+  assert.deepEqual(e.map((x) => [x.type, x.at - T]), [['done', 2000 - 30_000], ['started', 2000], ['ended', 2000]]);
+});
+
+test('feed: wentOffline holds the machines that went offline and are not back, whatever happens to the events', () => {
+  const on = (jobs = []) => snap([machine('desktop', 'Desktop', jobs), machine('mac', 'Mac')]);
+  const off = (ms, ids) => at(snap([machine('desktop', 'Desktop', [], { status: ids.includes('desktop') ? 'offline' : 'online' }), machine('mac', 'Mac', [], { status: ids.includes('mac') ? 'offline' : 'online' })]), ms);
+  const feed = createFeed();
+  feed.step(on());
+  feed.step(off(2000, ['desktop', 'mac']));
+  assert.deepEqual([...feed.wentOffline].sort(), ['desktop', 'mac']);
+  assert.equal(mood(off(2000, ['desktop', 'mac']), feed.wentOffline, T), 'bad', 'with no event list at all');
+  feed.step(off(4000, ['desktop']));
+  assert.deepEqual([...feed.wentOffline], ['desktop'], 'back online');
+  feed.step(at(snap([machine('mac', 'Mac')]), 6000));
+  assert.deepEqual([...feed.wentOffline], [], 'removed by a config reload');
+  const opened = createFeed();
+  opened.step(off(0, ['desktop']));
+  assert.equal(opened.wentOffline.size, 0, 'offline since before the page opened');
+});
+
+test('groupJobs: rows of a machine that is not live count as stale, not as running, and do not make the group active', () => {
+  const g = groupJobs(snap([machine('desktop', 'Desktop', [job('a', 'running', inApp('main')), job('b', 'queued', inApp('main')), job('f', 'failed', { finishedAgoSec: 60, ...inApp('main') })], { status: 'offline' })]))[0];
+  assert.deepEqual(g.counts, { running: 0, queued: 0, degraded: 0, failed: 1, done: 0, stale: 2 });
+  assert.equal(g.active, false);
+  assert.deepEqual(groupSentence(g, T).map((c) => c.verb), ['failed']);
+  const mixed = groupJobs(snap([machine('desktop', 'Desktop', [job('a', 'running', inApp('main'))], { status: 'offline' }), machine('laptop', 'Laptop', [job('b', 'running', inApp('main'))])]))[0];
+  assert.deepEqual([mixed.counts.running, mixed.counts.stale, mixed.active], [1, 1, true]);
+});
+
+test('normalizeState: machines without a text id and jobs that are not objects are dropped, not thrown on', () => {
+  const s = normalizeState({ generatedAt: T, machines: [null, { status: 'online' }, { id: 7 }, { id: 'desktop', status: 'online', jobs: [null, 'x', 4, [], job('a', 'running')], queues: [null, { items: [] }] }] });
+  assert.deepEqual(s.machines.map((m) => m.id), ['desktop']);
+  assert.deepEqual(s.machines[0].jobs.map((j) => j.id), ['a']);
+  assert.equal(s.machines[0].queues.length, 1);
+  assert.equal(groupJobs(s).length, 1);
+  assert.equal(fleetOf(s, T).length, 1);
 });

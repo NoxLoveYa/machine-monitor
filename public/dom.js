@@ -3,6 +3,8 @@
 export function h(tag, props = {}, ...kids) {
   const el = document.createElement(tag);
   for (const [k, v] of Object.entries(props)) {
+    // Handlers go through addEventListener and looks through classes (CSS), so an `on…` or `style` attribute is never written.
+    if (/^on/i.test(k) || k === 'style') throw new Error(`h(): the "${k}" attribute is not allowed`);
     if (v === undefined || v === null || v === false) continue;
     if (k === 'class') el.className = v;
     else if (k === 'text') el.textContent = v;

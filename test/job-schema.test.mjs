@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadCollectors } from '../src/collectors.mjs';
-import { normalizeResult } from '../src/normalize.mjs';
+import { normalizeResult, mergeResults } from '../src/normalize.mjs';
 
 const EXAMPLES = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'examples', 'collectors');
 
@@ -105,4 +105,12 @@ test('the example collector (a third party\'s) fills a job with progress, stats 
   assert.equal(j.sections[0].title, 'Trend');
   assert.equal(j.log.length, 1);
   assert.equal(normalizeResult(mod.parse('x  load averages: 20.00 6.25 3.00')).jobs[0].state, 'degraded');
+});
+
+test('mergeResults: job ids that two collectors share are made unique, in collector order and the same on every poll', () => {
+  const parts = () => [normalizeResult({ jobs: [{ id: 'build', label: 'cargo', state: 'running' }] }), normalizeResult({ jobs: [{ id: 'build', label: 'make', state: 'running' }, { id: 'other', label: 'x', state: 'done' }] })];
+  const first = mergeResults(parts()).jobs;
+  assert.deepEqual(first.map((j) => j.id), ['build', 'build-2', 'other']);
+  assert.deepEqual(first.map((j) => j.label), ['cargo', 'make', 'x']);
+  assert.deepEqual(mergeResults(parts()).jobs.map((j) => j.id), ['build', 'build-2', 'other'], 'stable across polls');
 });

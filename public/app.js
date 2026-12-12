@@ -4,7 +4,7 @@
 import { setText, ring } from './dom.js';
 import { clockTime } from './format.js';
 import { openJobs, jobKey, hashWith, readHash, toggleJob, settleOpen, openFromHash } from './url.js';
-import { normalizeState, fleetOf, groupJobs, diffSnapshots, seedEvents, mood, matchesFilter } from './model.js';
+import { normalizeState, fleetOf, groupJobs, createFeed, seedEvents, mood, matchesFilter } from './model.js';
 import { mount as mountFleet } from './view-fleet.js';
 import { mount as mountProjects } from './view-projects.js';
 import { mount as mountMachines } from './view-machines.js';
@@ -21,15 +21,13 @@ const POLL_MS = 2000;
 const STALE_MS = 6000; // no answer for this long: "Reconnecting"
 const MAX_EVENTS = 200;
 const ANNOUNCE_MS = 5000;
-const VIEWS = ['projects', 'machines', 'activity'];
-const FILTERS = ['running', 'attention'];
 const WIDE = '(min-width: 1280px)'; // the activity rail needs this much room
 
 function start() {
   const $ = (id) => document.getElementById(id);
   const root = document.documentElement;
   // state: the last normalized state; seeded/events: newest first; view/filter/machine: the page settings from the address.
-  const app = { state: null, lastOk: 0, events: [], seeded: [], openedAt: 0, view: '', filter: '', machine: '', announce: [], announcedAt: 0, polling: false };
+  const app = { state: null, feed: createFeed(), lastOk: 0, events: [], seeded: [], openedAt: 0, view: '', filter: '', machine: '', announce: [], announcedAt: 0, polling: false };
 
   const fleet = mountFleet($('fleet'));
   const projects = mountProjects($('view-projects'));
@@ -47,8 +45,8 @@ function start() {
 
   function readSettings() {
     const s = readHash(location.hash);
-    app.view = VIEWS.includes(s.view) ? s.view : '';
-    app.filter = FILTERS.includes(s.f) ? s.f : '';
+    app.view = s.view; // readHash gives '' for anything but a known value
+    app.filter = s.f;
     app.machine = s.m;
   }
 
@@ -156,7 +154,7 @@ function start() {
     }
     // Open rows stay open while their job is anywhere in the data, whichever tab shows it.
     settleOpen(new Set(state.machines.flatMap((m) => m.jobs.map((j) => jobKey(m.id, j.id)))), t);
-    root.dataset.mood = mood(state, app.events, ctx.now);
+    root.dataset.mood = mood(state, app.feed.wentOffline, ctx.now);
     flushAnnounce(t);
   }
 
@@ -165,12 +163,11 @@ function start() {
     if (!app.state) {
       app.seeded = seedEvents(next).reverse();
       app.openedAt = Date.now();
-    } else {
-      const fresh = diffSnapshots(app.state, next).reverse();
-      if (fresh.length) {
-        app.events = [...fresh, ...app.events].slice(0, MAX_EVENTS);
-        for (const e of fresh) if (e.type === 'failed' || e.type === 'done') app.announce.push(`${e.label} ${e.type} on ${e.machineName}`);
-      }
+    }
+    const fresh = app.feed.step(next).reverse(); // the first step is only a baseline: no events
+    if (fresh.length) {
+      app.events = [...fresh, ...app.events].slice(0, MAX_EVENTS);
+      for (const e of fresh) if (!e.seeded && (e.type === 'failed' || e.type === 'done')) app.announce.push(`${e.label} ${e.type} on ${e.machineName}`);
     }
     app.state = next;
     app.lastOk = Date.now();

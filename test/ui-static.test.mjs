@@ -5,7 +5,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createServer } from '../src/server.mjs';
 import { demoState } from '../src/demo.mjs';
-import { hashWith } from '../public/url.js';
+import { hashWith, readHash } from '../public/url.js';
+import { h } from '../public/dom.js';
 
 const PUBLIC = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
 const files = readdirSync(PUBLIC);
@@ -26,7 +27,9 @@ test('every public module is served, and every module a module imports is a publ
       assert.match(res.headers.get('content-type'), /^text\/javascript/);
     }
     for (const f of modules) {
-      for (const [, spec] of read(f).matchAll(/(?:import|export)\s[^'"]*?from\s+'(\.[^']+)'/g)) {
+      // static imports and re-exports, both quote styles, bare `import './x.js'`, and `import('./x.js')`
+      for (const m of read(f).matchAll(/(?:import|export)\s*(?:[^'"]*?from\s*)?['"](\.[^'"]+)['"]|import\(\s*['"](\.[^'"]+)['"]\s*\)/g)) {
+        const spec = m[1] ?? m[2];
         assert.match(spec, /^\.\/[\w-]+\.js$/, `${f}: import "${spec}" is not a plain sibling module`);
         assert.ok(modules.includes(spec.slice(2)), `${f} imports ${spec}, which is not in public/`);
       }
@@ -38,7 +41,10 @@ test('every public module is served, and every module a module imports is a publ
 });
 
 test('no HTML is built from strings, and no inline style is written, in public/', () => {
-  const banned = [/\binnerHTML\b/, /\bouterHTML\b/, /\binsertAdjacentHTML\b/, /\bdocument\.write\b/, /setAttribute\(\s*['"]style['"]/];
+  const banned = [
+    /\binnerHTML\b/, /\bouterHTML\b/, /\binsertAdjacentHTML\b/, /\bdocument\.write/, /\bsetHTMLUnsafe\b/, /\bcreateContextualFragment\b/, /\bDOMParser\b/,
+    /\bsrcdoc\b/, /\.cssText\b/, /\beval\(/, /\bnew\s+Function\b/, /setAttribute\(\s*['"]style['"]/,
+  ];
   for (const f of files.filter((x) => /\.(js|html|css)$/.test(x))) {
     const src = read(f);
     for (const re of banned) assert.doesNotMatch(src, re, `${f} uses ${re}`);
@@ -82,7 +88,38 @@ test('every view module is a mount() and no module touches the page at import ti
   for (const f of modules.filter((x) => x !== 'app.js')) assert.doesNotMatch(read(f), /^(?:document|window|location|history)\b/m, `${f} runs against the page at import time`);
 });
 
-test('hashWith keeps the open rows and other parts, and removes a setting with an empty value', () => {
+test('h() never writes an on… or style attribute', () => {
+  globalThis.document = { createElement: (tag) => ({ tag, attrs: {}, setAttribute(k, v) { this.attrs[k] = v; }, append() {} }) };
+  try {
+    assert.equal(h('div', { 'aria-label': 'x', class: 'y', 'data-onclick': 'z' }, 'kid').attrs['aria-label'], 'x');
+    for (const attrs of [{ onclick: 'x()' }, { onError: 'x()' }, { ONLOAD: 'x' }, { style: 'color:red' }]) assert.throws(() => h('img', attrs), /not allowed/, JSON.stringify(attrs));
+  } finally {
+    delete globalThis.document;
+  }
+});
+
+test('hashWith: sets page settings, keeps the rest, an empty value removes, every repeat of a setting goes', () => {
   assert.equal(hashWith('#open=a%2F1&view=compact', { f: 'running' }), '#open=a%2F1&view=compact&f=running');
   assert.equal(hashWith('#open=a%2F1&view=compact', { view: '' }), '#open=a%2F1');
+  assert.equal(hashWith('#view=machines&f=running', { view: 'projects' }), '#view=projects&f=running');
+  assert.equal(hashWith('', { m: 'desktop' }), '#m=desktop');
+  assert.equal(hashWith('#m=desktop', { m: '' }), '');
+  assert.equal(hashWith('#view=projects', {}), '#view=projects');
+  assert.equal(hashWith('#open=x', { open: 'y' }), '#open=x', 'open rows are not a page setting');
+  assert.equal(hashWith('#f=attention&x=1&f=running', { f: 'all' }), '#f=all&x=1', 'one place: the first');
+  assert.equal(hashWith('#f=attention&x=1&f=running', { f: '' }), '#x=1');
+  assert.equal(hashWith('#f&f=a', { f: 'running' }), '#f=running', 'a bare name is an occurrence too');
+});
+
+test('readHash: the first occurrence counts, unknown values and bad machine ids are ignored', () => {
+  assert.deepEqual(readHash(''), { view: '', f: '', m: '' });
+  assert.deepEqual(readHash('#open=x&view=machines&f=running&m=desk-top_1'), { view: 'machines', f: 'running', m: 'desk-top_1' });
+  assert.deepEqual(readHash('#view=activity&f=attention'), { view: 'activity', f: 'attention', m: '' });
+  assert.deepEqual(readHash('#view=nope&f=all&m=%3Cimg%20src%3Dx%3E'), { view: '', f: '', m: '' });
+  assert.deepEqual(readHash('#m=Desk%20Top&view=%E0%A4%A'), { view: '', f: '', m: '' }, 'a bad id, a malformed value');
+  assert.deepEqual(readHash('#m=a&m=b&f=running&f=attention'), { view: '', f: 'running', m: 'a' }, 'the first one, like hashWith');
+  assert.equal(readHash('#m=' + 'a'.repeat(33)).m, '', 'longer than a machine id can be');
+  assert.deepEqual(readHash('#f=bad&f=running'), { view: '', f: '', m: '' }, 'an invalid first value is not replaced by a later one');
+  const written = hashWith('#f=attention&f=running', { f: 'running' });
+  assert.equal(readHash(written).f, 'running', 'what hashWith writes, readHash reads');
 });
