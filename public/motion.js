@@ -87,7 +87,10 @@ const isDigit = (ch) => ch >= '0' && ch <= '9';
 // Two things never roll: the first text (it lands with `data-still` on the element, which the next frame removes), and the seconds
 // digit of an elapsed time ("4m 48s": a digit right before a closing "s" is `data-still` for good, it ticks every second and a roll
 // that long would never rest). Every other digit rolls to its new value.
+// The unit (class `u`, drawn quieter) is what follows the last digit ("%", "s", " GB"); a "." or "/" between digits, and a text
+// without digits (a placeholder dash), keep the colour of the digits.
 const isSecondsDigit = (chars, i) => isDigit(chars[i]) && chars[i + 1] === 's' && i + 2 === chars.length;
+const lastDigit = (chars) => chars.findLastIndex(isDigit);
 
 export function ticker(el) {
   el.classList.toggle('tk', true);
@@ -95,6 +98,11 @@ export function ticker(el) {
   let shape = null; // its characters
   let sr = null;
   return {
+    // Forget the text shown: the next set() lands as a first text (no roll). For a view that is reused for another subject.
+    reset() {
+      current = null;
+      shape = null;
+    },
     set(value) {
       const str = String(value);
       if (str === current) return;
@@ -116,10 +124,11 @@ export function ticker(el) {
         setText(sr, str);
       } else {
         sr = h('span', { class: 'sr-only', text: str });
+        const unitFrom = lastDigit(chars) + 1; // 0 when there is no digit: no unit then
         el.replaceChildren(
           sr,
           ...chars.map((ch, i) => {
-            if (!isDigit(ch)) return h('span', { text: ch, 'aria-hidden': 'true' });
+            if (!isDigit(ch)) return h('span', { class: unitFrom && i >= unitFrom ? 'u' : '', text: ch, 'aria-hidden': 'true' });
             const strip = h('span', { class: 's' }, ...DIGITS.map((n) => h('span', { text: n })));
             strip.style.setProperty('--d', ch);
             return h('span', { class: 'd', 'aria-hidden': 'true', 'data-still': isSecondsDigit(chars, i) ? '' : null }, strip);

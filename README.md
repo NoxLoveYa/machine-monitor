@@ -393,11 +393,11 @@ One floating window over a light-beam background. From the top: the **command ba
 
   | Key | Does |
   |---|---|
-  | `↑` `↓` | Move the selection in the list |
+  | `↑` `↓` | Move the selection in the list (from the list or the search field; inside the details or a log they scroll) |
   | `1` `2` `3` | Select the first row of Projects, Machines, Recently finished |
   | letters | Start typing in the search field |
   | `Enter` | Show the details (small screen) |
-  | `Esc` | Close the palette; else close the details (small screen); else clear the search and filter |
+  | `Esc` | Close the palette; else close the details (small screen); else clear the search and filter; else, with the focus inside the details (or a log), return it to the list |
   | `/` | Open the palette |
   | `?` | Open the palette with the shortcuts |
   | `Ctrl+K` / `⌘K` | Open or close the palette (also in a text field) |

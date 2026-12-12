@@ -10,11 +10,16 @@ afterEach(() => dom?.restore());
 let LINE = 20; // the height of a line; a test raises it to reflow (wrapped lines get taller)
 const VIEW = 100; // five lines
 let observers = [];
+let deferScroll = false;
+let queued = [];
 // A log box with the scroll metrics of a browser: the height is the lines, scrollTop is clamped to the end, and a change of it
-// fires `scroll` (also when the page sets it). A ResizeObserver stand-in lets a test fire the box's resize.
-function box() {
+// fires `scroll` (also when the page sets it; with `defer` a frame later, when the test calls frame()). A ResizeObserver stand-in
+// lets a test fire the box's resize.
+function box({ defer = false } = {}) {
   LINE = 20;
   observers = [];
+  deferScroll = defer;
+  queued = [];
   dom = installDom();
   const saved = Object.getOwnPropertyDescriptor(globalThis, 'ResizeObserver');
   globalThis.ResizeObserver = class { constructor(fn) { observers.push(fn); } observe() {} disconnect() {} };
@@ -35,13 +40,15 @@ function box() {
         const next = Math.max(0, Math.min(v, el.scrollHeight - el.clientHeight));
         if (next === top) return;
         top = next;
-        el.dispatch('scroll');
+        if (deferScroll) queued.push(() => el.dispatch('scroll')); // a browser fires the event of a script's scroll a frame later
+        else el.dispatch('scroll');
       },
     },
   });
   return el;
 }
 const resize = () => observers.forEach((fn) => fn());
+const frame = () => { while (queued.length) queued.shift()(); };
 // The text of the first line the view shows.
 const firstVisible = (el) => el.children[Math.floor(el.scrollTop / LINE)].textContent;
 const lines = (n, from = 0) => Array.from({ length: n }, (_, i) => `line ${from + i}`);
@@ -84,6 +91,41 @@ test('a reflow (taller lines, as after a resize) does not end the follow: the ne
   assert.equal(el.scrollTop, el.scrollHeight - el.clientHeight);
   syncLog(el, lines(14));
   assert.equal(el.scrollTop, el.scrollHeight - el.clientHeight, 'and the one after');
+});
+
+test('the scroll event of the page\'s own pin arrives a frame later: a reflow in between does not end the follow', () => {
+  const el = box({ defer: true });
+  syncLog(el, lines(12));
+  assert.equal(el.scrollTop, 12 * LINE - VIEW);
+  LINE = 40; // a font swap or a letter-spacing change reflows before the event comes
+  frame(); // the late event: the box is 240px from its new end, but it is where the page put it
+  assert.equal(el.scrollTop, el.scrollHeight - el.clientHeight, 'the event re-pins');
+  frame();
+  syncLog(el, lines(13));
+  assert.equal(el.scrollTop, el.scrollHeight - el.clientHeight, 'the next sync still follows');
+  syncLog(el, lines(14));
+  assert.equal(el.scrollTop, el.scrollHeight - el.clientHeight);
+});
+
+test('a reflow that also moves the box (scroll anchoring keeps the lines in view) does not end the follow either', () => {
+  const el = box({ defer: true });
+  syncLog(el, lines(12));
+  LINE = 40;
+  el.scrollTop += 200; // the browser's anchoring shifts the box down with the lines above the view
+  frame();
+  assert.equal(el.scrollTop, el.scrollHeight - el.clientHeight);
+  syncLog(el, lines(13));
+  assert.equal(el.scrollTop, el.scrollHeight - el.clientHeight);
+});
+
+test('a reader who scrolls up while the page\'s pin event is pending is left alone', () => {
+  const el = box({ defer: true });
+  syncLog(el, lines(12));
+  frame();
+  el.scrollTop = 20; // the reader's own scroll: not where the page put the box
+  frame();
+  syncLog(el, lines(13));
+  assert.equal(el.scrollTop, 20);
 });
 
 test('a resize of the box re-pins a following box to its end, and leaves a reader who scrolled up alone', () => {

@@ -83,3 +83,47 @@ test('ticker: the seconds digit of an elapsed time swaps without rolling (data-s
   tk.set('47%');
   assert.deepEqual(stills(), [false, false]);
 });
+
+test('ticker: only what follows the last digit is the unit (class u); a "." or "/" between digits and a text without digits are not', () => {
+  dom = installDom();
+  const el = dom.document.createElement('span');
+  const tk = ticker(el);
+  const units = () => el.children.filter((c) => !c.classes.has('sr-only')).map((c) => c.classes.has('u'));
+  tk.set('58%');
+  assert.deepEqual(units(), [false, false, true]);
+  tk.set('3.8 GB');
+  assert.deepEqual(el.children.filter((c) => c.classes.has('u')).map((c) => c.textContent).join(''), ' GB', 'the unit only; the "." is part of the number');
+  tk.set('2/3');
+  assert.deepEqual(units(), [false, false, false], 'a "/" is not a unit');
+  tk.set('4m 48s');
+  assert.deepEqual(el.children.filter((c) => c.classes.has('u')).map((c) => c.textContent), ['s']);
+  tk.set('�');
+  assert.deepEqual(units(), [false], 'a placeholder keeps the colour of the digits');
+});
+
+test('ticker: reset() makes the next text a first one: rebuilt and still (no roll from the old text to the new)', () => {
+  dom = installDom();
+  const frames = [];
+  const saved = globalThis.requestAnimationFrame;
+  globalThis.requestAnimationFrame = (fn) => frames.push(fn);
+  try {
+    const el = dom.document.createElement('span');
+    const tk = ticker(el);
+    tk.set('58%');
+    frames.shift()();
+    const first = el.querySelectorAll('.s');
+    tk.set('59%');
+    assert.equal('still' in el.dataset, false, 'without a reset it rolls');
+    assert.deepEqual(el.querySelectorAll('.s'), first);
+    tk.reset();
+    tk.set('12%');
+    assert.equal('still' in el.dataset, true, 'after a reset the text lands still');
+    assert.notDeepEqual(el.querySelectorAll('.s'), first, 'on new strips');
+    assert.deepEqual(strips(el), ['1', '2']);
+    frames.shift()();
+    assert.equal('still' in el.dataset, false);
+  } finally {
+    if (saved) globalThis.requestAnimationFrame = saved;
+    else delete globalThis.requestAnimationFrame;
+  }
+});

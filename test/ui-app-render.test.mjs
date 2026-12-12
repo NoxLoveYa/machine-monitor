@@ -201,6 +201,23 @@ test('arrow keys with the focus in the detail pane or a log scroll it: the selec
   assert.equal(p.hash(), '#sel=job%3Aa%2Fj4');
 });
 
+test('Esc with the focus in the detail pane (a log, a link) returns it to the list; with the focus in the list it is left alone', async () => {
+  const p = await boot();
+  p.row('job:a/j1', 'running').click();
+  const log = dom.document.createElement('div');
+  log.attrs.tabindex = '0';
+  p.els.detail.append(log);
+  log.focus();
+  assert.equal(dom.document.activeElement, log);
+  const e = p.press('Escape', { target: log });
+  assert.equal(dom.document.activeElement, p.els.list, 'the focus is back on the list');
+  assert.equal(e.defaultPrevented, true);
+  assert.equal(p.hash(), '#sel=job%3Aa%2Fj1', 'and the selection is the same');
+  const again = p.press('Escape', { target: p.els.list });
+  assert.equal(again.defaultPrevented, false, 'nothing to do from the list');
+  assert.equal(dom.document.activeElement, p.els.list);
+});
+
 test('typing "job" from the list: no letter is a shortcut, so the first one reaches the search field', async () => {
   const p = await boot();
   p.els.list.focus();

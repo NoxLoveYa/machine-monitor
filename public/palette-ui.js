@@ -10,10 +10,10 @@ const SHORTCUTS = [
   [[MAC ? '⌘K' : 'Ctrl K', '/'], 'Open this palette'],
   [['?'], 'Show these shortcuts'],
   [['1', '2', '3'], 'Jump to Projects, Machines, Recently finished (in the search field a digit is text)'],
-  [['↑', '↓'], 'Move the selection in the list'],
+  [['↑', '↓'], 'Move the selection in the list (from the list or the search field; inside the details they scroll)'],
   [['A letter'], 'Type to filter the list'],
   [['Enter'], 'Show the details (small screens)'],
-  [['Esc'], 'Close the palette, else clear the search'],
+  [['Esc'], 'Close the palette, else clear the search; inside the details, back to the list'],
 ];
 
 const kbd = (text) => h('span', { class: 'kbd', text });

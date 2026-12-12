@@ -57,29 +57,31 @@ code { font-size: inherit; }
 
 /* rolling digits: a digit cell holds the ten glyphs 0-9 stacked in one grid cell; only the one at --d is opaque. A change is a cross-fade with a short
    vertical slide (the old glyph leaves upwards or downwards, the new one arrives from the other side), so mid-change there are never two cut glyphs and
-   the digits in between are never seen. The units (every character that is not a digit) are quieter than the digits. The first write of a ticker and the
-   seconds digit of an elapsed time (data-still) land without it. Without abs() (an old browser) every glyph stays opaque and in place: the number is
-   still right, it only stops being animated. */
+   the digits in between are never seen. The unit (class u: what follows the last digit, "%" or "GB") is quieter than the digits. The first write of a
+   ticker and the seconds digit of an elapsed time (data-still) land without it. The distance of a glyph to the shown digit is |i - d|, written
+   max(k, -k) because abs() is newer (Chromium 138) than clamp() and a declaration the browser does not know is dropped, which would leave every glyph
+   opaque. A glyph three or more places away does not move (it is invisible, so there is nothing to slide). */
 .tk { display: inline-flex !important; align-items: flex-start; height: 1.12em; line-height: 1.12em; overflow: hidden; vertical-align: -.16em; white-space: pre; font-variant-numeric: tabular-nums; }
 .tk[hidden] { display: none !important; }
 .tk > span { display: inline-block; height: 1.12em; }
-.tk > span:not(.d, .sr-only) { color: var(--text-3); font-weight: var(--w-med); }
+.tk > .u { color: var(--text-3); font-weight: var(--w-med); }
 .tk .d { overflow: hidden; }
 .tk .s { display: grid; }
-.tk .s > span { grid-area: 1 / 1; height: 1.12em; opacity: clamp(0, 1 - abs(var(--i, 0) - var(--d, 0)), 1); transform: translateY(clamp(-.3em, calc((var(--i, 0) - var(--d, 0)) * .3em), .3em));
+.tk .s > span { --k: calc(var(--i, 0) - var(--d, 0)); grid-area: 1 / 1; height: 1.12em; opacity: clamp(0, 1 - max(var(--k), var(--k) * -1), 1);
+  transform: translateY(calc(clamp(-1, var(--k), 1) * .3em * clamp(0, 3 - max(var(--k), var(--k) * -1), 1)));
   transition: opacity .35s var(--ease-out), transform .35s var(--ease-out); }
 .tk .s > span:nth-child(2) { --i: 1; } .tk .s > span:nth-child(3) { --i: 2; } .tk .s > span:nth-child(4) { --i: 3; } .tk .s > span:nth-child(5) { --i: 4; } .tk .s > span:nth-child(6) { --i: 5; }
 .tk .s > span:nth-child(7) { --i: 6; } .tk .s > span:nth-child(8) { --i: 7; } .tk .s > span:nth-child(9) { --i: 8; } .tk .s > span:nth-child(10) { --i: 9; }
 .tk[data-still] .s > span, .tk .d[data-still] .s > span { transition: none; }
 
-kbd, .kbd { font: var(--w-med) var(--fs-0)/1 var(--font); min-width: 20px; height: 20px; padding: 0 5px; display: inline-grid; place-items: center; border-radius: 5px; color: var(--text-2);
+kbd, .kbd { font: var(--w-med) var(--fs-0)/1 var(--font); min-width: 20px; height: 20px; padding: 0 5px; display: inline-grid; place-items: center; border-radius: 5px; color: var(--text);
   background: linear-gradient(180deg, rgb(255 255 255 / .12), rgb(255 255 255 / .05));
   box-shadow: inset 0 1px 0 rgb(255 255 255 / .16), inset 0 -1px 0 rgb(0 0 0 / .4), 0 0 0 1px rgb(255 255 255 / .07), 0 1px 2px rgb(0 0 0 / .5); }
 
 /* cursor spotlight: a glow inside (::after) and on the border (::before), opacity only; the position comes from --mx / --my */
 .spot { position: relative; isolation: isolate; }
 .spot::after { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; z-index: -1; opacity: 0; transition: opacity .4s;
-  background: radial-gradient(480px circle at var(--mx, 50%) var(--my, 50%), rgb(var(--spot-rgb) / .075), transparent 45%); }
+  background: radial-gradient(480px circle at var(--mx, 50%) var(--my, 50%), rgb(var(--spot-rgb) / .04), transparent 45%); } /* quiet: it lies on the text of a card or a tile, whose --text-3 holds 4.5:1 under it (ui-static.test.mjs) */
 .spot::before { content: ""; position: absolute; inset: 0; border-radius: inherit; padding: 1px; pointer-events: none; opacity: 0; transition: opacity .4s; z-index: 2;
   background: radial-gradient(260px circle at var(--mx, 50%) var(--my, 50%), rgb(var(--spot-rgb) / .5), transparent 70%);
   -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask-composite: exclude; }
@@ -210,7 +212,7 @@ html[data-stale] .bar[data-running] > i::after, html[data-stale] .fx { animation
 }
 /* the selection: a lit glass strip with a bar in the colour of the row's state; it slides to the chosen row */
 .hl { position: absolute; left: 10px; right: 10px; top: 0; height: 56px; border-radius: 10px; pointer-events: none; opacity: 0;
-  background: linear-gradient(90deg, rgb(255 255 255 / .1), rgb(255 255 255 / .05));
+  background: linear-gradient(90deg, rgb(255 255 255 / .07), rgb(255 255 255 / .05));
   box-shadow: inset 0 1px 0 rgb(255 255 255 / .08), inset 0 0 0 1px rgb(255 255 255 / .06), 0 1px 2px rgb(0 0 0 / .4); transition: transform .32s cubic-bezier(.2, .9, .25, 1), opacity .2s; }
 .hl::before { content: ""; position: absolute; left: 0; top: 15px; bottom: 15px; width: 2px; border-radius: 2px; background: var(--c, var(--accent)); box-shadow: 0 0 10px var(--c, var(--accent)); }
 .list:focus-visible .hl { box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, .35); }
@@ -230,6 +232,7 @@ html[data-stale] .bar[data-running] > i::after, html[data-stale] .fx { animation
 .row[data-dim] .t { color: var(--text-2); } .row[data-dim] .ico { --c: var(--gray); }
 .row:hover { background: rgba(255, 255, 255, .04); }
 .row:active { background: rgb(255 255 255 / .06); }
+.row[aria-selected="true"]:hover, .row[aria-selected="true"]:active { background: none; } /* the selection strip is already the light under the row; a second film would pass the contrast the test checks */
 .jl .li { margin: 0 -12px; }
 .jl button.row { width: 100%; text-align: left; margin: 0; } /* a job in a detail pane is a button inside a list item */
 .dv h2:focus { outline: none; } /* the title takes the focus after a choice made in the pane; it is not a control */
@@ -257,7 +260,7 @@ html[data-stale] .bar[data-running] > i::after, html[data-stale] .fx { animation
 .big { font: var(--w-heavy) var(--fs-8)/var(--lh-8) var(--font); letter-spacing: var(--ls-big); }
 .big .s > span { background: linear-gradient(180deg, #fff 35%, #c3c3cf); -webkit-background-clip: text; background-clip: text; color: transparent; }
 .big[data-tone] .s > span { background: linear-gradient(180deg, color-mix(in oklab, var(--c), #fff 45%), var(--c)); -webkit-background-clip: text; background-clip: text; }
-.big.tk > span:not(.d, .sr-only), .tiles.gauges .tv .tk > span:not(.d, .sr-only) { height: auto; align-self: flex-end; font-size: .55em; line-height: 1; padding-bottom: .26em; letter-spacing: 0; }
+.big.tk > .u, .tiles.gauges .tv .tk > .u { height: auto; align-self: flex-end; font-size: .55em; line-height: 1; padding-bottom: .26em; letter-spacing: 0; }
 .hero .side { min-width: 0; flex: 1 1 280px; }
 .hero .l1 { font-size: var(--fs-3); line-height: var(--lh-3); font-weight: var(--w-text); color: var(--text-2); overflow-wrap: anywhere; text-wrap: pretty; }
 .hero .l1 b { color: var(--text); font-weight: var(--w-med); }
@@ -269,7 +272,7 @@ html[data-stale] .bar[data-running] > i::after, html[data-stale] .fx { animation
 .bar.xl[hidden] + .tiles { margin-top: 24px; }
 /* a tile is a key cap: a lit top edge, a hairline ring, a soft shadow under it */
 .tile { display: flex; flex-direction: column; padding: 14px 16px 16px; border-radius: 12px; min-width: 0;
-  background: linear-gradient(180deg, rgba(255, 255, 255, .045), rgba(255, 255, 255, .015));
+  background: linear-gradient(180deg, rgba(255, 255, 255, .03), rgba(255, 255, 255, .012));
   box-shadow: inset 0 1px 0 rgb(255 255 255 / .06), inset 0 0 0 1px rgb(255 255 255 / .06), 0 8px 24px -12px rgb(0 0 0 / .6); }
 .tile .tl { font: var(--w-med) var(--fs-0)/var(--lh-1) var(--font); text-transform: uppercase; letter-spacing: var(--ls-label); color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tile .tv { font: var(--w-bold) 26px/32px var(--font); letter-spacing: var(--ls-display); margin-top: 6px; white-space: nowrap; }
@@ -432,7 +435,7 @@ html[data-hidden] *, html[data-hidden] *::before, html[data-hidden] *::after { a
   .foot .hide-s, .foot .r button.hide-s { display: none; } .foot #openBtn { display: inline-flex; } .win[data-detail] .foot #openBtn { visibility: hidden; }
   /* the counters scroll sideways: the edge that has more is faded (view-glance.js sets data-more-l / data-more-r) */
   .glance { display: flex; overflow-x: auto; scrollbar-width: none; scroll-snap-type: x proximity; overscroll-behavior-x: contain; }
-  .chip { flex: 0 0 auto; width: 168px; padding: 20px 16px 0; scroll-snap-align: start; } .chip b { font-size: var(--fs-5); line-height: var(--lh-5); }
+  .chip { flex: 0 0 auto; width: auto; min-width: 168px; max-width: 240px; padding: 20px 16px 0; scroll-snap-align: start; } .chip b { font-size: var(--fs-5); line-height: var(--lh-5); }
   .glance[data-more-r] { -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 44px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 44px), transparent); }
   .glance[data-more-l] { -webkit-mask-image: linear-gradient(270deg, #000 calc(100% - 44px), transparent); mask-image: linear-gradient(270deg, #000 calc(100% - 44px), transparent); }
   .glance[data-more-l][data-more-r] { -webkit-mask-image: linear-gradient(90deg, transparent, #000 44px, #000 calc(100% - 44px), transparent); mask-image: linear-gradient(90deg, transparent, #000 44px, #000 calc(100% - 44px), transparent); }
@@ -450,8 +453,14 @@ html[data-hidden] *, html[data-hidden] *::before, html[data-hidden] *::after { a
   .bar, .bar > i, .ico, .pill, .dot, .led { forced-color-adjust: none; }
   /* the metallic digits are a text-clipped gradient: in forced colors they are plain text in the system colour */
   .big .s > span, .big[data-tone] .s > span { background: none; -webkit-background-clip: border-box; background-clip: border-box; color: CanvasText; forced-color-adjust: auto; }
-  .tk > span:not(.d, .sr-only) { color: CanvasText; }
+  .tk > .u { color: CanvasText; }
   .bar.xl > i::before { display: none; }
   .palette .pal { border: 1px solid CanvasText; background: Canvas; }
   .opt[aria-selected="true"], .hl { outline: 2px solid Highlight; }
+  /* the hairlines and ring outlines are box-shadows, which forced colors removes: the dividers and the boxes become borders */
+  .cmd, .glance, .strip, .pal .in, .back { border-bottom: 1px solid CanvasText; }
+  .list { border-right: 1px solid CanvasText; }
+  .foot, .pal .foot { border-top: 1px solid CanvasText; }
+  .kv > *, .items .item, .ev { border-bottom: 1px solid GrayText; }
+  .tile, .mcard, .log, .code, .cmdline, .messages li, .banner { border: 1px solid CanvasText; }
 }

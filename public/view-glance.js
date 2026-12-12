@@ -66,7 +66,7 @@ export function mount(root, host) {
       chips.fleet.target = targets.fleet;
       for (const chip of Object.values(chips)) {
         setAttr(chip.el, 'aria-disabled', chip.target ? null : 'true');
-        setAttr(chip.el, 'title', chip.small.textContent); // a long label is clipped to two lines; the tooltip has all of it
+        setAttr(chip.el, 'title', chip.small.textContent); // a long label is clipped to one line (on a phone the counter widens to 240px first); the tooltip has all of it
       }
       hints();
     },

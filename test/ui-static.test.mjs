@@ -186,7 +186,7 @@ test('style.css: text on the window glass and on a tile reaches 4.5:1 even over 
 
   // The light that falls on the window from above (.win::after: a radial spill, --spill) and the palette's own: the colour of each mood
   // is lightened where it is brightest, at the top centre. The command bar sits there, so its text is checked on the glass plus the
-  // strongest spill; the counters are further down (the spill is 25% there at most) and also carry the hover film.
+  // strongest spill; the counters are further down (the spill and the hover film are worked out per point from the geometry below) and also carry the hover film.
   const spills = [...css.matchAll(/--spill:\s*rgba\((\d+),\s*(\d+),\s*(\d+),\s*([\d.]+)\)/g)].map((m) => ({ rgb: [m[1], m[2], m[3]].map(Number), alpha: Number(m[4]) }));
   assert.equal(spills.length, 3, 'a spill for the default mood, warn and bad');
   assert.match(css, /\.win::after\s*\{[^}]*radial-gradient\(50% 100% at 50% 0%,\s*var\(--spill\),\s*transparent 72%\)/, 'the window spill is the --spill radial of 230px');
@@ -194,8 +194,41 @@ test('style.css: text on the window glass and on a tile reaches 4.5:1 even over 
   assert.match(css, /\.pal::after\s*\{[^}]*radial-gradient\(50% 100% at 50% 0%,\s*var\(--spill\),\s*transparent 72%\)/, 'the palette spill is the same --spill');
   const palHeight = Number(/\.pal::after\s*\{[^}]*height:\s*(\d+)px/.exec(css)[1]);
   assert.ok(palHeight * 0.72 < 70, 'the palette spill has faded out before the first option (the search row is about 62px)');
-  const hover = /\.chip:hover\s*\{[^}]*radial-gradient\([^)]*rgb\(255 255 255 \/ ([\d.]+)\)/.exec(css);
-  assert.ok(hover, 'a counter lights up on hover with a white radial film');
+  // How much of the spill reaches a point of the window: the radial gradient is an ellipse (half the window wide, `spill height` tall)
+  // that fades to nothing at 72%, so the alpha there is the spill's times (1 - distance / .72). `dx`: the distance from the centre line.
+  const px = (re, what) => {
+    const m = re.exec(css);
+    assert.ok(m, what);
+    return Number(m[1]);
+  };
+  const winWidth = px(/\.win\s*\{[^}]*width:\s*min\((\d+)px/, 'the window width');
+  const spillHeight = px(/\.win::after\s*\{[^}]*height:\s*(\d+)px/, 'the spill height');
+  const cmdHeight = px(/\.cmd\s*\{[^}]*height:\s*(\d+)px/, 'the command bar height');
+  const glanceHeight = px(/\.glance\s*\{[^}]*height:\s*(\d+)px/, 'the counters height');
+  const chipTop = px(/\.chip\s*\{[^}]*padding:\s*(\d+)px/, 'the counter padding');
+  const listWidth = px(/grid-template-columns:\s*minmax\(\d+px,\s*(\d+)px\)\s*minmax\(0,\s*1fr\)/, 'the list column');
+  const listTop = px(/\.list\s*\{[^}]*padding:\s*(\d+)px/, 'the list padding');
+  const spillAt = (dx, y) => Math.max(0, 1 - Math.hypot(dx / (winWidth / 2), y / spillHeight) / 0.72);
+  // The counters: the text is in the content box of a chip (a quarter of the window wide; the number is 24px tall, the label inside
+  // that). The hover film is a radial from the chip's top centre. Every point of that box is a worst case of its own: the spill is
+  // strongest near the centre line of the window, the hover film near the centre of the chip, so both are evaluated per point.
+  const chipPadX = px(/\.chip\s*\{[^}]*padding:\s*\d+px (\d+)px/, 'the counter side padding');
+  const hoverRadial = /\.chip:hover\s*\{[^}]*radial-gradient\((\d+)% (\d+)% at 50% 0%,\s*rgb\(255 255 255 \/ ([\d.]+)\),\s*transparent (\d+)%\)/.exec(css);
+  assert.ok(hoverRadial, 'a counter lights up on hover with a white radial film from its top centre');
+  const [hoverRx, hoverRy, hoverAlpha, hoverEnd] = hoverRadial.slice(1).map(Number);
+  const chipWidth = winWidth / 4;
+  const counterPoints = [];
+  for (let chip = 0; chip < 4; chip++) {
+    for (let x = chipPadX; x <= chipWidth - chipPadX; x += 6) {
+      for (let y = chipTop; y <= chipTop + 24; y += 4) {
+        const hover = hoverAlpha * Math.max(0, 1 - Math.hypot((x - chipWidth / 2) / ((hoverRx / 100) * chipWidth), y / ((hoverRy / 100) * glanceHeight)) / (hoverEnd / 100));
+        counterPoints.push({ spill: spillAt(Math.abs(chip * chipWidth + x - winWidth / 2), cmdHeight + y), hover });
+      }
+    }
+  }
+  // the rows of the list: the first row's text, at the list's edge nearest the centre line
+  const rowSpill = spillAt(winWidth / 2 - listWidth, cmdHeight + glanceHeight + listTop);
+  assert.ok(Math.max(...counterPoints.map((p) => p.spill)) > 0.3 && rowSpill < 0.3, 'the geometry reads sensibly: the counters are well inside the spill, the list is at its edge');
   const optFilm = /\.opt\[aria-selected="true"\]\s*\{[^}]*linear-gradient\(90deg,\s*rgb\(255 255 255 \/ ([\d.]+)\),\s*rgb\(255 255 255 \/ [\d.]+\)\)/.exec(css);
   assert.ok(optFilm, 'the selected palette option is a white film');
   const palette = /\.pal\s*\{[^}]*background:\s*rgb\((\d+) (\d+) (\d+) \/ ([\d.]+)\)/.exec(css);
@@ -211,13 +244,61 @@ test('style.css: text on the window glass and on a tile reaches 4.5:1 even over 
     const glass = over(beam, rgb, alpha);
     for (const s of spills) {
       check(`the command bar glass under the spill ${s.rgb}/${s.alpha}`, over(glass, s.rgb, s.alpha));
-      check(`a hovered counter under the spill ${s.rgb}/${s.alpha}`, over(over(glass, s.rgb, s.alpha * 0.25), [255, 255, 255], Number(hover[1])));
+      for (const p of counterPoints) check(`a hovered counter under the spill ${s.rgb}/${s.alpha}`, over(over(glass, s.rgb, s.alpha * p.spill), [255, 255, 255], p.hover));
     }
   }
   const palette0 = over(beam, palRgb, palAlpha);
   check('the palette', palette0);
   check('the selected palette option', over(palette0, [255, 255, 255], Number(optFilm[1])));
   for (const s of spills) check(`the palette search row under the spill ${s.rgb}/${s.alpha}`, over(palette0, s.rgb, s.alpha));
+
+  // The surfaces a pointer or the selection lights: each is a white film over the glass (and over the film below it), with the spill that
+  // reaches it. Every text colour holds 4.5:1 on each, the hottest beam behind.
+  const white = [255, 255, 255];
+  const films = (re, what) => {
+    const m = re.exec(css);
+    assert.ok(m, what);
+    return Math.max(...m.slice(1).map(Number));
+  };
+  const selection = films(/\.hl\s*\{[^}]*linear-gradient\(90deg,\s*rgb\(255 255 255 \/ ([\d.]+)\),\s*rgb\(255 255 255 \/ ([\d.]+)\)\)/, 'the selection strip is a white film');
+  const rowHover = films(/\.row:hover\s*\{\s*background:\s*rgba\(255,\s*255,\s*255,\s*([\d.]+)\)/, 'a hovered row is a white film');
+  const rowActive = films(/\.row:active\s*\{\s*background:\s*rgb\(255 255 255 \/ ([\d.]+)\)/, 'a pressed row is a white film');
+  assert.match(css, /\.row\[aria-selected="true"\]:hover, \.row\[aria-selected="true"\]:active\s*\{\s*background:\s*none;/, 'the selected row takes no second film on hover or press');
+  assert.match(css, /--spot-rgb:\s*255 255 255;/, 'the spotlight is white');
+  const spotAlpha = (selector) => films(new RegExp(`${selector}::after\\s*\\{[^}]*rgb\\(var\\(--spot-rgb\\) / ([\\d.]+)\\)`), `${selector}'s spotlight`);
+  const spot = spotAlpha('(?:^|\\n)\\.spot'); // one spotlight for every .spot (a tile, a machine card)
+  const kbdTop = films(/(?:^|\n)kbd, \.kbd\s*\{[^}]*linear-gradient\(180deg,\s*rgb\(255 255 255 \/ ([\d.]+)\),\s*rgb\(255 255 255 \/ ([\d.]+)\)\)/, 'a key cap is a white film');
+  assert.match(css, /(?:^|\n)kbd, \.kbd\s*\{[^}]*;\s*color:\s*var\(--text\);/, 'a key cap glyph is --text (the brightest), as the film under it is the lightest surface of the page');
+  const kbtnHover = films(/\.kbtn:hover\s*\{\s*background:\s*rgb\(255 255 255 \/ ([\d.]+)\)/, 'a hovered key button is a white film');
+  const footFilm = films(/(?:^|\n)\.foot\s*\{[^}]*background:\s*rgba\(255,\s*255,\s*255,\s*([\d.]+)\)/, 'the footer is a white film');
+  const footButton = films(/\.foot \.r button:hover\s*\{\s*background:\s*rgba\(255,\s*255,\s*255,\s*([\d.]+)\)/, 'a hovered footer button is a white film');
+  const palFilm = films(/\.pal \.foot\s*\{[^}]*background:\s*rgba\(255,\s*255,\s*255,\s*([\d.]+)\)/, 'the palette footer is a white film');
+  const glyph = (what, surface) => assert.ok(contrast(token('text'), hex(surface)) >= 4.5, `a key cap glyph (--text) on ${what} ${hex(surface)}`);
+  for (const { rgb, alpha } of stops) {
+    const g = over(beam, rgb, alpha);
+    for (const s of spills) {
+      const rowGlass = over(g, s.rgb, s.alpha * rowSpill);
+      check('a selected row', over(rowGlass, white, selection));
+      check('a hovered row', over(rowGlass, white, rowHover));
+      check('a pressed row', over(rowGlass, white, rowActive));
+      const bar = over(g, s.rgb, s.alpha); // the command bar: under the whole spill
+      glyph('a key cap on a hovered key button', over(over(bar, white, kbtnHover), white, kbdTop));
+      glyph('a key cap on the command bar', over(bar, white, kbdTop));
+    }
+    check('a tile under the spotlight', over(over(g, white, films(/\.tile\s*\{[^}]*linear-gradient\(180deg,\s*rgba\(255,\s*255,\s*255,\s*([\d.]+)\),\s*rgba\(255,\s*255,\s*255,\s*([\d.]+)\)\)/, 'the tile film')), white, spot));
+    for (const [what, a] of Object.entries(cardAlpha)) check(`${what} under the spotlight`, over(over(g, white, a), white, spot));
+    glyph('the footer', over(over(g, white, footFilm), white, kbdTop));
+    glyph('a hovered footer button', over(over(over(g, white, footFilm), white, footButton), white, kbdTop));
+  }
+  glyph('the palette footer', over(over(palette0, white, palFilm), white, kbdTop));
+  glyph('the palette help', over(palette0, white, kbdTop));
+});
+
+test('style.css: nothing the oldest supported Chromium drops: no abs() (a declaration the browser does not know is ignored, here the digit fade)', () => {
+  const css = read('style.css').replace(/\/\*[\s\S]*?\*\//g, '');
+  assert.doesNotMatch(css, /\babs\(/);
+  assert.match(css, /\.tk \.s > span \{[^}]*opacity:\s*clamp\(0, 1 - max\(var\(--k\), var\(--k\) \* -1\), 1\)/, 'the distance of a glyph to the shown digit is max(k, -k)');
+  assert.match(css, /\.tk > \.u \{[^}]*color:\s*var\(--text-3\)/, 'only the unit after the last digit is quiet');
 });
 
 test('index.html: the search field is the combobox of the list (its active row is announced while the focus stays in the field)', () => {
@@ -241,13 +322,21 @@ test('style.css: rows and tiles that are not live are dimmed by colour, never by
 
 test('style.css: the only endless animation is the sheen of a running big bar; the window ring is static; forced colors and reduced motion end the effects', () => {
   const css = read('style.css');
-  const endless = [...css.matchAll(/([^{}]+)\{([^{}]*animation:[^{}]*\binfinite\b[^{}]*)\}/g)].map((m) => m[1].trim());
+  const endless = [...css.matchAll(/([^{}]+)\{([^{}]*(?:animation:[^{}]*\binfinite\b|animation-iteration-count:\s*infinite\b)[^{}]*)\}/g)].map((m) => m[1].trim());
   assert.deepEqual(endless, ['.bar.xl[data-running] > i::after'], 'motion means an event: nothing else loops forever');
   assert.doesNotMatch(css, /@keyframes spin|\.gb::before/, 'the window ring does not turn');
   assert.match(css, /\.conn\[data-state="live"\] \.dot::after\s*\{[^}]*animation: ping 2s var\(--ease-out\) 3;/, 'the live ping beats three times');
   const forced = /@media \(forced-colors: active\)\s*\{([\s\S]*)$/.exec(css)[1];
   assert.match(forced, /\.big \.s > span[^{]*\{[^}]*background: none;[^}]*background-clip: border-box;[^}]*color: CanvasText/, 'the metallic digits are plain text in forced colors');
   assert.match(forced, /\.win::before, \.win::after, \.pal::before, \.pal::after \{ display: none; \}|\.win::before, \.win::after, \.pal::before, \.pal::after/, 'the light lines are off in forced colors');
+  // the hairlines are inset box-shadows, which forced colors removes: every divider is back as a border
+  for (const re of [
+    /\.cmd, \.glance, \.strip, \.pal \.in, \.back \{ border-bottom: 1px solid CanvasText; \}/,
+    /\.list \{ border-right: 1px solid CanvasText; \}/,
+    /\.foot, \.pal \.foot \{ border-top: 1px solid CanvasText; \}/,
+    /\.kv > \*, \.items \.item, \.ev \{ border-bottom: 1px solid GrayText; \}/,
+    /\.tile, \.mcard, \.log, \.code, \.cmdline, \.messages li, \.banner \{ border: 1px solid CanvasText; \}/,
+  ]) assert.match(forced, re);
   const reduced = /@media \(prefers-reduced-motion: reduce\)\s*\{([\s\S]*?)\n\}/.exec(css)[1];
   assert.match(reduced, /\.bar\[data-running\] > i::after/, 'reduced motion ends the sheen');
   for (const [, selector, body] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {

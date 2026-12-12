@@ -1,7 +1,8 @@
 // The detail pane of a job: the title, where it runs, the percentage and bar (only when the collector knows a total; otherwise one
 // calm sentence, because the elapsed time is in its tile), four metric cells, the log tail, the facts the collector listed, its
 // sections and history. Built once per selected job, then updated in place every second: only text and values that changed are
-// written, so a selection inside the log or a fact survives. The job id and machine id never change for one view.
+// written, so a selection inside the log or a fact survives. A view is made per selection; should one be handed another job, its
+// big number starts afresh.
 
 import { h, setData, setText, setVar, setHidden, syncList } from './dom.js';
 import { agoShort, bytes, clockShort, duration, formatCores, formatStat, jobTone, OS_NAME, ratioOf, VERB } from './format.js';
@@ -57,6 +58,7 @@ export function mountJob() {
     history.el,
   );
   let last = null;
+  let subject = null; // which job the view shows: another one starts the big number afresh (no roll from one job's percentage to another's)
   const redraw = () => last && update(last.data, last.ctx);
   const expanded = new Set(); // the labels of the long values shown in full; this view is for one job, so it goes with the view
 
@@ -90,6 +92,11 @@ export function mountJob() {
   function update(data, ctx) {
     last = { data, ctx };
     const { job: j, machine: m } = data;
+    const key = `${m.id}/${j.id}`;
+    if (subject !== key) {
+      if (subject !== null) big.reset();
+      subject = key;
+    }
     const now = ctx.now;
     const since = jobSince(m, now);
     const p = progressOf(j, since);

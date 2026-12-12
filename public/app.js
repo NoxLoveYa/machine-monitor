@@ -292,7 +292,8 @@ function start() {
           app.filter = '';
           writeAddress({ f: '' });
           setSearch('');
-        } else return false;
+        } else if (document.activeElement?.closest?.('#detail')) $('list').focus(); // Esc from inside the pane (or a log) returns to the list
+        else return false;
       } else if (action.startsWith('view:')) selectSection(action.slice(5));
       return true;
     },
@@ -301,7 +302,7 @@ function start() {
     if (e.defaultPrevented || e.isComposing || e.keyCode === 229 || palette.isOpen || e.ctrlKey || e.altKey || e.metaKey) return;
     const inSearch = e.target === search;
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-      if ((isTyping(e.target) && !inSearch) || e.target.closest?.('#detail, [role="log"]') || (phone.matches && win.dataset.detail !== undefined)) return; // the pane is open, or focus is in it (a log): arrows scroll it
+      if ((isTyping(e.target) && !inSearch) || e.target.closest?.('#detail') || (phone.matches && win.dataset.detail !== undefined)) return; // the pane is open, or focus is in it (the log box is in the pane): arrows scroll it
       e.preventDefault();
       move(e.key === 'ArrowDown' ? 1 : -1);
     } else if (e.key === 'Enter' && (inSearch || e.target === $('list'))) {

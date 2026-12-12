@@ -86,12 +86,26 @@ export function syncSections(root, sections) {
 // the user is reading stay. `failed` lines are red. The box follows the tail: a new box, or one scrolled to its end, ends at the
 // newest line after the sync; a reader who scrolled up is left where they are. Whether the reader is at the end is kept on the
 // box and changed only by its `scroll` events (a reflow, as a resize or a font swap, moves the end without one), and a resize
-// of the box pins it to the end again while it follows.
+// of the box pins it to the end again while it follows. The `scroll` event of a pin made by the page arrives a frame later, and
+// a reflow (a font swap) may have moved the end by then, even moved the box itself (scroll anchoring keeps the lines in view):
+// `tail.top` is where the box was put, and while following, an event that is not a move up from there is the page's own (or a
+// reflow's) and pins again instead of ending the follow. Only a move up, the reader's, ends it.
+const pin = (root) => {
+  root.scrollTop = root.scrollHeight;
+  root.tail.top = root.scrollTop;
+};
+
 export function syncLog(root, lines) {
   if (!root.tail) {
-    root.tail = { on: true };
-    root.addEventListener('scroll', () => { root.tail.on = root.scrollHeight - root.scrollTop - root.clientHeight < 4; }, { passive: true });
-    if (typeof ResizeObserver === 'function') new ResizeObserver(() => { if (root.tail.on) root.scrollTop = root.scrollHeight; }).observe(root);
+    root.tail = { on: true, top: 0 };
+    root.addEventListener('scroll', () => {
+      if (root.tail.on && root.scrollTop >= root.tail.top - 1) pin(root);
+      else {
+        root.tail.top = root.scrollTop;
+        root.tail.on = root.scrollHeight - root.scrollTop - root.clientHeight < 4;
+      }
+    }, { passive: true });
+    if (typeof ResizeObserver === 'function') new ResizeObserver(() => { if (root.tail.on) pin(root); }).observe(root);
   }
   const follow = !root.children.length || root.tail.on;
   const shown = lines.slice(-LOG_LINES);
@@ -108,7 +122,7 @@ export function syncLog(root, lines) {
     (x) => h('div', { class: /error|fail|panic|fatal/i.test(x.t) ? 'err' : '', text: x.t || ' ' }),
     () => {},
   );
-  if (follow) root.scrollTop = root.scrollHeight;
+  if (follow) pin(root);
 }
 
 // The history of a job: time and text per line.
