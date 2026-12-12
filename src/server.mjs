@@ -62,7 +62,7 @@ export function withoutToken(url) {
   return `/${url.pathname.replace(/^\/+/, '')}${query ? `?${query}` : ''}`;
 }
 
-// Returns an http.Server (not yet listening). getState() -> object served at /api/state.
+// Returns an http.Server (not yet listening). getState() -> { config, projects, machines }, served at /api/state after generatedAt.
 export function createServer({ getState, token = null }) {
   const files = Object.fromEntries(Object.entries(FILES).map(([url, [name, type]]) => [url, { body: readFileSync(path.join(PUBLIC_DIR, name)), type }]));
   return http.createServer((req, res) => {
@@ -85,13 +85,13 @@ export function createServer({ getState, token = null }) {
       return send(302, '', undefined, { 'Set-Cookie': cookie, Location: withoutToken(url) });
     }
     if (url.pathname === '/api/state') {
-      return send(200, JSON.stringify({ generatedAt: Date.now(), machines: getState() }), 'application/json; charset=utf-8');
+      return send(200, JSON.stringify({ generatedAt: Date.now(), ...getState() }), 'application/json; charset=utf-8');
     }
     const file = files[url.pathname];
     if (!file) return send(404, 'Not found');
     if (file.type.startsWith('text/html')) {
       // The first state travels inside the page, so the first paint already shows data.
-      const json = JSON.stringify({ generatedAt: Date.now(), machines: getState() }).replace(/</g, '\\u003c');
+      const json = JSON.stringify({ generatedAt: Date.now(), ...getState() }).replace(/</g, '\\u003c');
       // A replacer function: a string would read "$'", "$`" and "$&" in the JSON (a command line such as `bash -c $'...'`) as patterns.
       return send(200, file.body.toString('utf8').replace('<!--boot-->', () => `<script type="application/json" id="boot">${json}</script>`), file.type);
     }

@@ -71,8 +71,8 @@ export class ConfigError extends Error {
   }
 }
 
-const HOST = /^[A-Za-z0-9_][A-Za-z0-9._:-]{0,252}$/;
-const USER = /^[A-Za-z0-9_][A-Za-z0-9._ @\\-]{0,63}$/;
+export const HOST = /^[A-Za-z0-9_][A-Za-z0-9._:-]{0,252}$/;
+export const USER = /^[A-Za-z0-9_][A-Za-z0-9._ @\\-]{0,63}$/;
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 
 // v2: `m.collectors` is the expanded list of entries ({ name, id, options?, intervalMs?, project? }); v1: the list as written.
