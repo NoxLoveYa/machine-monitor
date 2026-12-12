@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { prune, duration, bytes, formatStat, formatCores, createJob, updateJob, openJobs, fullValues, jobKey, toggleJob, settleOpen, openFromHash } from '../public/app.js';
+import { prune, duration, bytes, formatStat, formatCores, createJob, updateJob, openJobs, fullValues, jobKey, fullKey, hashFor, toggleJob, settleOpen, openFromHash } from '../public/app.js';
 import { normalizeResult } from '../src/normalize.mjs';
 
 test('prune drops the entries whose key is no longer present (machines and disks that went away)', () => {
@@ -250,13 +250,13 @@ test('open rows: kept while on the page, forgotten after five minutes away, rest
   const t = 1_000_000;
   toggleJob('a/1', t);
   toggleJob('a/2', t);
-  fullValues.add('a/1|Command');
-  fullValues.add('a/2|Command');
+  fullValues.add(fullKey('a/1', 'Command'));
+  fullValues.add(fullKey('a/2', 'Command'));
   settleOpen(new Set(['a/1']), t + 4 * 60_000);
   assert.deepEqual([...openJobs.keys()], ['a/1', 'a/2'], 'gone for 4 minutes: still remembered');
   settleOpen(new Set(['a/1']), t + 6 * 60_000);
   assert.deepEqual([...openJobs.keys()], ['a/1'], 'gone for 6 minutes: forgotten');
-  assert.deepEqual([...fullValues], ['a/1|Command'], 'and so are its expanded values');
+  assert.deepEqual([...fullValues], [fullKey('a/1', 'Command')], 'and so are its expanded values');
   assert.equal(toggleJob('a/1'), false);
   openJobs.clear();
   openFromHash('#open=desktop%2Fproc-1,mac/ghidra-x&other=1');
@@ -265,4 +265,73 @@ test('open rows: kept while on the page, forgotten after five minutes away, rest
   openFromHash('#nothing');
   openFromHash('#open=%E0%A4%A');
   assert.equal(openJobs.size, 0, 'a malformed address is ignored');
+});
+
+// The page writes the open rows into the address (history.replaceState) and reads them back after a reload.
+function fakeAddress(initialHash = '') {
+  const calls = [];
+  globalThis.location = { pathname: '/', search: '', hash: initialHash };
+  globalThis.history = { replaceState: (state, title, url) => { calls.push(url); globalThis.location.hash = url.slice(url.indexOf('#') >= 0 ? url.indexOf('#') : url.length); } };
+  return calls;
+}
+const dropAddress = () => { delete globalThis.location; delete globalThis.history; };
+
+test('open rows survive a reload: toggling writes #open=..., a new page reads it back', () => {
+  const calls = fakeAddress();
+  try {
+    openJobs.clear();
+    const keys = [jobKey('desk top', 'proc-1'), jobKey('mac', 'ghidra, x&y'), jobKey('mac', 'a|b')];
+    for (const k of keys) toggleJob(k);
+    assert.equal(calls.length, 3, 'one replaceState per toggle');
+    const hash = globalThis.location.hash;
+    assert.match(hash, /^#open=/);
+    assert.doesNotMatch(hash, /\s|\||&.*&/, 'a key is encoded: no space, "|" or "&" of its own');
+    openJobs.clear(); // the reload
+    openFromHash(hash);
+    assert.deepEqual([...openJobs.keys()].sort(), [...keys].sort());
+    toggleJob(keys[0]);
+    assert.equal(globalThis.location.hash.includes(encodeURIComponent(keys[0])), false, 'closing a row takes it out of the address');
+    toggleJob(keys[1]);
+    toggleJob(keys[2]);
+    assert.equal(calls.at(-1), '/', 'no open row: no fragment');
+  } finally {
+    dropAddress();
+  }
+});
+
+test('the address keeps other fragment parts, forgetting a row updates it, and at most 50 rows travel in it', () => {
+  fakeAddress('#view=compact&open=old%2F1');
+  try {
+    openJobs.clear();
+    const t = 1_000_000;
+    toggleJob('a/1', t);
+    assert.equal(globalThis.location.hash, '#open=a%2F1&view=compact');
+    settleOpen(new Set(), t + 6 * 60_000);
+    assert.equal(globalThis.location.hash, '#view=compact', 'a forgotten row leaves the address');
+    assert.equal(hashFor([], ''), '');
+    const many = Array.from({ length: 80 }, (_, i) => `m/${i}`);
+    assert.equal(hashFor(many).split(',').length, 50);
+    openJobs.clear();
+    openFromHash(`#open=${many.map(encodeURIComponent).join(',')}`);
+    assert.equal(openJobs.size, 50, 'a long address cannot open hundreds of rows');
+  } finally {
+    dropAddress();
+    openJobs.clear();
+  }
+});
+
+test('"Show more" keys: a job id or a label with "|" does not mix up two rows', () => {
+  openJobs.clear();
+  fullValues.clear();
+  toggleJob('m/a|b');
+  toggleJob('m/a');
+  fullValues.add(fullKey('m/a|b', 'Command'));
+  fullValues.add(fullKey('m/a', 'x|y'));
+  settleOpen(new Set(['m/a|b', 'm/a']));
+  assert.equal(fullValues.size, 2, 'both belong to an open row');
+  toggleJob('m/a|b');
+  settleOpen(new Set(['m/a']));
+  assert.deepEqual([...fullValues], [fullKey('m/a', 'x|y')]);
+  openJobs.clear();
+  fullValues.clear();
 });

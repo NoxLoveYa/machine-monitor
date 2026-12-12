@@ -115,10 +115,12 @@ test('unit age buckets: units rebuilt since the job started', () => {
 test('processes script: only with targetDirs, only while cargo or rustc runs, read only, quoted', () => {
   assert.equal(processes.script('windows', {}, helpers), '');
   const ps = processes.script('windows', { targetDirs: ["C:\\work\\it's*\\target\\dev"] }, helpers);
-  assert.match(ps, /^\s*if \(-not \(Get-Process -Name cargo,rustc/);
+  assert.match(ps, /^\s*\$oldest = @\(Get-Process -Name cargo,rustc[^\n]*\nif \(\$oldest\.Count -eq 0\) \{ return \}/);
   assert.match(ps, /Get-Item -Path 'C:\\work\\it''s\*\\target\\dev' -ErrorAction SilentlyContinue/);
   const sh = processes.script('macos', { targetDirs: ['~/work/app*/target/dev'] }, helpers);
-  assert.match(sh, /pgrep -x cargo/);
+  assert.match(sh, /ps -A -o etime=,comm=/);
+  assert.match(sh, /\[ "\$oldest" -ge 0 \] 2>\/dev\/null \|\| exit 0/);
+  assert.match(sh, /-mmin -\$mm/, 'only units written since the oldest cargo started');
   assert.match(sh, /for td in "\$HOME"'\/work\/app'\*'\/target\/dev'; do/);
   assert.match(sh, /stat -f %m/);
   assert.match(processes.script('linux', { targetDirs: ['/w/*/target'] }, helpers), /stat -c %Y/);

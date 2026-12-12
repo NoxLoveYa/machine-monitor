@@ -27,6 +27,20 @@ test('local mode: page, state and assets are served; embedded state escapes "<"'
   }
 });
 
+test('the embedded state survives "$\'", "$`" and "$&" in a value (a shell command line shown as a stat)', async () => {
+  const commands = ["bash -c $'echo hi'", 'echo $`date` and $& and $1 $$ $<', "x $' y $` z"];
+  const jobs = commands.map((value, i) => ({ id: `j${i}`, label: 'x', stats: [{ label: 'Command', value, kind: 'code' }] }));
+  const { server, base } = await listen({ getState: () => [{ id: 'm', jobs }] });
+  try {
+    const page = await (await fetch(`${base}/`)).text();
+    assert.equal((page.match(/src="\/app\.js"/g) || []).length, 1, 'the page after the boot script is intact');
+    const boot = JSON.parse(/id="boot">(.*?)<\/script>/s.exec(page)[1]);
+    assert.deepEqual(boot.machines[0].jobs.map((j) => j.stats[0].value), commands);
+  } finally {
+    server.close();
+  }
+});
+
 test('read-only: other methods are refused, unknown paths are 404, path tricks do not reach files', async () => {
   const { server, base } = await listen({});
   try {

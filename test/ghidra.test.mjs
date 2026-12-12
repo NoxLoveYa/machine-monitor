@@ -148,7 +148,8 @@ test('phases: no total is known, so the label says "phase N" with no bar; an ear
   assert.match(old.label, /longer than the last run/);
   // before the analysis starts: importing; at the end: finishing
   assert.equal(jobsOf(one('demo-app', 5, lines('2026-01-02 03:00:00 INFO  (HeadlessAnalyzer) IMPORTING: file:///x')), {}, withJava())[0].progress.label, 'importing');
-  assert.match(jobsOf(one('demo-app', 5, `##marks\n${lines('2026-01-02 03:00:00 INFO  (HeadlessAnalyzer) REPORT: Analysis succeeded for file: x')}`), {}, withJava())[0].progress.label, /^finishing/);
+  // (the real line, as the script would pick it: see the test for MARKS below)
+  assert.match(jobsOf(one('demo-app', 5, `##marks\n${lines('2026-01-02 03:00:00 INFO  (HeadlessAnalyzer) REPORT: Analysis succeeded for file: file:///x')}`), {}, withJava())[0].progress.label, /^finishing/);
   assert.equal(jobsOf('', {}, withJava())[0].progress, undefined, 'no log: no progress');
 });
 
@@ -317,14 +318,16 @@ test('scripts read only, quote the folder(s), and fit each OS', () => {
   assert.match(ghidra.script('macos', { projectsDir: '/p' }, helpers), /stat -f %m/);
   assert.match(ghidra.script('linux', { projectsDir: '/p' }, helpers), /stat -c %Y/);
   // Every log line is prefixed; a project whose files vanish between ls and stat is skipped instead of breaking the arithmetic.
-  assert.match(ps, /Get-Content -LiteralPath \$f -Tail 30 -ErrorAction SilentlyContinue \| ForEach-Object \{ ">\$_" \}/);
-  assert.match(ps, /Select-String -LiteralPath \$f -Pattern '[^']*Abort due to[^']*'/);
+  assert.match(ps, /\$run \| Select-Object -Last 30 \| ForEach-Object \{ ">\$_" \}/);
+  assert.match(ps, /\$run \| Where-Object \{ \$_ -match '[^']*Abort due to[^']*' \}/);
+  assert.match(ps, /\$fs\.Length - 8388608/, 'a log is read from its last 8 MB at most');
   assert.match(ps, /'##phases'/);
   const sh = ghidra.script('linux', { projectsDir: '/p' }, helpers);
-  assert.match(sh, /tail -n 30 "\$f" 2>\/dev\/null \| sed 's\/\^\/>\/'/);
-  assert.match(sh, /grep -E '[^']*Abort due to[^']*' "\$f" 2>\/dev\/null \| tail -n 12 \| sed 's\/\^\/>\/'/);
+  assert.match(sh, /cur \| tail -n 30 \| sed 's\/\^\/>\/'/);
+  assert.match(sh, /cur \| grep -E '[^']*Abort due to[^']*' \| tail -n 12 \| sed 's\/\^\/>\/'/);
+  assert.match(sh, /tail -c 8388608 -- "\$f"/);
   assert.match(sh, /mt=\$\(stat -c %Y [^\n]*2>\/dev\/null \| sort -n \| tail -n 1\)\n\[ -n "\$mt" \] \|\| continue\nprintf '##project/);
-  assert.match(sh, /echo '##phases'\nawk '\/ANALYZING all memory\//);
+  assert.match(sh, /echo '##phases'\ncur \| awk '\/ANALYZING all memory\//);
   // Two folders: one block each.
   assert.equal(ghidra.script('linux', { projectsDir: ['/p', '/q'] }, helpers).split('\nd=').length - 1, 2);
   assert.equal(ghidra.script('windows', { projectsDir: ['C:\\a', 'C:\\b'] }, helpers).split('$d = ').length - 1, 2);
@@ -333,4 +336,46 @@ test('scripts read only, quote the folder(s), and fit each OS', () => {
   assert.equal(ghidra.validate({ projectsDir: [] }).length, 1);
   assert.equal(ghidra.validate({ projectsDir: ['/a', '/b'], keepFinishedHours: 12 }).length, 0);
   assert.equal(ghidra.validate({ projectsDir: '/a', keepFinishedHours: 'x' }).length, 1);
+  assert.deepEqual(ghidra.validate({ projectsDir: '/a', recentMinutes: 30 }), ['recentMinutes was renamed keepFinishedHours (hours)']);
+});
+
+// A real analyzeHeadless line names "<project>/<folder in the project>": the project is the part before the "/".
+const FOLDER_CMD = '/opt/jdk/bin/java -cp /opt/ghidra/Utility.jar ghidra.Ghidra ghidra.app.util.headless.AnalyzeHeadless /data/projects demo-app/firmware -import /data/in/fw.bin';
+const javaWith = (cmd) => ({ [PROCS_ID]: addCpu(parseProcs([[10, 1, 'java', '100.00', 7_000_000_000, 400, '/opt/jdk/bin/java', cmd].join('\t')].join('\n'), 'windows'), {}, 1_000_000) });
+
+test('a project folder after the project name ("demo-app/firmware") is not part of the name: one running row, no failed twin', () => {
+  const jobs = jobsOf(SECTION, {}, javaWith(FOLDER_CMD)).filter((j) => /demo-app/.test(j.label));
+  assert.deepEqual(jobs.map((j) => [j.id, j.state]), [['ghidra-demo-app', 'running']]);
+  assert.equal(jobs[0].project, 'fw.bin');
+  // a quoted project with a folder, and an option where the project would be: no name, and no crash
+  assert.equal(jobsOf(SECTION, {}, javaWith(FOLDER_CMD.replace('demo-app/firmware', '"demo-app/firmware"'))).filter((j) => j.state === 'running')[0].id, 'ghidra-demo-app');
+  const odd = jobsOf(SECTION, {}, javaWith('java ghidra.app.util.headless.AnalyzeHeadless /data/projects -import /data/in/fw.bin')).filter((j) => j.state === 'running');
+  assert.deepEqual(odd.map((j) => j.label), ['Ghidra · headless'], 'a name that starts with "-" is an option, not a project');
+});
+
+// The log of a project is appended to by every run: yesterday's run died of OOM, today's succeeded.
+const APPENDED = [
+  '2026-01-02 10:00:00 INFO  (HeadlessAnalyzer) HEADLESS: execution starts',
+  '2026-01-02 10:00:05 INFO  (HeadlessAnalyzer) REPORT: Processing input files:',
+  '2026-01-02 10:00:06 INFO  (HeadlessAnalyzer) ANALYZING all memory and code: file:///a.bin',
+  '2026-01-02 10:05:00 INFO  (HeadlessAnalyzer) REPORT: Analysis succeeded for file: file:///a.bin',
+  '2026-01-02 10:05:30 INFO  (HeadlessAnalyzer) REPORT: Save succeeded for: /a.bin (proj:/a.bin)',
+  '2026-01-02 10:05:30 INFO  (HeadlessAnalyzer) REPORT: Import succeeded',
+];
+
+test('appended log: only the last run counts, a success after an old out-of-memory is done with the new run\'s duration', () => {
+  // what the script prints: the sections of the last run only (see test/real-shell.test.mjs for the script itself)
+  const text = one('proj', 600, `${lines(...APPENDED)}\n##first\n${lines(APPENDED[0])}\n##marks\n${lines(...APPENDED.slice(3))}`);
+  const [job] = jobsOf(text);
+  assert.deepEqual([job.state, job.detail, job.durationSec], ['done', 'finished', 330]);
+});
+
+test('"REPORT: Analysis succeeded" is one of the marks the script picks, so a running row says "finishing"', () => {
+  const marks = new RegExp(ghidra.MARKS);
+  const log = ['2026-01-02 10:00:06 INFO  (HeadlessAnalyzer) ANALYZING all memory and code: file:///a.bin', ...APPENDED.slice(3, 4)];
+  assert.deepEqual(log.filter((l) => marks.test(l)), [APPENDED[3]], 'what the script prints in ##marks');
+  const progress = jobsOf(one('demo-app', 5, `${lines(...log)}\n##marks\n${lines(...log.filter((l) => marks.test(l)))}`), {}, withJava())[0].progress;
+  assert.match(progress.label, /^finishing \(scripts, save\)/);
+  // ... and it does not end the run: with no process left and no import or save marker the run is not "done"
+  assert.equal(jobsOf(one('x', 100, `##marks\n${lines(APPENDED[3])}`))[0].state, 'failed');
 });

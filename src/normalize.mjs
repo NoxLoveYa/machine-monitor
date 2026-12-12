@@ -31,7 +31,10 @@ function stat(s) {
 
 // A list item is a text line or a stat without the need for a label.
 function item(i) {
-  if (typeof i === 'string') return i ? { label: i.slice(0, 200), value: '', kind: 'text' } : undefined;
+  if (typeof i === 'string') {
+    const label = str(i, 200);
+    return label ? { label, value: '', kind: 'text' } : undefined;
+  }
   if (!i || typeof i !== 'object') return undefined;
   const s = stat({ ...i, label: i.label || ' ' });
   return s ? { ...s, label: s.label.trim() ? s.label : '' } : undefined;

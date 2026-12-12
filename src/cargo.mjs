@@ -193,6 +193,8 @@ export function cargoFacts(root, members) {
 // "<bucket>:<count> ..." where a bucket is 10 s of age. A unit is a folder in .fingerprint (or build/<pkg>/<hash>/fingerprint) that cargo writes when it
 // builds the unit; a unit that was fresh (up to date) is not touched, so this counts what was rebuilt, not all units.
 export const BUCKET_SEC = 10;
+// The script lists at most this many buckets per profile folder (the last 500 x 10 s); a build older than that counts only these.
+export const MAX_BUCKETS = 500;
 export function unitsSince(buckets, elapsedSec) {
   const limit = Math.floor((elapsedSec + 5) / BUCKET_SEC);
   let n = 0;

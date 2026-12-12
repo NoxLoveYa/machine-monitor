@@ -60,7 +60,8 @@ Rules for a safe script:
    then show "no data"). Use `return`, or let the script run to its end. Setting an environment variable
    (`$env:NAME = ...`) also stays set for the later sections: remove it again (see `openchamber-heavy`).
 8. A path starting with `-` is passed as `./-name` to POSIX tools, so it cannot be read as an option; use `helpers.pathArg`
-   for every path.
+   for every path. A pattern or a file name that comes from a log or a folder listing goes after `-e` or `--` (`grep -E -e <pattern> -- "$f"`): a log line such as `--- step` is a pattern, not an option.
+9. A file or folder name can hold a line break, and then one name is two lines of output. In a `for name in glob` loop skip such a name (`case "$name" in *"$nl"*) continue;; esac`), pass names to `awk` through the environment (`name="$name" awk '... ENVIRON["name"]'`, `-v` reads backslash escapes) and prefix every line of file content with `>`.
 
 The monitor wraps your script in a section with a random marker, so you do not print markers yourself. Output that
 looks like a marker but does not carry the poll's random value is ignored. The section is named after the collector and its
@@ -150,7 +151,7 @@ A job is a row under the machine card. **Every collector, built-in or yours, fil
 }
 ```
 
-The page shows a row's badge as its kind while it runs and as the state word when it is `queued`, `done`, `failed` or `degraded`. Clicking the row (it is a button: Enter and Space work) opens it in place and shows what the row has itself (project, elapsed, CPU, memory, children), your `stats`, `sections`, `log` and `history`. Which rows are open survives polls and a reload (`#open=<machine id>/<job id>`).
+The page shows a row's badge as its kind while it runs and as the state word when it is `queued`, `done`, `failed` or `degraded`. Clicking the row (it is a button: Enter and Space work) opens it in place and shows what the row has itself (project, elapsed, CPU, memory, children), your `stats`, `sections`, `log` and `history`. Which rows are open survives polls and a reload: the page writes them into the address (`#open=<machine id>/<job id>,...`, by `history.replaceState`, so no history entries; at most 50 are kept or read) and reads them back when it loads. A row that is not on the page for 5 minutes is forgotten.
 
 **The server bounds everything**, so a buggy collector cannot break the page: at most 100 jobs, 30 stats, 8 sections of at most 30 stats and 20 items, 12 log lines of 240 characters, 16 history events; text is cut (200 characters; 1500 for `code`), control characters are dropped, an unknown `kind` or a number kind with a value that is not a number is shown as text, an unknown `state` is `running`, and a `progress` without a positive `total` has no bar.
 

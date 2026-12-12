@@ -85,6 +85,11 @@ test('a bad collector cannot break the page: wrong types, unknown kinds, huge li
   assert.equal(JSON.stringify(normalizeResult({ jobs: [{ label: 'x', stats: 'nope', sections: 5, log: 'text', history: {}, progress: 7 }] })).includes('nope'), false);
 });
 
+test('a plain text item of a section is cleaned like every other text: control characters out, 200 characters, no empty line', () => {
+  const { jobs: [j] } = normalizeResult({ jobs: [{ label: 'x', sections: [{ title: 's', items: ['ok\u0000\u001b[31m line\u0007', 'z'.repeat(500), '\u0000\u0001', ''] }] }] });
+  assert.deepEqual(j.sections[0].items.map((i) => i.label), ['ok[31m line', 'z'.repeat(200)]);
+});
+
 test('the example collector (a third party\'s) fills a job with progress, stats and a section', async () => {
   const { registry, problems } = await loadCollectors([EXAMPLES]);
   assert.deepEqual(problems, []);

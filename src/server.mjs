@@ -92,7 +92,8 @@ export function createServer({ getState, token = null }) {
     if (file.type.startsWith('text/html')) {
       // The first state travels inside the page, so the first paint already shows data.
       const json = JSON.stringify({ generatedAt: Date.now(), machines: getState() }).replace(/</g, '\\u003c');
-      return send(200, file.body.toString('utf8').replace('<!--boot-->', `<script type="application/json" id="boot">${json}</script>`), file.type);
+      // A replacer function: a string would read "$'", "$`" and "$&" in the JSON (a command line such as `bash -c $'...'`) as patterns.
+      return send(200, file.body.toString('utf8').replace('<!--boot-->', () => `<script type="application/json" id="boot">${json}</script>`), file.type);
     }
     return send(200, file.body, file.type);
   });

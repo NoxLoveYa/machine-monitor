@@ -8,7 +8,9 @@
 //
 // A project with no analyser process is finished: the progress log's last line ("done in ..." or "failed after ...")
 // decides, else the log's markers, else it is failed ("ended without a success marker"). Finished rows stay for
-// `keepFinishedHours`.
+// `keepFinishedHours`. Only the last run in the log counts (see RUN_START); a log is read from its last 8 MB.
+// Several files in one `-import` are one run: the first file is shown, and one failed file makes the run failed (an
+// OutOfMemoryError that Ghidra survived still counts as failed: the log cannot say it recovered).
 //
 // Options: projectsDir (required; a folder or a list of folders),
 //          keepFinishedHours (how long a done or failed row stays, default 24, 0 = never),
@@ -30,9 +32,16 @@ export const intervalMs = 4000;
 //   failure  "REPORT: Analysis timed out at N seconds ...", "REPORT: Import failed for file: ...", "REPORT: Save failed for: ...",
 //            "REPORT: Error trying to save ...", "Abort due to Headless analyzer error: <message>" (an uncaught error such as
 //            OutOfMemoryError ends the run with it), "<file> Error during analysis: ...", "REPORT SCRIPT ERROR: ...", "REPORT: Error ..."
-// The same pattern is used by grep -E and by PowerShell's Select-String.
-const MARKS = 'REPORT: (Import|Save) succeeded|REPORT: (Analysis timed out|Import failed|Save failed|Error)|REPORT SCRIPT ERROR|Abort due to|OutOfMemoryError|Error during analysis';
+// The same pattern is used by grep -E and by PowerShell's -match.
+// "REPORT: Analysis succeeded for file: ..." (no run is done yet: scripts and saving follow) only sets the phase "finishing".
+export const MARKS = 'REPORT: (Import|Save|Analysis) succeeded|REPORT: (Analysis timed out|Import failed|Save failed|Error)|REPORT SCRIPT ERROR|Abort due to|OutOfMemoryError|Error during analysis';
 const ERROR_LINE = '^([0-9: -]+ )?ERROR ';
+// The log of a project may be appended to by every run. A run starts at its last "HEADLESS: execution starts" line (else the
+// last "Processing input files" one, else the whole log), and only the lines from there on say how the run ended. The log is read
+// from its last 8 MB at most.
+const RUN_START = 'HEADLESS: execution starts';
+const RUN_START_LATE = 'REPORT: Processing input files';
+const TAIL_BYTES = 8 * 1024 * 1024;
 const PROJECTS_SHOWN = 6;
 // No success marker, no process and a log written this recently: the analyser is probably finishing up (the wrapper has not written its last line yet).
 const GRACE_SEC = 20;
@@ -46,6 +55,7 @@ export function validate(options) {
   } catch (err) {
     errors.push(err.message);
   }
+  if (options.recentMinutes !== undefined) errors.push('recentMinutes was renamed keepFinishedHours (hours)');
   if (options.keepFinishedHours !== undefined && !(Number.isFinite(options.keepFinishedHours) && options.keepFinishedHours >= 0)) errors.push('keepFinishedHours must be a number');
   return errors;
 }
@@ -64,16 +74,23 @@ $age = [int]($now - ($fs | Sort-Object LastWriteTime -Descending | Select-Object
 $f = Join-Path $d "$name.ghidra.log"
 if (-not (Test-Path -LiteralPath $f)) { $f = Join-Path $d "$name.analyze.out" }
 if (Test-Path -LiteralPath $f) {
-Get-Content -LiteralPath $f -Tail 30 -ErrorAction SilentlyContinue | ForEach-Object { ">$_" }
+$all = @(); $fs = $null
+try { $fs = [IO.File]::Open($f, 'Open', 'Read', 'ReadWrite'); [void]$fs.Seek([Math]::Max(0, $fs.Length - ${TAIL_BYTES}), 'Begin'); $all = (New-Object IO.StreamReader($fs, [Text.Encoding]::UTF8)).ReadToEnd() -split '\\r?\\n' } catch {} finally { if ($fs) { $fs.Dispose() } }
+$s = -1
+for ($i = 0; $i -lt $all.Count; $i++) { if ($all[$i] -match '${RUN_START}') { $s = $i } }
+if ($s -lt 0) { for ($i = 0; $i -lt $all.Count; $i++) { if ($all[$i] -match '${RUN_START_LATE}') { $s = $i } } }
+if ($s -lt 0) { $s = 0 }
+$run = @($all | Select-Object -Skip $s)
+$run | Select-Object -Last 30 | ForEach-Object { ">$_" }
 '##first'
-Select-String -LiteralPath $f -Pattern '^\\d{4}-\\d\\d-\\d\\d ' -ErrorAction SilentlyContinue | Select-Object -First 1 | ForEach-Object { ">$($_.Line)" }
+$run | Where-Object { $_ -match '^\\d{4}-\\d\\d-\\d\\d ' } | Select-Object -First 1 | ForEach-Object { ">$_" }
 '##marks'
-Select-String -LiteralPath $f -Pattern '${MARKS}' -ErrorAction SilentlyContinue | Select-Object -Last 12 | ForEach-Object { ">$($_.Line)" }
+$run | Where-Object { $_ -match '${MARKS}' } | Select-Object -Last 12 | ForEach-Object { ">$_" }
 '##err'
-Select-String -LiteralPath $f -Pattern '${ERROR_LINE}' -ErrorAction SilentlyContinue | Select-Object -Last 1 | ForEach-Object { ">$($_.Line)" }
+$run | Where-Object { $_ -match '${ERROR_LINE}' } | Select-Object -Last 1 | ForEach-Object { ">$_" }
 '##phases'
 $on = 0; $seen = @{}
-Select-String -LiteralPath $f -Pattern 'ANALYZING all memory| (INFO|WARN|ERROR) +\\(\\w*Analyzer\\) ' -ErrorAction SilentlyContinue | ForEach-Object { $l = $_.Line; if ($l -match 'ANALYZING all memory') { $on = 1; ">$l" } elseif ($on) { $c = ($l -split ' +')[3]; if ($c -ne '(HeadlessAnalyzer)' -and -not $seen[$c]) { $seen[$c] = 1; ">$l" } } }
+foreach ($l in $run) { if ($l -match 'ANALYZING all memory') { $on = 1; ">$l" } elseif ($on -and $l -match ' (INFO|WARN|ERROR) +\\(\\w*Analyzer\\) ') { $c = ($l -split ' +')[3]; if ($c -ne '(HeadlessAnalyzer)' -and -not $seen[$c]) { $seen[$c] = 1; ">$l" } } }
 }
 $p = Join-Path $d "$name.progress.log"
 if (Test-Path -LiteralPath $p) { '##pfirst'; Get-Content -LiteralPath $p -TotalCount 1 -ErrorAction SilentlyContinue | ForEach-Object { ">$_" }; '##progress'; Get-Content -LiteralPath $p -Tail 1 -ErrorAction SilentlyContinue | ForEach-Object { ">$_" }; '##pdone'; Select-String -LiteralPath $p -Pattern ' done in ' -ErrorAction SilentlyContinue | Select-Object -Last 2 | ForEach-Object { ">$($_.Line)" } }
@@ -94,15 +111,19 @@ printf '##project\\t%s\\t%s\\n' "$name" $((now - mt))
 f="$d/$name.ghidra.log"
 [ -f "$f" ] || f="$d/$name.analyze.out"
 if [ -f "$f" ]; then
-tail -n 30 "$f" 2>/dev/null | sed 's/^/>/'
+cur() { tail -c ${TAIL_BYTES} -- "$f" 2>/dev/null | tail -n +"$s"; }
+s=$(tail -c ${TAIL_BYTES} -- "$f" 2>/dev/null | grep -n -E '${RUN_START}' | tail -n 1 | cut -d: -f1)
+[ -n "$s" ] || s=$(tail -c ${TAIL_BYTES} -- "$f" 2>/dev/null | grep -n -E '${RUN_START_LATE}' | tail -n 1 | cut -d: -f1)
+[ -n "$s" ] || s=1
+cur | tail -n 30 | sed 's/^/>/'
 echo '##first'
-grep -m 1 -E '^[0-9]{4}-[0-9]{2}-[0-9]{2} ' "$f" 2>/dev/null | sed 's/^/>/'
+cur | grep -m 1 -E '^[0-9]{4}-[0-9]{2}-[0-9]{2} ' | sed 's/^/>/'
 echo '##marks'
-grep -E '${MARKS}' "$f" 2>/dev/null | tail -n 12 | sed 's/^/>/'
+cur | grep -E '${MARKS}' | tail -n 12 | sed 's/^/>/'
 echo '##err'
-grep -E '${ERROR_LINE}' "$f" 2>/dev/null | tail -n 1 | sed 's/^/>/'
+cur | grep -E '${ERROR_LINE}' | tail -n 1 | sed 's/^/>/'
 echo '##phases'
-awk '/ANALYZING all memory/ {on=1; print; next} on && ($3=="INFO"||$3=="WARN"||$3=="ERROR") && $4 ~ /^\\([A-Za-z0-9_]*Analyzer\\)$/ && $4 != "(HeadlessAnalyzer)" && !seen[$4]++ {print}' "$f" 2>/dev/null | head -n 40 | sed 's/^/>/'
+cur | awk '/ANALYZING all memory/ {on=1; print; next} on && ($3=="INFO"||$3=="WARN"||$3=="ERROR") && $4 ~ /^\\([A-Za-z0-9_]*Analyzer\\)$/ && $4 != "(HeadlessAnalyzer)" && !seen[$4]++ {print}' | head -n 40 | sed 's/^/>/'
 fi
 p="$d/$name.progress.log"
 if [ -f "$p" ]; then echo '##pfirst'; head -n 1 "$p" 2>/dev/null | sed 's/^/>/'; echo '##progress'; tail -n 1 "$p" 2>/dev/null | sed 's/^/>/'; echo '##pdone'; grep -E ' done in ' "$p" 2>/dev/null | tail -n 2 | sed 's/^/>/'; fi
@@ -340,8 +361,10 @@ export function parse(stdout, options, ctx) {
   const jobs = [];
   const used = new Set();
   for (const p of runs) {
+    // AnalyzeHeadless <projects dir> <project>[/<folder in the project>] ...: the project is the part before the first "/".
     const cm = /AnalyzeHeadless\s+(?:"[^"]+"|\S+)\s+(?:"([^"]+)"|(\S+))/.exec(p.cmd);
-    const name = cm ? cm[1] || cm[2] : '';
+    const first = cm ? (cm[1] || cm[2]).split('/')[0] : '';
+    const name = first.startsWith('-') ? '' : first;
     const proj = projects.find((x) => x.name === name);
     if (proj) used.add(proj.name);
     const info = proj && lastInfo(proj.lines);

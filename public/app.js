@@ -59,28 +59,56 @@ export const openJobs = new Map();
 // Long values (a command line) shown in full, by "<row key>|<stat label>".
 export const fullValues = new Set();
 const OPEN_KEEP_MS = 5 * 60 * 1000;
+// At most this many open rows are written to or read from the address.
+const MAX_OPEN = 50;
 
 export const jobKey = (machineId, jobId) => `${machineId}/${jobId}`;
+// A job id or a stat label may hold "|", so the two are joined with a NUL, which the server removes from both.
+export const fullKey = (rowKey, label) => `${rowKey}\0${label}`;
+
+// The address fragment for the open rows: "#open=<key>,<key>", other parts of the fragment (&name=value) are kept.
+export function hashFor(keys, current = '') {
+  const rest = String(current).replace(/^#/, '').split('&').filter((part) => part && !part.startsWith('open='));
+  const open = [...keys].slice(-MAX_OPEN).map(encodeURIComponent).join(',');
+  const parts = open ? [`open=${open}`, ...rest] : rest;
+  return parts.length ? `#${parts.join('&')}` : '';
+}
+
+// Writes the open rows into the address (no history entry), so a reload opens them again.
+function writeHash() {
+  if (typeof history === 'undefined' || typeof location === 'undefined') return;
+  try {
+    history.replaceState(null, '', `${location.pathname}${location.search}${hashFor(openJobs.keys(), location.hash)}`);
+  } catch {
+    /* an address that cannot be changed (a sandboxed frame) only loses the reload */
+  }
+}
 
 export function toggleJob(key, now = Date.now()) {
   if (openJobs.has(key)) openJobs.delete(key);
   else openJobs.set(key, now);
+  writeHash();
   return openJobs.has(key);
 }
 
 // Called after each render with the keys that are on the page: they stay open; a row gone for 5 minutes is forgotten.
 export function settleOpen(seen, now = Date.now()) {
+  let forgot = false;
   for (const [key, at] of [...openJobs]) {
     if (seen.has(key)) openJobs.set(key, now);
-    else if (now - at > OPEN_KEEP_MS) openJobs.delete(key);
+    else if (now - at > OPEN_KEEP_MS) {
+      openJobs.delete(key);
+      forgot = true;
+    }
   }
-  for (const k of [...fullValues]) if (!openJobs.has(k.split('|')[0])) fullValues.delete(k);
+  for (const k of [...fullValues]) if (!openJobs.has(k.split('\0')[0])) fullValues.delete(k);
+  if (forgot) writeHash();
 }
 
 export function openFromHash(hash) {
   const m = /(?:^#|&)open=([^&]*)/.exec(hash || '');
   if (!m) return;
-  for (const part of m[1].split(',')) {
+  for (const part of m[1].split(',').slice(0, MAX_OPEN)) {
     try {
       const key = decodeURIComponent(part);
       if (key) openJobs.set(key, Date.now());
@@ -270,7 +298,7 @@ export function createJob() {
   more.addEventListener('click', (e) => {
     const b = e.target.closest?.('[data-full]');
     if (!b) return;
-    const k = `${el.dataset.openKey}|${b.getAttribute('data-full')}`;
+    const k = fullKey(el.dataset.openKey, b.getAttribute('data-full'));
     if (!fullValues.delete(k)) fullValues.add(k);
     if (el.jobData) updateJob(el, el.jobData.job, el.jobData.live, el.dataset.openKey, el.jobData.cores);
   });
@@ -316,7 +344,7 @@ function factsOf(j, live, cores) {
 }
 
 function statBlock(key, label, text) {
-  const full = fullValues.has(`${key}|${label}`);
+  const full = fullValues.has(fullKey(key, label));
   const long = text.length > CODE_SHORT;
   return h('div', { class: 'job-block' }, h('div', { class: 'job-block-title', text: label }), h('pre', { class: 'code', text: long && !full ? `${text.slice(0, CODE_SHORT)}…` : text }), long ? h('button', { class: 'link', type: 'button', 'data-full': label, text: full ? 'Show less' : 'Show more' }) : null);
 }

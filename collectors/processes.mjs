@@ -11,7 +11,9 @@
 //   groupChildren:    false to show every matching process as its own row.
 //   targetDirs:       [path]  cargo target folders (`*` allowed, e.g. "E:\work\app*\target\dev") whose fingerprint folders are read while
 //                     cargo or rustc runs, so a cargo job can show "N units rebuilt so far" and, once the same command has run
-//                     before, a bar. Without it a cargo job still shows what it is compiling, but no unit count.
+//                     before, a bar. Without it a cargo job still shows what it is compiling, but no unit count. Only units written since
+//                     the oldest running cargo or rustc started are read (at most 500 x 10 s): the unit count is an estimate, see the
+//                     README ("Cargo rows") for its limits. Use absolute paths.
 //
 // A cargo job (cargo, or anything that runs rustc) also shows: the cargo command, the crates the rustc processes build (longest
 // first), the linker, build scripts and test binaries running, the profile and target folder, CPU and memory of the whole tree,
@@ -20,7 +22,7 @@
 import { PROCS_ID, buildTree } from '../src/procs.mjs';
 import { compile, test, fill } from '../src/template.mjs';
 import { processFacts, trackPeaks, stat } from '../src/jobinfo.mjs';
-import { cargoFacts, unitsSince, parseBuckets, sameDir, BUCKET_SEC } from '../src/cargo.mjs';
+import { cargoFacts, unitsSince, parseBuckets, sameDir, BUCKET_SEC, MAX_BUCKETS } from '../src/cargo.mjs';
 
 export const id = 'processes';
 export const title = 'Builds and tests';
@@ -74,26 +76,33 @@ export function validate(options) {
 
 // Without `targetDirs` this sends no script. With it, while a cargo or rustc process runs, the script prints per profile folder of
 // each target dir the ages of the units cargo wrote (10-second buckets): see unitsSince in src/cargo.mjs.
+// The output stays small however big the target dir is: only units written since the oldest running cargo or rustc started
+// (and at most the last MAX_BUCKETS buckets, 500 x 10 s) are listed, and the folders are enumerated without a stat per unit.
+const MAX_WINDOW_SEC = (MAX_BUCKETS - 1) * BUCKET_SEC;
 export function script(osName, options, h) {
   const dirs = options.targetDirs;
   if (!Array.isArray(dirs) || !dirs.length) return '';
   const globs = dirs.map((d) => h.globArg(osName, d));
   if (osName === 'windows') {
     return `
-if (-not (Get-Process -Name cargo,rustc -ErrorAction SilentlyContinue)) { return }
+$oldest = @(Get-Process -Name cargo,rustc -ErrorAction SilentlyContinue | ForEach-Object { try { ([DateTime]::UtcNow - $_.StartTime.ToUniversalTime()).TotalSeconds } catch { 3600 } } | Sort-Object -Descending | Select-Object -First 1)
+if ($oldest.Count -eq 0) { return }
 $cnow = [DateTime]::UtcNow
+$cut = $cnow.AddSeconds(-[Math]::Min([int]$oldest[0] + 20, ${MAX_WINDOW_SEC}))
 $tds = @(${globs.map((g) => `Get-Item -Path ${g} -ErrorAction SilentlyContinue`).join('; ')}) | Where-Object { $_.PSIsContainer }
 foreach ($td in $tds) {
 $profs = foreach ($c in [IO.Directory]::GetDirectories($td.FullName)) { if ([IO.Directory]::Exists((Join-Path $c 'build')) -or [IO.Directory]::Exists((Join-Path $c '.fingerprint'))) { $c } else { [IO.Directory]::GetDirectories($c) } }
 foreach ($prof in $profs) {
-$units = [Collections.Generic.List[string]]::new()
 $fp = Join-Path $prof '.fingerprint'
-if ([IO.Directory]::Exists($fp)) { $units.AddRange([IO.Directory]::GetDirectories($fp)) }
 $bd = Join-Path $prof 'build'
-if ([IO.Directory]::Exists($bd)) { foreach ($pk in [IO.Directory]::GetDirectories($bd)) { foreach ($u in [IO.Directory]::GetDirectories($pk)) { $f = Join-Path $u 'fingerprint'; if ([IO.Directory]::Exists($f)) { $units.Add($f) } } } }
-if ($units.Count -eq 0) { continue }
+$hasFp = [IO.Directory]::Exists($fp)
+$hasBd = [IO.Directory]::Exists($bd)
+if (-not ($hasFp -or $hasBd)) { continue }
+$young = [Collections.Generic.List[DateTime]]::new()
+if ($hasFp) { foreach ($d in ([IO.DirectoryInfo]$fp).EnumerateDirectories()) { if ($d.LastWriteTimeUtc -ge $cut) { $young.Add($d.LastWriteTimeUtc) } } }
+if ($hasBd) { foreach ($pk in ([IO.DirectoryInfo]$bd).EnumerateDirectories()) { foreach ($u in $pk.EnumerateDirectories()) { $f = Join-Path $u.FullName 'fingerprint'; if ([IO.Directory]::Exists($f)) { $w = [IO.Directory]::GetLastWriteTimeUtc($f); if ($w -ge $cut) { $young.Add($w) } } } } }
 $hist = @{}
-foreach ($u in $units) { $a = [int][Math]::Floor(($cnow - [IO.Directory]::GetLastWriteTimeUtc($u)).TotalSeconds / ${BUCKET_SEC}); if ($a -lt 0) { $a = 0 }; if ($a -lt 8640) { $hist[$a] = 1 + $hist[$a] } }
+foreach ($w in $young) { $a = [int][Math]::Floor(($cnow - $w).TotalSeconds / ${BUCKET_SEC}); if ($a -lt 0) { $a = 0 }; if ($a -lt ${MAX_BUCKETS}) { $hist[$a] = 1 + $hist[$a] } }
 "##units$([char]9)$($td.FullName)$([char]9)$($prof.Substring($td.FullName.TrimEnd('\\').Length + 1))"
 ($hist.GetEnumerator() | ForEach-Object { "$($_.Key):$($_.Value)" }) -join ' '
 }
@@ -101,14 +110,24 @@ foreach ($u in $units) { $a = [int][Math]::Floor(($cnow - [IO.Directory]::GetLas
 `;
   }
   const stat = osName === 'macos' ? 'stat -f %m' : 'stat -c %Y';
+  // oldest: the age in seconds of the oldest running cargo or rustc (ps etime is [[dd-]hh:]mm:ss), -1 when there is none.
+  // A folder name with a line break is skipped: it would put a line into the output that looks like a marker.
   return `
-pgrep -x cargo >/dev/null 2>&1 || pgrep -x rustc >/dev/null 2>&1 || exit 0
+oldest=$(ps -A -o etime=,comm= 2>/dev/null | awk 'BEGIN { m = -1 } { c = $2; sub(".*/", "", c); if (c != "cargo" && c != "rustc") next; t = $1; d = 0; if (index(t, "-")) { split(t, p, "-"); d = p[1]; t = p[2] } n = split(t, q, ":"); s = 0; for (i = 1; i <= n; i++) s = s * 60 + q[i]; s += d * 86400; if (s > m) m = s } END { print m }')
+[ "$oldest" -ge 0 ] 2>/dev/null || exit 0
 now=$(date +%s)
+win=$((oldest + 20))
+[ "$win" -gt ${MAX_WINDOW_SEC} ] && win=${MAX_WINDOW_SEC}
+mm=$((win / 60 + 2))
+nl=$(printf '\\n_'); nl=\${nl%_}
 for td in ${globs.join(' ')}; do
 [ -d "$td" ] || continue
+case "$td" in *"$nl"*) continue;; esac
 for prof in "$td"/*/ "$td"/*/*/; do
 prof=\${prof%/}
-{ [ -d "$prof/.fingerprint" ] && find "$prof/.fingerprint" -mindepth 1 -maxdepth 1 -type d -exec ${stat} {} + 2>/dev/null; [ -d "$prof/build" ] && find "$prof/build" -mindepth 3 -maxdepth 3 -type d -name fingerprint -exec ${stat} {} + 2>/dev/null; } | awk -v now="$now" -v td="$td" -v prof="$prof" '{ a = int((now - $1) / ${BUCKET_SEC}); if (a < 0) a = 0; if (a < 8640) c[a]++; n++ } END { if (n > 0) { printf "##units\\t%s\\t%s\\n", td, substr(prof, length(td) + 2); for (k in c) printf "%d:%d ", k, c[k]; printf "\\n" } }'
+case "$prof" in *"$nl"*) continue;; esac
+[ -d "$prof/.fingerprint" ] || [ -d "$prof/build" ] || continue
+{ [ -d "$prof/.fingerprint" ] && find "$prof/.fingerprint" -mindepth 1 -maxdepth 1 -type d -mmin -$mm -exec ${stat} {} + 2>/dev/null; [ -d "$prof/build" ] && find "$prof/build" -mindepth 3 -maxdepth 3 -type d -name fingerprint -mmin -$mm -exec ${stat} {} + 2>/dev/null; } | td="$td" prof="$prof" awk -v now="$now" '{ a = int((now - $1) / ${BUCKET_SEC}); if (a < 0) a = 0; if (a < ${MAX_BUCKETS}) c[a]++ } END { td = ENVIRON["td"]; prof = ENVIRON["prof"]; printf "##units\\t%s\\t%s\\n", td, substr(prof, length(td) + 2); for (k in c) printf "%d:%d ", k, c[k]; printf "\\n" }'
 done
 done
 `;
