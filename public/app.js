@@ -301,7 +301,7 @@ function start() {
     if (e.defaultPrevented || e.isComposing || e.keyCode === 229 || palette.isOpen || e.ctrlKey || e.altKey || e.metaKey) return;
     const inSearch = e.target === search;
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-      if ((isTyping(e.target) && !inSearch) || (phone.matches && win.dataset.detail !== undefined)) return; // the pane is open: arrows scroll it
+      if ((isTyping(e.target) && !inSearch) || e.target.closest?.('#detail, [role="log"]') || (phone.matches && win.dataset.detail !== undefined)) return; // the pane is open, or focus is in it (a log): arrows scroll it
       e.preventDefault();
       move(e.key === 'ArrowDown' ? 1 : -1);
     } else if (e.key === 'Enter' && (inSearch || e.target === $('list'))) {

@@ -181,6 +181,26 @@ test('click and arrow keys select, write #sel= into the address, and the highlig
   assert.equal(p.title(), 'Overview', 'the first row stops it');
 });
 
+test('arrow keys with the focus in the detail pane or a log scroll it: the selection stays, the key is left to the browser', async () => {
+  const p = await boot();
+  p.row('job:a/j1', 'running').click();
+  const log = dom.document.createElement('div');
+  log.attrs.role = 'log';
+  log.attrs.tabindex = '0';
+  p.els.detail.append(log);
+  for (const key of ['ArrowDown', 'ArrowUp']) {
+    for (const target of [log, p.els.detail]) {
+      const e = p.press(key, { target });
+      assert.equal(e.defaultPrevented, false, `${key} in ${target.attrs.role || 'the pane'}`);
+    }
+  }
+  assert.equal(p.hash(), '#sel=job%3Aa%2Fj1', 'the selection did not move');
+  assert.deepEqual(p.selected(), ['running:job:a/j1']);
+  const e = p.press('ArrowDown', { target: p.els.list });
+  assert.equal(e.defaultPrevented, true, 'from the list it still moves');
+  assert.equal(p.hash(), '#sel=job%3Aa%2Fj4');
+});
+
 test('typing "job" from the list: no letter is a shortcut, so the first one reaches the search field', async () => {
   const p = await boot();
   p.els.list.focus();
