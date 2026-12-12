@@ -45,9 +45,12 @@ Rules for a safe script:
 
 3. Do not write, delete, start, stop or claim anything.
 4. Keep the output small. Text only.
-5. Keep the script short. All scripts of a machine travel in one command line. Over ssh to a **Windows** machine the remote
-   `cmd.exe` accepts 8191 characters: the monitor compresses the combined script when needed and stops with an error
-   ("too long for a Windows ssh command") if it still does not fit. With every built-in collector it needs about 3 KB.
+5. Keep the script short: all scripts of a machine run as one command, every poll. Over ssh to a **Windows** machine the
+   script is sent gzip-compressed on ssh's standard input (the command line is a small fixed stub, so the remote
+   `cmd.exe` limit of 8191 characters does not apply). Over ssh to Linux and macOS it is base64 in the command line, which
+   those systems allow to be much longer. A **local** Windows machine passes the script (compressed when over about 4.5 KB of
+   text) in the command line, which Windows limits to 32 KB. With every built-in collector the combined Windows script is
+   about 3.4 KB of text.
 6. The script is **minified** before it is sent: each line is trimmed, and blank lines and lines that start with `#` are
    dropped. The minifier does not know about quoting, so inside a multi-line string or a here-doc the indentation is lost
    and a line that starts with `#` disappears. Put such text on one line (`\n`, `printf`, `"`a`n"`) instead.

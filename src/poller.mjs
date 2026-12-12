@@ -93,6 +93,8 @@ export class Poller {
         m.error = (res.error || 'no data').slice(0, 160);
         return;
       }
+      // The command ended with an error (ssh dropped: 255) after only some sections came back.
+      if (!partial && res.code && sections.some((s) => !out[s.id]?.complete)) partial = (res.error || `exit code ${res.code}`).slice(0, 160);
     }
     const finished = this.now();
     const shared = {};

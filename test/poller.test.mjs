@@ -4,6 +4,9 @@ import { loadCollectors } from '../src/collectors.mjs';
 import { validateConfig } from '../src/config.mjs';
 import { Poller } from '../src/poller.mjs';
 import { normalizeResult } from '../src/normalize.mjs';
+import { commandFor } from '../src/runner.mjs';
+import { gunzipSync } from 'node:zlib';
+import { randomBytes } from 'node:crypto';
 
 const { registry } = await loadCollectors();
 const WINDOWS_HEALTH = '{"cpu":10,"cores":4,"memTotal":8000,"memFree":2000,"disks":[],"battery":null,"plan":"Balanced","uptimeSec":5}';
@@ -220,4 +223,46 @@ test('a collector that throws while parsing is isolated', async () => {
   assert.equal(s.status, 'online');
   assert.match(s.collectorErrors.health, /no data/);
   assert.equal(s.notes[0].value, 'absent');
+});
+
+test('a non-zero exit with only some sections back (ssh dropped) shows "degraded" with ssh\'s reason; with every section back it stays online', async () => {
+  const good = { sections: { _procs: PROCS, health: WINDOWS_HEALTH, 'flag-file': 'absent' } };
+  let mode = 'dropped';
+  const poller = new Poller(config(), registry, {
+    runner: async (m, s) => {
+      const r = await fakeRunner(mode === 'dropped' ? { ...good, skip: ['flag-file'] } : good)(m, s);
+      return { ...r, code: 255, error: 'Connection reset by peer' };
+    },
+  });
+  await poller.pollOnce(poller.machines[0]);
+  const [s] = poller.snapshot();
+  assert.deepEqual([s.status, s.error], ['degraded', 'Connection reset by peer']);
+  assert.equal(s.health.cpu.pct, 10, 'the sections that arrived are shown');
+  mode = 'complete';
+  await poller.pollOnce(poller.machines[0]);
+  assert.deepEqual([poller.snapshot()[0].status, poller.snapshot()[0].error], ['online', null]);
+});
+
+test('Windows over ssh: a collector with a script far past the old 8191 character limit keeps the machine online, the whole script delivered', async () => {
+  const noise = randomBytes(9000).toString('base64');
+  const big = { id: 'big', title: 'Big', os: ['windows'], script: () => `$x='${noise}'; $x.Length`, parse: (text) => ({ notes: [{ id: 'len', label: 'Length', value: text.trim() }] }) };
+  const reg = new Map([...registry, ['big', { mod: big }]]);
+  const machines = validateConfig({ machines: [{ id: 'win', transport: 'ssh', os: 'windows', ssh: { host: 'h.example' }, collectors: ['health', 'big'] }] }, reg).machines;
+  // The fake remote receives exactly what ssh would: the command line and stdin. It answers from the script it was sent.
+  const runner = async (machine, script) => {
+    const { args, stdin } = commandFor(machine, script);
+    assert.ok(args.at(-1).length < 1200, 'the command line stays a small fixed stub');
+    const sent = gunzipSync(Buffer.from(stdin.trim(), 'base64')).toString('utf8');
+    assert.ok(sent.includes(noise), 'the whole script is delivered');
+    const nonce = /@@mm:(\w+):begin/.exec(sent)[1];
+    const answer = { health: WINDOWS_HEALTH, 'big.1': String(noise.length) };
+    let out = '';
+    for (const [, id] of sent.matchAll(/@@mm:\w+:begin:([\w.-]+)@@/g)) out += `@@mm:${nonce}:begin:${id}@@\n${answer[id] ?? answer[id.replace(/\.\d+$/, '')] ?? ''}\n@@mm:${nonce}:end:${id}@@\n`;
+    return { ok: true, code: 0, stdout: out };
+  };
+  const poller = new Poller(machines, reg, { runner });
+  await poller.pollOnce(poller.machines[0]);
+  const [s] = poller.snapshot();
+  assert.deepEqual([s.status, s.error, s.collectorErrors], ['online', null, {}]);
+  assert.equal(s.notes.find((n) => n.label === 'Length').value, String(noise.length));
 });

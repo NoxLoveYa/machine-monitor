@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { gunzipSync } from 'node:zlib';
 import { randomBytes } from 'node:crypto';
 import { quotePs, quoteSh, pathArg, isToken, helpers } from '../src/quote.mjs';
-import { combine, splitSections, minify, encodePowerShell, remoteCommand, localCommand, WINDOWS_COMMAND_MAX } from '../src/script.mjs';
-import { sshArgs, commandFor, run, sshReason } from '../src/runner.mjs';
+import { combine, splitSections, minify, encodePowerShell, remoteCommand, remotePlan, localCommand } from '../src/script.mjs';
+import { sshArgs, commandFor, sshReason } from '../src/runner.mjs';
 import { systemExecutable } from '../src/executables.mjs';
 import { loadCollectors } from '../src/collectors.mjs';
 import { procsScript, PROCS_ID } from '../src/procs.mjs';
@@ -120,31 +120,36 @@ async function allBuiltInSections(os) {
   return sections;
 }
 
-test('Windows over ssh: the command of every built-in collector fits cmd.exe (8191 characters)', async () => {
+// The script a Windows remote receives on stdin: one line of gzip + base64.
+const fromStdin = (stdin) => gunzipSync(Buffer.from(stdin.trim(), 'base64')).toString('utf8');
+
+test('Windows over ssh: the command line is a short fixed stub whatever the script; the script travels on stdin, whole', async () => {
   const script = combine('windows', await allBuiltInSections('windows'), 'abcdef012345');
-  assert.ok(encodePowerShell(script).length > 8191, 'the plain encoding alone would not fit: the test needs the compressed stub');
-  const command = remoteCommand('windows', script);
-  assert.ok(command.length < 8191, `${command.length} characters`);
-  assert.ok(command.length <= WINDOWS_COMMAND_MAX);
-  // The stub still carries the whole script.
-  const stub = Buffer.from(command.split(' ').pop(), 'base64').toString('utf16le');
-  assert.equal(gunzipSync(Buffer.from(/FromBase64String\('([^']+)'\)/.exec(stub)[1], 'base64')).toString('utf8'), script);
-});
-
-test('Windows over ssh: a short script stays plain; one that cannot fit is refused with a clear error', () => {
-  assert.equal(Buffer.from(remoteCommand('windows', 'Get-Date').split(' ').pop(), 'base64').toString('utf16le'), 'Get-Date');
-  // Random text does not compress.
+  const plan = remotePlan('windows', script, 8000);
+  assert.ok(plan.command.length < 1200, `${plan.command.length} characters`);
+  assert.equal(plan.command, remotePlan('windows', 'Get-Date', 8000).command, 'the same stub for every script');
+  assert.match(plan.command, /^powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand [A-Za-z0-9+/=]+$/);
+  assert.match(plan.stdin, /^[A-Za-z0-9+/=]+\n$/, 'one line');
+  assert.ok(fromStdin(plan.stdin).endsWith(script));
+  // Random text does not compress: far past what cmd.exe accepts (8191), and still delivered.
   const noise = randomBytes(9000).toString('base64');
-  assert.throws(() => remoteCommand('windows', noise), /too long for a Windows ssh command/);
-  assert.doesNotThrow(() => remoteCommand('linux', noise), 'a POSIX remote has no such limit');
+  const big = remotePlan('windows', noise, 8000);
+  assert.ok(big.command.length < 1200);
+  assert.ok(fromStdin(big.stdin).endsWith(noise));
+  assert.equal(remotePlan('linux', noise).stdin, undefined, 'POSIX needs no stdin');
 });
 
-test('run() reports a command that cannot be built instead of throwing', async () => {
-  const machine = { id: 'w', transport: 'ssh', os: 'windows', timeoutMs: 1000, ssh: { host: 'h.example' } };
-  const r = await run(machine, randomBytes(9000).toString('base64'));
-  assert.equal(r.ok, false);
-  assert.match(r.error, /too long/);
+test('a remote script starts with a watchdog that ends the remote command after the timeout (ssh -T sends no hang-up)', () => {
+  const decode = (command) => Buffer.from(/printf %s ([A-Za-z0-9+/=]+) \|/.exec(command)[1], 'base64').toString('utf8');
+  const posix = decode(remoteCommand('linux', 'echo hi\n', 8000));
+  assert.ok(posix.startsWith('( sleep 10; kill -KILL 0 ) >/dev/null 2>&1 & w=$!\n'), posix);
+  assert.ok(posix.trimEnd().endsWith('kill $w'), posix);
+  assert.ok(posix.includes('echo hi'));
+  assert.ok(decode(remoteCommand('macos', 'echo hi', 1500)).startsWith('( sleep 4; kill'), 'seconds are rounded up, plus 2');
+  const win = fromStdin(remotePlan('windows', 'Get-Date', 8000).stdin);
+  assert.match(win, /^\$w=\[PowerShell\]::Create\(\);\$null=\$w\.AddScript\('Start-Sleep 10;taskkill \/pid '\+\$PID\+' \/t \/f'\)\.BeginInvoke\(\)\nGet-Date$/);
 });
+
 
 test('system programs are taken from System32 by full path on Windows; the ssh path can come from the config', () => {
   const win = { platform: 'win32', env: { SystemRoot: 'C:\\Windows' }, exists: () => true };

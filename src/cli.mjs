@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { defaultConfigPath, initConfig, readConfigFile, validateConfig, collectorPathsOf, ConfigError } from './config.mjs';
 import { loadCollectors } from './collectors.mjs';
 import { Poller } from './poller.mjs';
+import { killAll } from './runner.mjs';
 import { createServer, newToken } from './server.mjs';
 import { demoState } from './demo.mjs';
 import { systemExecutable } from './executables.mjs';
@@ -97,6 +98,7 @@ async function serve(values) {
   const shutdown = () => {
     stop();
     server.close();
+    killAll(); // the polls run in their own process group: Ctrl+C does not reach them
     process.exit(0);
   };
   process.on('SIGINT', shutdown);
@@ -110,11 +112,16 @@ async function check(values) {
   console.log(`collectors: ${[...registry.keys()].join(', ')}`);
   const poller = new Poller(config.machines, registry);
   await Promise.all(poller.machines.filter((m) => !m.cfg.paused).map((m) => poller.pollOnce(m)));
+  return reportCheck(poller.snapshot());
+}
+
+// Prints one line per machine; the exit code is 1 when a machine is offline or degraded (a poll that only partly worked).
+export function reportCheck(snapshot, log = console.log) {
   let bad = 0;
-  for (const s of poller.snapshot()) {
+  for (const s of snapshot) {
     const errs = Object.entries(s.collectorErrors).map(([id, e]) => `${id}: ${e}`);
-    if (s.status === 'offline') bad++;
-    console.log(`  ${s.id.padEnd(16)} ${s.status.padEnd(8)} jobs ${s.jobs?.length ?? 0}, queues ${s.queues?.length ?? 0}, notes ${s.notes?.length ?? 0}${s.error ? `  (${s.error})` : ''}${errs.length ? `  [${errs.join('; ')}]` : ''}`);
+    if (s.status === 'offline' || s.status === 'degraded') bad++;
+    log(`  ${s.id.padEnd(16)} ${s.status.padEnd(8)} jobs ${s.jobs?.length ?? 0}, queues ${s.queues?.length ?? 0}, notes ${s.notes?.length ?? 0}${s.error ? `  (${s.error})` : ''}${errs.length ? `  [${errs.join('; ')}]` : ''}`);
   }
   return bad ? 1 : 0;
 }

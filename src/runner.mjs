@@ -1,8 +1,8 @@
 // Runs one script on one machine (locally, or through ssh) with a hard timeout. Never uses a shell.
 
-import { spawn, execFile } from 'node:child_process';
+import { spawn, execFile, execFileSync } from 'node:child_process';
 import path from 'node:path';
-import { localCommand, remoteCommand } from './script.mjs';
+import { localCommand, remotePlan } from './script.mjs';
 import { systemExecutable } from './executables.mjs';
 
 const MAX_OUTPUT = 4 * 1024 * 1024;
@@ -33,9 +33,33 @@ export function sshArgs(machine, remote) {
   return args;
 }
 
+// { file, args, stdin }: `stdin` (optional) is written to the process's standard input, then closed.
 export function commandFor(machine, script) {
   if (machine.transport === 'local') return localCommand(machine.os, script);
-  return { file: systemExecutable('ssh', { sshPath: machine.sshPath }), args: sshArgs(machine, remoteCommand(machine.os, script)) };
+  const { command, stdin } = remotePlan(machine.os, script, machine.timeoutMs);
+  return { file: systemExecutable('ssh', { sshPath: machine.sshPath }), args: sshArgs(machine, command), stdin };
+}
+
+// The processes of polls that are running now, so that quitting the monitor can end them (see killAll).
+const running = new Set();
+
+// Ends every running poll process and what it started. Synchronous: it is called just before process.exit, and the polls
+// run in their own process group (POSIX) so Ctrl+C in the terminal does not reach them.
+export function killAll(platform = process.platform) {
+  for (const child of running) {
+    try {
+      if (!child.pid) continue;
+      if (platform === 'win32') execFileSync(systemExecutable('taskkill'), ['/pid', String(child.pid), '/t', '/f'], { windowsHide: true, stdio: 'ignore' });
+      else process.kill(-child.pid, 'SIGKILL');
+    } catch {
+      try {
+        child.kill('SIGKILL');
+      } catch {
+        /* already gone */
+      }
+    }
+  }
+  running.clear();
 }
 
 // Resolves { ok, stdout, stderr, error }. Never rejects and never throws.
@@ -49,6 +73,7 @@ export function run(machine, script) {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      if (child) running.delete(child);
       resolve(r);
     };
     let file = '';
@@ -57,7 +82,12 @@ export function run(machine, script) {
       const command = commandFor(machine, script);
       file = command.file;
       // POSIX: its own process group, so the timeout can kill the shell and everything it started.
-      child = spawn(file, command.args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, shell: false, detached: process.platform !== 'win32' });
+      child = spawn(file, command.args, { stdio: [command.stdin === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'], windowsHide: true, shell: false, detached: process.platform !== 'win32' });
+      running.add(child);
+      if (command.stdin !== undefined) {
+        child.stdin.on('error', () => {}); // the process may end before it reads everything
+        child.stdin.end(command.stdin);
+      }
     } catch (err) {
       return done({ ok: false, stdout, stderr, error: `cannot start ${file ? path.basename(file) : 'the command'}: ${err.message}`.slice(0, 160) });
     }
@@ -95,6 +125,8 @@ export function sshReason(machine, code, stderr) {
 // Kills the process and everything it started.
 export function killTree(child, platform = process.platform) {
   if (!child.pid) return;
+  // Already exited and its output closed: the pid may belong to an unrelated process by now.
+  if (child.exitCode !== null && child.stdout?.destroyed) return;
   try {
     if (platform === 'win32') {
       execFile(systemExecutable('taskkill'), ['/pid', String(child.pid), '/t', '/f'], { windowsHide: true }, (err) => {

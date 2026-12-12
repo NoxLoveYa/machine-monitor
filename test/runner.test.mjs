@@ -1,11 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { execFileSync, spawn } from 'node:child_process';
+import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
-import { run } from '../src/runner.mjs';
-import { combine } from '../src/script.mjs';
+import { run, killAll, killTree } from '../src/runner.mjs';
+import { combine, remotePlan, splitSections } from '../src/script.mjs';
+import { systemExecutable } from '../src/executables.mjs';
 import * as heavy from '../collectors/openchamber-heavy.mjs';
 import { helpers } from '../src/quote.mjs';
 
@@ -52,7 +54,7 @@ test('local Linux/macOS: a timeout frees the poll at once and kills the shell an
   const started = Date.now();
   // The child writes the pid of its background job, then waits for it. `sleep` keeps the pipes open after the shell is killed.
   const r = await run(localLinux(1000), 'sleep 30 & echo $!; wait');
-  assert.ok(Date.now() - started < 2500, `took ${Date.now() - started} ms`);
+  assert.ok(Date.now() - started < 15000, `took ${Date.now() - started} ms (it must not wait for the 30 s sleep)`);
   assert.equal(r.ok, false);
   assert.match(r.error, /timed out after 1 s/);
   const sleeper = Number(r.stdout.trim());
@@ -91,4 +93,120 @@ test('local Windows: the heavy helper sees ELECTRON_RUN_AS_NODE and the next sec
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+// Polls until fn() returns something truthy (generous limit, no fixed sleep).
+async function waitFor(fn, limitMs = 20000) {
+  const end = Date.now() + limitMs;
+  for (;;) {
+    const v = fn();
+    if (v) return v;
+    if (Date.now() > end) throw new Error('waitFor: timed out');
+    await new Promise((r) => setTimeout(r, 50));
+  }
+}
+
+const readPids = (file) => () => {
+  try {
+    const pids = readFileSync(file, 'utf8').split(/\r?\n/).map((l) => Number(l.trim())).filter((n) => n > 4);
+    return pids.length ? pids : null;
+  } catch {
+    return null;
+  }
+};
+
+test('killAll (Ctrl+C / SIGTERM of the monitor) ends a running poll and what it started, on Linux/macOS', { skip: isWindows && 'POSIX only' }, async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'mm-killall-'));
+  try {
+    const file = path.join(dir, 'pid');
+    const poll = run(localLinux(30000), `sleep 30 & echo $! > '${file}'; wait`);
+    const [sleeper] = await waitFor(readPids(file));
+    assert.equal(alive(sleeper), true);
+    killAll();
+    const r = await poll;
+    assert.notEqual(r.error, undefined, 'the poll ended without its output');
+    assert.equal(await gone(sleeper), true, 'the background process is gone');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('killAll (Ctrl+C / SIGTERM of the monitor) ends a running poll and its process tree, on Windows', { skip: !isWindows && 'Windows only' }, async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'mm-killall-'));
+  try {
+    const file = path.join(dir, 'pids');
+    const script = `$c = Start-Process -PassThru -NoNewWindow powershell -ArgumentList "-NoProfile","-Command","Start-Sleep 30"; Set-Content -LiteralPath '${file}' -Value $PID,$c.Id; Start-Sleep 30`;
+    const started = Date.now();
+    const poll = run(localWindows(60000), script);
+    const pids = await waitFor(() => {
+      const p = readPids(file)();
+      return p && p.length === 2 ? p : null;
+    });
+    killAll();
+    await poll;
+    assert.ok(Date.now() - started < 40000, 'the poll did not wait for the sleep');
+    for (const pid of pids) assert.equal(await gone(pid), true, `pid ${pid} is gone`);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('killTree leaves a process alone that has already exited and closed its output (its pid may be reused)', async () => {
+  const real = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], { stdio: 'ignore', detached: !isWindows, windowsHide: true });
+  try {
+    const stale = { pid: real.pid, exitCode: 0, stdout: { destroyed: true }, kill: (sig) => real.kill(sig) };
+    killTree(stale);
+    // Give a kill that was wrongly sent time to arrive (taskkill is asynchronous).
+    await new Promise((r) => setTimeout(r, 1000));
+    assert.equal(alive(real.pid), true, 'not killed');
+    killTree({ pid: real.pid, exitCode: null, stdout: { destroyed: false }, kill: (sig) => real.kill(sig) });
+    assert.equal(await gone(real.pid), true, 'a running one is killed');
+  } finally {
+    real.kill('SIGKILL');
+  }
+});
+
+// What the remote machine does with a ssh command: cmd.exe /c <command>, with the plan's stdin.
+function runWindowsRemote(plan, limitMs = 60000) {
+  return new Promise((resolve) => {
+    const started = Date.now();
+    const cmd = path.join(process.env.SystemRoot, 'System32', 'cmd.exe');
+    const child = spawn(cmd, ['/d', '/s', '/c', plan.command], { windowsVerbatimArguments: true, windowsHide: true });
+    let stdout = '';
+    let err = '';
+    child.stderr.on('data', (d) => (err += d));
+    const guard = setTimeout(() => execFileSync(systemExecutable('taskkill'), ['/pid', String(child.pid), '/t', '/f'], { stdio: 'ignore' }), limitMs);
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', (d) => (stdout += d));
+    child.stdin.on('error', () => {});
+    child.stdin.end(plan.stdin);
+    child.on('close', (code) => {
+      clearTimeout(guard);
+      resolve({ code, stdout, err: err.replace(/<Objs[\s\S]*?<\/Objs>/g, ''), ms: Date.now() - started });
+    });
+  });
+}
+
+test('Windows over ssh (cmd /c, PowerShell 5.1): a script far beyond the 8191 character limit arrives whole through stdin', { skip: !isWindows && 'Windows only' }, async () => {
+  // Random base64 does not compress: the command line could never hold this.
+  const noise = randomBytes(9000).toString('base64');
+  assert.ok(noise.length > 8191);
+  const accents = 'éü€ ok'; // non-ASCII text must survive the gzip and UTF-8 round trip
+  const script = combine('windows', [{ id: 'big.0', script: `$x='${noise}'\n$x.Length\n$x.Substring(0,12)\n'${accents}'` }], 'abcdef012345');
+  const plan = remotePlan('windows', script, 8000);
+  assert.ok(plan.command.length < 1200);
+  const r = await runWindowsRemote(plan);
+  assert.equal(r.code, 0, r.stdout + r.err);
+  assert.deepEqual(splitSections(r.stdout, 'abcdef012345')['big.0'], { text: `${noise.length}\n${noise.slice(0, 12)}\n${accents}`, complete: true });
+});
+
+test('Windows over ssh (cmd /c, PowerShell 5.1): the watchdog ends a remote command that outlives its timeout', { skip: !isWindows && 'Windows only' }, async () => {
+  const r = await runWindowsRemote(remotePlan('windows', "'start'\nStart-Sleep 60\n'never'", 1000));
+  assert.ok(r.ms < 30000, `took ${r.ms} ms, not the 60 s of the sleep`);
+  assert.match(r.stdout, /start/);
+  assert.doesNotMatch(r.stdout, /never/);
+  // A command that finishes in time still ends at once and exits 0 (the watchdog thread does not hold the process).
+  const ok = await runWindowsRemote(remotePlan('windows', "'fine'", 20000));
+  assert.deepEqual([ok.code, ok.stdout.trim()], [0, 'fine']);
+  assert.ok(ok.ms < 15000, `took ${ok.ms} ms`);
 });

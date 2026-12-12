@@ -40,8 +40,9 @@ export function combine(os, sections, nonce) {
   return parts.join('\n') + '\n';
 }
 
-// PowerShell -EncodedCommand argument. Scripts whose plain encoding is longer than `maxPlain` travel gzip-compressed inside a small stub.
-// Local: CreateProcess allows 32 KB. Over ssh to Windows the remote cmd.exe allows 8191 characters (see remoteCommand).
+// PowerShell -EncodedCommand argument for a local run. Scripts whose plain encoding is longer than `maxPlain` travel
+// gzip-compressed inside a small stub. CreateProcess allows 32 KB of command line, which is far more than any real script
+// needs once compressed. (Over ssh to Windows the script does not travel in the command line at all, see remotePlan.)
 export function encodePowerShell(script, maxPlain = 12000) {
   const utf16 = (s) => Buffer.from(s, 'utf16le').toString('base64');
   const direct = utf16(script);
@@ -64,22 +65,46 @@ export function localCommand(os, script, resolve = systemExecutable) {
   return { file: '/bin/sh', args: ['-c', script] };
 }
 
-// Windows OpenSSH runs the remote command through `cmd.exe /c`, which refuses more than 8191 characters.
-export const WINDOWS_PLAIN_MAX = 7000;
-export const WINDOWS_COMMAND_MAX = 8000;
+// How long after the poll's timeout the remote watchdog fires: the local ssh is killed at `timeoutMs`, the watchdog is the backstop.
+const watchdogSeconds = (timeoutMs) => Math.ceil(timeoutMs / 1000) + 2;
 
-// The one command string ssh sends to the remote account. It holds only base64 characters and fixed words.
-export function remoteCommand(os, script) {
+// Windows OpenSSH runs the remote command through `cmd.exe /c`, which refuses more than 8191 characters. So the command is
+// a small fixed stub and the script itself (gzip, base64, one line) is sent on ssh's stdin: there is no length limit.
+// The stub reads one line, so it does not depend on the end-of-file reaching the remote process.
+const WINDOWS_STUB = [
+  '$s=[Console]::In.ReadLine()',
+  '$m=New-Object IO.MemoryStream(,[Convert]::FromBase64String($s))',
+  '$r=New-Object IO.StreamReader((New-Object IO.Compression.GZipStream($m,[IO.Compression.CompressionMode]::Decompress)),[Text.Encoding]::UTF8)',
+  'Invoke-Expression $r.ReadToEnd()',
+].join(';');
+
+// The script as the remote shell runs it, with a watchdog that ends the remote command when the poll's timeout has passed
+// (ssh -T has no SIGHUP: killing the local ssh would leave the remote command running).
+// POSIX: a background subshell kills the whole process group (sshd starts the command in its own session). Its output is
+// redirected so a leftover `sleep` never holds the ssh pipe open. Windows: a second runspace of the same PowerShell ends its process tree.
+export function remoteScript(os, script, timeoutMs) {
+  const n = watchdogSeconds(timeoutMs);
   if (os === 'windows') {
-    const command = `powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ${encodePowerShell(script, WINDOWS_PLAIN_MAX)}`;
-    if (command.length > WINDOWS_COMMAND_MAX) {
-      throw new Error(`the combined script is too long for a Windows ssh command (${command.length} characters after compression, limit ${WINDOWS_COMMAND_MAX}): disable a collector on this machine`);
-    }
-    return command;
+    return `$w=[PowerShell]::Create();$null=$w.AddScript('Start-Sleep ${n};taskkill /pid '+$PID+' /t /f').BeginInvoke()\n${script}`;
   }
-  const b64 = Buffer.from(script, 'utf8').toString('base64');
-  return `sh -c "$(printf %s ${b64} | base64 -d)"`;
+  return `( sleep ${n}; kill -KILL 0 ) >/dev/null 2>&1 & w=$!\n${script.endsWith('\n') ? script : `${script}\n`}kill $w\n`;
 }
+
+// What ssh runs and sends: { command, stdin }. `command` holds only base64 characters and fixed words; `stdin` is a line to
+// write to ssh's standard input (Windows) or undefined.
+export function remotePlan(os, script, timeoutMs = 8000) {
+  const full = remoteScript(os, script, timeoutMs);
+  if (os === 'windows') {
+    const stub = Buffer.from(WINDOWS_STUB, 'utf16le').toString('base64');
+    return {
+      command: `powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ${stub}`,
+      stdin: `${gzipSync(Buffer.from(full, 'utf8')).toString('base64')}\n`,
+    };
+  }
+  return { command: `sh -c "$(printf %s ${Buffer.from(full, 'utf8').toString('base64')} | base64 -d)"`, stdin: undefined };
+}
+
+export const remoteCommand = (os, script, timeoutMs) => remotePlan(os, script, timeoutMs).command;
 
 // Splits combined output into { id: { text, complete } }.
 export function splitSections(stdout, nonce) {
