@@ -1,6 +1,7 @@
 // The WebGL background: one full-screen triangle drawn by a fragment shader (bg-beams.js), cheap on purpose.
-//   - the device pixel ratio is capped at 1.5 and the canvas is `scale` (0.5) of the CSS size, upscaled by CSS;
-//   - at most 30 frames a second, 15 while nothing runs (`setActive(false)`);
+//   - the device pixel ratio is capped at 1.5 and the canvas is `scale` of the CSS size, smoothly upscaled by CSS;
+//   - one frame per display refresh (requestAnimationFrame) while the tab is visible, so the drift is as smooth as the screen;
+//     the clock `t` advances by the real time between frames (times `speed(uniforms)`), so frame timing never makes it stutter;
 //   - no frame while the tab is hidden; one still frame under prefers-reduced-motion;
 //   - without WebGL (or after a lost context) the page keeps its CSS gradient: <html class="no-webgl">;
 //   - it can be turned off for good (`enable(false)`, the choice is kept in localStorage).
@@ -9,9 +10,9 @@
 
 const STORE_KEY = 'mm.shader';
 const MAX_DPR = 1.5;
-const FRAME_SLACK_MS = 2;
-const EASE = 0.04; // per frame, how fast a uniform follows its target
-const POINTER_EASE = 0.06;
+const EASE_S = 0.5; // time constant (seconds) of a uniform following its target
+const POINTER_EASE_S = 0.25;
+const MAX_DT_S = 0.1; // a longer gap (a stalled tab) does not make the beams jump
 const WRAP_S = 3600;
 
 export function readShaderOn() {
@@ -50,17 +51,18 @@ export function mountPerf(gfx) {
   }, 1500);
   setInterval(() => {
     const s = gfx.stats;
-    el.textContent = `shader ${s.width}x${s.height} (dpr ${s.dpr}, scale ${s.scale}) cap ${s.fps}/${s.idleFps} fps\nframes ${s.frames}  now ${s.frames - lastFrames} fps  cpu submit ${s.cpuMs.toFixed(3)} ms\n${bench}`;
+    el.textContent = `shader ${s.width}x${s.height} (dpr ${s.dpr}, scale ${s.scale}) one frame per display refresh\nframes ${s.frames}  now ${s.frames - lastFrames} fps  cpu submit ${s.cpuMs.toFixed(3)} ms\n${bench}`;
     lastFrames = s.frames;
   }, 1000);
 }
 
 const VERTEX = 'attribute vec2 a;void main(){gl_Position=vec4(a,0.,1.);}';
 
-// -> { set(name, value), setActive(bool), enable(bool), bench(frames), stats } or null when there is no WebGL (the class is set).
+// -> { set(name, value), enable(bool), bench(frames), stats } or null when there is no WebGL (the class is set).
+// `speed(shownUniforms)` -> how fast the clock `t` runs (1 = real time); the clock is integrated, so a changing speed never jumps it.
 // The WebGL context is made when the shader is first turned on, so a page that starts with it "off" never makes one. A lost context
 // is rebuilt (program, buffer) when the browser gives it back.
-export function startShader(canvas, frag, { scale = 0.5, fps = 30, idleFps = 15, still = 7.5, uniforms = {}, on = true } = {}) {
+export function startShader(canvas, frag, { scale = 0.5, still = 7.5, speed = () => 1, uniforms = {}, on = true } = {}) {
   const root = document.documentElement;
   const fallback = () => {
     root.classList.toggle('no-webgl', true);
@@ -116,26 +118,27 @@ export function startShader(canvas, frag, { scale = 0.5, fps = 30, idleFps = 15,
   const shown = {};
   const pointer = [0.5, 0.6];
   const pointerTo = [0.5, 0.6];
-  const stats = { frames: 0, cpuMs: 0, width: 0, height: 0, fps, idleFps, dpr: 1, scale };
+  const stats = { frames: 0, cpuMs: 0, width: 0, height: 0, dpr: 1, scale };
   let width = 0;
   let height = 0;
   let enabled = on;
-  let active = true;
   let lost = false;
   let raf = 0;
   let resizeRaf = 0;
-  let last = -Infinity;
-  let lastT = 0;
+  let prev = null; // the timestamp of the previous frame; null after a pause
+  let clock = still; // seconds the beams have drifted
 
-  function draw(t) {
+  // `seconds`: the value of `t`; `dt`: the real time since the last drawn frame (0: no easing, for a redraw in place).
+  function draw(seconds, dt) {
     const t0 = performance.now();
-    pointer[0] += (pointerTo[0] - pointer[0]) * POINTER_EASE;
-    pointer[1] += (pointerTo[1] - pointer[1]) * POINTER_EASE;
+    const follow = (tau) => 1 - Math.exp(-dt / tau);
+    pointer[0] += (pointerTo[0] - pointer[0]) * follow(POINTER_EASE_S);
+    pointer[1] += (pointerTo[1] - pointer[1]) * follow(POINTER_EASE_S);
     gl.uniform2f(where('r'), width, height);
-    gl.uniform1f(where('t'), (t / 1000) % WRAP_S); // a float that grows for days loses its precision: the beams restart once an hour
+    gl.uniform1f(where('t'), seconds);
     gl.uniform2f(where('m'), pointer[0], pointer[1]);
     for (const [k, v] of Object.entries(target)) {
-      shown[k] = shown[k] === undefined || reduced() ? v : shown[k] + (v - shown[k]) * EASE;
+      shown[k] = shown[k] === undefined || reduced() ? v : shown[k] + (v - shown[k]) * follow(EASE_S);
       gl.uniform1f(where(k), shown[k]);
     }
     gl.drawArrays(gl.TRIANGLES, 0, 3);
@@ -149,21 +152,24 @@ export function startShader(canvas, frag, { scale = 0.5, fps = 30, idleFps = 15,
   const halt = () => {
     if (raf) cancelAnimationFrame(raf);
     raf = 0;
+    prev = null;
   };
-  function loop(t) {
+  // One frame per rAF callback. The clock moves by the time since the last frame, so uneven frames still give an even drift.
+  function loop(now) {
     raf = 0;
     if (!shouldRun()) return;
     raf = requestAnimationFrame(loop);
-    if (t - last < 1000 / (active ? fps : idleFps) - FRAME_SLACK_MS) return;
-    last = t;
-    lastT = t;
-    draw(t);
+    const dt = prev === null ? 0 : Math.min(Math.max((now - prev) / 1000, 0), MAX_DT_S);
+    prev = now;
+    // a float that grows for days loses its precision: the beams restart once an hour
+    clock = (clock + dt * (speed(shown) || 0)) % WRAP_S;
+    draw(clock, dt);
   }
   const kick = () => {
     if (!raf && shouldRun()) raf = requestAnimationFrame(loop);
   };
   const drawStill = () => {
-    if (usable()) draw(still * 1000);
+    if (usable()) draw(still, 0);
   };
 
   // Sizes the canvas to the window; a size that did not change touches nothing (setting canvas.width clears it). A resized canvas
@@ -182,7 +188,7 @@ export function startShader(canvas, frag, { scale = 0.5, fps = 30, idleFps = 15,
     gl.viewport(0, 0, width, height);
     stats.width = width;
     stats.height = height;
-    if (usable() && !document.hidden) draw(reduced() ? still * 1000 : lastT);
+    if (usable() && !document.hidden) draw(reduced() ? still : clock, 0);
   }
 
   // A window being dragged fires many resize events: one resize per frame.
@@ -236,10 +242,6 @@ export function startShader(canvas, frag, { scale = 0.5, fps = 30, idleFps = 15,
       target[name] = value;
       if (reduced()) drawStill();
     },
-    // Something is running: 30 fps, else 15.
-    setActive(value) {
-      active = value;
-    },
     enable(value) {
       if (enabled === value) return;
       enabled = value;
@@ -261,7 +263,7 @@ export function startShader(canvas, frag, { scale = 0.5, fps = 30, idleFps = 15,
       const px = new Uint8Array(4);
       const a = performance.now();
       for (let i = 0; i < frames; i++) {
-        draw(1000 + i * 33);
+        draw(1 + i * 0.016, 0);
         gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
       }
       return (performance.now() - a) / frames;

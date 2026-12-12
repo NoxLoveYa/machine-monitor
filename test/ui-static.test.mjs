@@ -84,15 +84,20 @@ test('style.css: secondary and tertiary text reach 4.5:1 on the card surfaces', 
   assert.ok(contrast(token('gray'), token('s2')) >= 3, 'grey fills of a dimmed row are visible');
 });
 
-// The window is glass over the beams. The beams are brightest with mood "bad" (a failure or an offline machine on screen): acc is at
-// most 1.12 + 0.1 mood = 1.22, so the core is saturated and the colour is the shader's `hot` at (.35 + .5) strength plus its base
-// (about (0.88, 0.34, 0.40)). The colours come from the shader source, so a brighter beam fails this test. Text must hold 4.5:1
+// The window is glass over the beams. The beams are brightest where coverage `g` and `core` reach 1 (both are capped at 1 by the
+// shader: g = 1 - exp(-x), core = smoothstep): the colour is the shader's `hot` at (.35 + .5) strength plus its base (about
+// (0.88, 0.34, 0.40)). The colours come from the shader source, so a brighter beam fails this test. Text must hold 4.5:1
 // there, on the glass (both stops of its gradient) and on a tile (a white film over the glass), and so must the search placeholder.
 test('style.css: text on the window glass and on a tile reaches 4.5:1 even over the hottest beam, placeholder included', () => {
   const css = read('style.css');
   const beams = read('bg-beams.js');
-  assert.match(beams, /acc\*=1\.12\+\.1\*mood;/, 'the shader strength this test assumes');
+  assert.match(beams, /float g=1\.-exp\(-acc\*[\d.]+\);/, 'the coverage is capped at 1');
+  assert.match(beams, /float core=smoothstep\(/, 'and so is the core');
   assert.match(beams, /col\+=mix\(crimson,hot,core\*core\)\*g\*\(\.35\+\.5\*core\);/, 'the beam colour this test assumes');
+  assert.match(beams, /col\+=\(hash\(fc\)-\.5\)\*\(([\d.]+)\/255\.\);/, 'a static dither of a few 1/255');
+  assert.ok(Number(/col\+=\(hash\(fc\)-\.5\)\*\(([\d.]+)\/255\./.exec(beams)[1]) <= 3, 'a dither that is not visible as noise');
+  assert.equal(beams.match(/hash\(/g).length, 1, 'hash() is used once, for the static dither: no per-frame noise and no twinkling stars');
+  assert.doesNotMatch(beams, /hash\([^)]*\bt\b/, 'and it never sees the clock');
   const vec = (src) => src.split(',').map(Number);
   const base = vec(/vec3 col=vec3\(([^)]*)\)/.exec(beams)[1]);
   const hotColour = vec(/hot=vec3\(([^)]*)\)/.exec(beams)[1]);

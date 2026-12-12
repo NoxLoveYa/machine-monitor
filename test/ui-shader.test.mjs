@@ -67,7 +67,7 @@ function page({ hidden = false, reduced = false, dpr = 1, size = [1000, 800], gl
   };
 }
 
-// Runs one second of a 60 Hz display and returns how many frames the shader drew.
+// Runs one second of a 60 Hz display and returns how many frames the shader drew (with a pending frame, as the harness asks for one).
 function drawnInOneSecond(p, from = 0) {
   const before = p.gl.draws;
   for (let t = from; t < from + 1000; t += 1000 / 60) p.step(t);
@@ -122,29 +122,54 @@ test('resize: a burst of events is one resize, a size that did not change touche
   assert.ok(p.gl.draws >= before + 1, 'the blank canvas is drawn in the same frame');
 });
 
-test('time: the shader gets seconds wrapped to an hour, so its floats keep their precision after days', () => {
+test('time: the clock follows the real time between frames, keeps its precision (wrapped to an hour) and never jumps after a stall', () => {
   const p = page();
-  startShader(p.canvas, 'x');
+  startShader(p.canvas, 'x', { still: 0 });
   p.step(10_000);
-  assert.equal(p.gl.uniforms.t, 10);
-  p.step(3_600_000 + 11_000);
-  assert.equal(Math.round(p.gl.uniforms.t), 11);
-  p.step(40 * 86_400_000 + 5000);
+  assert.equal(p.gl.uniforms.t, 0, 'the first frame starts the clock');
+  p.step(10_050);
+  assert.ok(Math.abs(p.gl.uniforms.t - 0.05) < 1e-9, `moves by the elapsed time, got ${p.gl.uniforms.t}`);
+  p.step(10_050 + 3_600_000); // the tab was stalled for an hour: one capped step, not a jump
+  assert.ok(Math.abs(p.gl.uniforms.t - 0.15) < 1e-9, `got ${p.gl.uniforms.t}`);
+  for (let now = 3_700_000, i = 0; i < 40; i++, now += 100) p.step(now);
   assert.ok(p.gl.uniforms.t < 3600 && p.gl.uniforms.t >= 0);
+
+  const fast = page();
+  startShader(fast.canvas, 'x', { still: 0, speed: () => 2 });
+  fast.step(0);
+  fast.step(100);
+  assert.ok(Math.abs(fast.gl.uniforms.t - 0.2) < 1e-9, 'the speed scales the clock');
 });
 
-test('frame rate: 30 a second while something runs, 15 while nothing does', () => {
+test('speed changes the clock rate without moving it: the clock is integrated, never recomputed', () => {
   const p = page();
-  const gfx = startShader(p.canvas, 'x', { uniforms: { mood: 0 } });
-  const busy = drawnInOneSecond(p, 0);
-  assert.ok(busy >= 28 && busy <= 31, `about 30 frames, got ${busy}`);
-  gfx.setActive(false);
-  const idle = drawnInOneSecond(p, 1000);
-  assert.ok(idle >= 14 && idle <= 16, `about 15 frames, got ${idle}`);
-  gfx.setActive(true);
-  const again = drawnInOneSecond(p, 2000);
-  assert.ok(again >= 28 && again <= 31, `back to 30, got ${again}`);
-  assert.equal(p.canvas.hidden, false, 'the canvas shows once the harness runs');
+  const gfx = startShader(p.canvas, 'x', { still: 0, uniforms: { energy: 0 }, speed: (u) => 1 + u.energy });
+  p.step(0);
+  for (let now = 16; now <= 1000; now += 16) p.step(now);
+  const before = p.gl.uniforms.t;
+  gfx.set('energy', 1);
+  p.step(1016);
+  const jump = p.gl.uniforms.t - before;
+  assert.ok(jump > 0 && jump < 0.05, `no jump when the speed changes, moved ${jump}`);
+});
+
+test('frame rate: one frame per display refresh while visible (60 Hz and 144 Hz alike), none while hidden', () => {
+  for (const hz of [60, 144]) {
+    const p = page();
+    const gfx = startShader(p.canvas, 'x', { uniforms: { mood: 0 } });
+    let refreshes = 0;
+    const before = p.gl.draws;
+    for (let t = 0; t < 1000; t += 1000 / hz) {
+      p.step(t);
+      refreshes++;
+    }
+    assert.equal(p.gl.draws - before, refreshes, `a frame for each of ${refreshes} refreshes at ${hz} Hz`);
+    assert.equal(gfx.stats.frames, p.gl.draws);
+    assert.equal(p.canvas.hidden, false, 'the canvas shows once the harness runs');
+  }
+  const hidden = page({ hidden: true });
+  startShader(hidden.canvas, 'x');
+  assert.equal(drawnInOneSecond(hidden), 0, 'no frame while hidden');
 });
 
 test('a hidden tab: no frame is asked for, a pending one is cancelled, and the loop resumes when the tab is shown', () => {

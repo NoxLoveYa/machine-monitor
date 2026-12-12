@@ -40,7 +40,7 @@ function start() {
   const search = $('q');
   const announcer = createAnnouncer($('live'), () => document.hidden);
   const phone = typeof matchMedia === 'function' ? matchMedia(PHONE) : { matches: false };
-  const gfx = $('bg') ? startShader($('bg'), BEAMS_FRAG, { uniforms: { mood: 0, energy: 0.3 }, on: app.shaderOn }) : null;
+  const gfx = $('bg') ? startShader($('bg'), BEAMS_FRAG, { uniforms: { mood: 0, energy: 0.3 }, speed: (u) => 1 + u.energy, on: app.shaderOn }) : null;
   if (gfx && /[?&]perf\b/.test(location.search)) mountPerf(gfx);
   // The clock of the data: the server's time at the last good poll, moving on with the page. When the server stops answering it stops
   // at the moment "Reconnecting" starts: elapsed times and "… ago" do not keep counting for a machine we cannot hear from.
@@ -201,7 +201,6 @@ function start() {
       gfx.set('mood', MOOD[root.dataset.mood] ?? 0);
       // Reconnecting: the beams calm down, as for an idle fleet; nothing is known to be running.
       gfx.set('energy', app.stale ? 0 : Math.min(1, built.counts.running / 5));
-      gfx.setActive(!app.stale && built.counts.running > 0);
     }
     palette.refresh();
     announcer.flush(t);
