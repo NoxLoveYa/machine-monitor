@@ -1,77 +1,289 @@
 # machine-monitor
 
 A live, read-only monitor for the machines you build and test on. One local web page shows, per machine, what is being
-compiled, tested and analysed, the queue of heavy jobs, and the machine's health (CPU, memory, disks, power).
+compiled, tested and analysed, the queue of heavy jobs, and the machine's health (CPU, memory, disks, power, GPU). Jobs
+are grouped by project across all machines, so "what is `app` doing right now, and where" is one card.
 
-![machine-monitor with three demo machines](docs/screenshot.png)
+![The Projects tab with three demo machines](docs/screenshot.png)
 
-*(The screenshot comes from `serve --demo`: the machines are invented.)*
+*(The Projects tab at about 1440 px, from `serve --demo`: the machines and projects are invented.)*
 
 - **Zero dependencies.** Node 22 or newer, standard library only. No `npm install`, no build step, no CDN.
 - **Read-only.** It reads process lists, a few log tails and system numbers. It never starts, stops, claims or writes anything on a machine.
 - **Local first.** It listens on `127.0.0.1`. `--lan` opens it to your network and then needs a random token.
+- **Project-agnostic.** A project is stated once in the config (folder, worktree pattern, presets such as `rust-cargo`). Every machine then finds its builds, test runs and step logs, with no per-machine regular expressions.
+- **One command to add or remove a machine.** `add mac --ssh alice@mac` asks the machine for its OS (read-only, host key checked first) and writes a short entry; `remove`, `list` and `expand` edit and show the file.
+- **Hot reload.** A saved config applies within about 2 s without a restart. A broken file keeps the running config and shows the reason in a banner.
+- **GPU.** Name, load, memory, temperature, power and encoder/decoder load for NVIDIA, AMD, Intel and Apple GPUs (the [`gpu` collector](#built-in-collectors)).
+- **A page built for a screen that stays open all day.** A fleet strip with a tile per machine, tabs for **Projects**, **Machines** and **Activity** (a feed of what started, finished or failed), a `Ctrl`/`⌘`+`K` command palette, and keyboard shortcuts. Dark violet theme in the style of modern developer tools. Motion is one-shot: an idle page runs no animation and no animation-frame loop (see [The page](#the-page)).
 - **Extensible.** Machines and what is read from them are config. New sources are small plug-in modules ([collectors](docs/collectors.md)).
-- Windows, macOS and Linux machines, local or over SSH. Dark "liquid glass" page that follows Apple's Human Interface Guidelines.
+- Windows, macOS and Linux machines, local or over SSH.
 
 ## Quick start
 
 ```sh
-node bin/machine-monitor.mjs init     # writes a starter config with only this machine
-node bin/machine-monitor.mjs          # starts the page and opens it
+node bin/machine-monitor.mjs init                 # writes a starter config (version 2) with only this machine
+node bin/machine-monitor.mjs add mac --ssh alice@mac --name "Mac mini"   # add an ssh machine (see below)
+node bin/machine-monitor.mjs list                 # machines, projects and collectors; no ssh, no polling
+node bin/machine-monitor.mjs remove mac           # take it out again
+node bin/machine-monitor.mjs                      # serve: starts the page and opens it
 ```
 
-`monitor.ps1` and `monitor.sh` are thin launchers for the same command. Other commands:
+`add` for an ssh machine first asks it which OS it runs (`uname -s`, then a fixed PowerShell one-liner) through the same
+hardened ssh as a poll. **The machine's host key must already be in your `known_hosts`**: `add` never writes it. If it is not,
+nothing is written and the command prints the `ssh` line to run once by hand; run it, check the fingerprint, accept it, then
+run `add` again. With `--os windows|macos|linux` the entry is written even when the machine cannot be reached now (the same
+text is then a warning). A running `serve` picks the change up within about 2 s. `--dry-run` shows the result and writes nothing.
 
-| Command / option | What it does |
+`monitor.ps1` and `monitor.sh` are thin launchers for the same command.
+
+## Commands
+
+`machine-monitor [command] [options]`. Without a command it is `serve`. An option that a command does not take is a usage
+error (exit 2), not ignored.
+
+| Command | What it does | Options (besides `--config`, `--profile`, `-h`/`--help`) |
+|---|---|---|
+| `serve` (default) | Start the web page. A changed config file is applied within about 2 s (see [Hot reload](#hot-reload)). | `--port`, `--lan`, `--no-browser`, `--demo` |
+| `init` | Write a starter config (version 2, this machine only) if there is none. Never overwrites. | none |
+| `check` | Validate the config, load the collectors, poll every machine once and print what was found, plus config warnings. Exit code 1 if a machine is offline or degraded. | none |
+| `add <id>` | Add a machine to the config file. Keeps the previous file as `<file>.bak`. | `--ssh [user@]host` (an ssh machine; without it: this computer), `--ssh-port <n>`, `--key <file>`, `--os auto\|windows\|macos\|linux`, `--name <text>`, `--root <path>` (folder holding the project checkouts on that machine), `--paused`, `--no-probe` (do not ask the machine for its OS; needs `--os`), `--dry-run` |
+| `remove <id>` | Remove a machine from the config file (backup `<file>.bak`). A version 1 file keeps at least one machine. | `--dry-run` |
+| `list` | The machines, their projects and collectors. No ssh, no polling. | `--json` (for scripts) |
+| `expand [<id>]` | The collector entries each machine runs once defaults and projects are applied, as JSON. Use it to see what a project produced. | none |
+| `migrate` | Turn a version 1 config into version 2: writes `<name>.v2.json` beside it and never overwrites a file. See [Version 1 files](#version-1-files). | `--in-place` (replace the file after copying the original to `<name>.v1.bak.json`), `--dry-run` (show the result, write nothing) |
+| `leakcheck` | Scan the repository files for private values (see [Development](#development)). Exit code 1 on a hit. Run it before you publish. | `--history` (every stored file version and commit message too) |
+
+| Option | Meaning |
 |---|---|
-| `serve` (default) | Start the web page. |
-| `init` | Write a starter config if there is none. Never overwrites. |
-| `check` | Validate the config, load the collectors, poll every machine once and print what was found. Exit code 1 if a machine is offline or degraded. |
 | `--config <file>` | Config file. Default: `%APPDATA%\machine-monitor\config.json` on Windows, `$XDG_CONFIG_HOME/machine-monitor/config.json` (else `~/.config/...`) elsewhere. |
-| `--port <n>` | Port. Default from the config, else 8787. `0` picks a free one. |
+| `--profile <name>` | The config file `<name>.json` in the folder of the default one (`name`: lowercase letters, digits, `-`, `_`). Not together with `--config`. See [Using it for several projects](#using-it-for-several-projects). |
+| `--port <n>` | Web port. Default from the config, else 8787. `0` picks a free one. |
 | `--lan` | Listen on all interfaces; every request needs the token printed at start. |
 | `--no-browser` | Do not open the page. |
-| `--demo` | Serve three invented machines (no config needed). |
-| `leakcheck [--history]` | Scan the repository files (with `--history`: every stored file version and commit too) for private values, see [Development](#development). Exit code 1 on a hit. Run it before you publish. |
+| `--demo` | Serve three invented machines and one invented project (no config needed; no hot reload). |
+
+**Exit codes.** `0` ok. `1` invalid config, file error, machine id taken or unknown, a bad value for a known option
+(`--os bogus`, `--ssh-port 0`, a relative `--root`), a `check` with an offline or degraded machine, or `leakcheck` found
+something. `2` wrong command line (unknown command or option, an option the command does not take, missing or extra
+arguments, `--config` together with `--profile`, `--in-place` with `--dry-run`, `--ssh-port` or `--key` without `--ssh`).
+`3` `add` could not probe the machine's OS (host key not trusted, ssh failed, a WSL login shell): nothing was written.
 
 ## Config
 
-The config is a JSON file **outside the repository**. It is data only; it is never run as code. See
-[`examples/config.example.json`](examples/config.example.json).
+The config is a JSON file **outside the repository**. It is data only; it is never run as code. The complete example
+below is [`examples/config.example.json`](examples/config.example.json). `"version": 2` turns on projects, presets and the
+short machine forms; a file without `version` is [version 1](#version-1-files) and still loads.
 
 ```json
 {
+  "version": 2,
   "port": 8787,
-  "collectorPaths": ["~/my-collectors"],
+  "defaults": {
+    "collectors": ["health", "gpu", "processes", { "id": "top", "options": { "count": 3 } }],
+    "roots": { "windows": "C:\\work", "macos": "~/work", "linux": "~/work" }
+  },
+  "projects": [
+    {
+      "id": "app",
+      "name": "App",
+      "folder": "app",
+      "worktree": "-wt-(?<wt>[\\w-]+)",
+      "presets": {
+        "rust-cargo": { "targetDir": "target/dev" },
+        "step-log": { "log": "target/dev/checks.log", "jobMatch": "checks\\.(ps1|sh)", "step": "^=== ", "stepDone": "^(PASS|FAIL):" }
+      }
+    }
+  ],
   "machines": [
+    {
+      "id": "desktop",
+      "name": "Desktop",
+      "os": "windows",
+      "root": "D:\\work",
+      "collectors": [
+        { "id": "ghidra", "project": "app", "options": { "projectsDir": "D:\\ghidra\\projects", "keepFinishedHours": 24 } },
+        { "id": "openchamber-heavy", "options": { "node": "C:\\Apps\\OpenChamber\\Server.exe", "script": "C:\\Apps\\OpenChamber\\heavy.cjs" } }
+      ]
+    },
+    {
+      "id": "mac",
+      "name": "Mac mini",
+      "os": "macos",
+      "ssh": "alice@mac",
+      "collectors": [{ "id": "ghidra", "project": "app", "options": { "projectsDir": "~/ghidra/projects" } }]
+    },
     {
       "id": "laptop",
       "name": "Laptop",
-      "transport": "ssh",
       "os": "windows",
-      "ssh": { "host": "laptop.example", "user": "alice", "identityFile": "~/.ssh/monitor_key", "port": 22 },
-      "intervalMs": 5000,
-      "timeoutMs": 8000,
-      "collectors": [{ "id": "health" }, { "id": "top", "options": { "count": 3 } }]
+      "ssh": { "host": "laptop.example", "user": "alice", "identityFile": "~/.ssh/monitor_key" },
+      "projects": { "app": { "presets": { "step-log": false } } },
+      "collectors": [{ "id": "flag-file", "name": "busy", "options": { "path": "C:\\work\\busy", "label": "Busy flag" } }]
     }
   ]
 }
 ```
 
+What this gives: every machine runs `health`, `gpu`, `processes` and `top` (the defaults). The project `app` is applied to
+every machine: the checkout is `<root>/app` and its worktrees `<root>/app-wt-<name>`. On `desktop` the root is `D:\work`, on
+`mac` it is `~/work` (from `defaults.roots`), on `laptop` `C:\work`. Cargo builds under `…\app*\target\dev` get the
+"units rebuilt" bar, and the check script's log gets "step N of M" on the running jobs (not on `laptop`, where the preset is
+turned off). `node bin/machine-monitor.mjs expand desktop` prints exactly what a machine ends up with.
+
+### Top level
+
 | Field | Meaning |
 |---|---|
+| `version` | `2`. Absent or `1`: [version 1](#version-1-files). Any other value is an error. |
 | `port` | Web port (default 8787). |
 | `sshPath` | Path of the `ssh` program (optional). Default: on Windows the built-in OpenSSH (`System32\OpenSSH\ssh.exe`, else `ssh` from `PATH`); elsewhere `ssh` from `PATH`. |
 | `collectorPaths` | Folders with extra collector modules (`*.mjs`). `~` is your home folder. |
-| `machines[].id` | Short name: lowercase letters, digits, `-`, `_`. Unique. |
-| `machines[].name` | Shown in the card (default: the id). |
-| `machines[].transport` | `local` (this machine) or `ssh`. |
-| `machines[].os` | `windows`, `macos` or `linux`: decides the shell (PowerShell or sh) and which collectors apply. |
-| `machines[].ssh` | `host`, `user` (optional), `identityFile` (optional), `port` (optional). Needs key login: ssh runs in batch mode and never asks for a password. The host must already be in your `known_hosts`: run `ssh <user>@<host>` once by hand and accept its key (see [Security notes](#security-notes)). |
-| `machines[].intervalMs` | Poll interval. Default 3000 (local), **5000 for a local Windows machine** (every poll starts PowerShell, about half a second of CPU: at 3 s that is roughly 15 % of a core) and 5000 (ssh). The minimum is 1000 (local) and **5000 (ssh)**. |
-| `machines[].timeoutMs` | Hard timeout of one poll (default 10000 local, 8000 ssh). The process is killed after that. |
-| `machines[].paused` | `true`: not polled, shown as "Paused". |
-| `machines[].collectors` | List of `"id"` or `{ "id", "options", "intervalMs", "enabled" }`. Default: `health` and `processes`. A collector may be listed twice (two `flag-file` entries with different paths). A per-entry `intervalMs` is a whole number of at least the machine's minimum. |
+| `defaults.collectors` | The collector entries every machine starts from. Default `["health", "processes"]`. |
+| `defaults.roots` | `{ "windows"?, "macos"?, "linux"? }`: the folder that holds the project checkouts, per OS. |
+| `projects` | List of projects (below). Optional. |
+| `machines` | List of machines (below). May be empty: the page then says how to add one. |
+
+### Projects
+
+A project is stated once and applies to every machine (a machine can opt out or override, see below).
+
+| Field | Meaning |
+|---|---|
+| `id` | Short name: lowercase letters, digits, `-`, `_`. Unique. |
+| `name` | Shown on the page, 40 characters at most (default: the id). |
+| `folder` | Folder name of the main checkout, a plain name (`app`), not a path. Two projects without `match` may not share a folder. |
+| `worktree` | Optional pattern for the worktree suffix, with a group named `wt`: `"-wt-(?<wt>[\\w-]+)"`. The folder `app-wt-docs` is then the worktree `docs` of `app`; the main checkout is `main`. |
+| `label` | Template of the worktree label (default `"{wt\|main}"`). |
+| `match` | Optional pattern that replaces the derived one. The derived pattern finds `folder` (plus the worktree suffix) after a path separator and before a separator, space, quote or the end, so it does not match `application`. It misses a relative path that starts at the checkout (`--manifest-path app/Cargo.toml`): give a `match` to widen it. `expand` shows the pattern. |
+| `roots` | Optional `{ "windows"?, "macos"?, "linux"? }` for this project only. |
+| `presets` | `{ "<preset>": { options } }`, see below. An unknown preset is an error that lists the known ones. |
+
+A **root** is an absolute path (`C:\work`, `\\server\share`, `/srv/work`) or starts with `~`. It may not contain `* ? [ ]`
+or a line break. The first of these that is set wins: `machines[].projects.<id>.root`, `machines[].root`,
+`projects[].roots.<os>`, `defaults.roots.<os>`. With no root at all the project still gives the `processes` collector its
+pattern (so jobs show project and worktree), but the path presets are skipped and `check`, `expand` and the page's warning pill say
+`no root for project app: patterns only`.
+
+Presets turn a project into ordinary collector options. They only build values; the collectors validate and quote them like
+hand-written ones. Preset paths are relative to the project folder, written with `/`, with no `..` and no `* ? [ ]`; the glob
+`<root>/<folder>*` covers the main checkout and every worktree folder.
+
+| Preset | Options (any other key is an error) | What it adds |
+|---|---|---|
+| `rust-cargo` | `targetDir` (default `"target"`) | `<root>/<folder>*/<targetDir>` in the `processes` entry's `targetDirs`: the "units rebuilt" count and bar of [Cargo rows](#cargo-rows). |
+| `step-log` | `log` (required), `jobMatch`, `step`, `stepDone`, `total`, `activeMinutes` | An entry named `progress-log@<project id>` that reads `<root>/<folder>*/<log>` and puts "step N of M" on the running jobs of this project, one entry per project so that estimates stay apart. The options mean what they do for [`progress-log`](#built-in-collectors). |
+
+### Machines
+
+| Field | Meaning |
+|---|---|
+| `id` | Short name: lowercase letters, digits, `-`, `_`. Unique. |
+| `name` | Shown in the card (default: the id). |
+| `ssh` | Either a string `"[user@]host"` (split at the last `@`) or an object `{ "host", "user"?, "identityFile"?, "port"? }`. The port and the key need the object. Needs key login: ssh runs in batch mode and never asks for a password. The host must already be in your `known_hosts` (see [Security notes](#security-notes)). |
+| `transport` | `local` or `ssh`. Optional: it is `ssh` when `ssh` is set, else `local`. A value that contradicts `ssh` is an error. |
+| `os` | `windows`, `macos` or `linux`: decides the shell (PowerShell or sh) and which collectors apply. Required for ssh machines (`add` writes it); a local machine defaults to this computer's OS. |
+| `root` | The folder that holds the project checkouts on this machine. |
+| `projects` | Per-project overrides: `{ "<project id>": false }` leaves the project out of this machine; `{ "<project id>": { "root"?, "presets"? } }` sets a root and shallow-merges preset options (`"step-log": false` turns one preset off). An unknown project id is an error. |
+| `inherit` | `false`: do not start from `defaults.collectors` (what `migrate` writes for a version 1 machine that listed its collectors). Default `true`. |
+| `collectors` | Entries merged over the defaults, see below. |
+| `intervalMs` | Poll interval. Default 3000 (local), **5000 for a local Windows machine** (every poll starts PowerShell, about half a second of CPU: at 3 s that is roughly 15 % of a core) and 5000 (ssh). The minimum is 1000 (local) and **5000 (ssh)**. |
+| `timeoutMs` | Hard timeout of one poll (default 10000 local, 8000 ssh). The process is killed after that. |
+| `paused` | `true`: not polled, shown as "Paused". |
+
+A machine starts from `defaults.collectors` (unless `inherit` is `false`), then gets the entries of every project it takes
+part in (`progress-log@app`, and `targetDirs` added to `processes`), then its own `collectors`. The short form
+`{ "id": "mac", "os": "macos", "ssh": "alice@mac" }` is a complete machine.
+
+**Collector entries** are `"id"` or `{ "id", "name", "options", "intervalMs", "enabled", "project" }`:
+
+- `name` is the key for merging (default: the id). It is needed only to list a collector twice on one machine (two `flag-file` entries with different paths need two names).
+- `project` is a project id. Jobs of this entry that carry no project of their own get it, so a Ghidra analysis can be shown under `app`.
+- `intervalMs` is a whole number of at least the machine's minimum. `enabled: false` removes the entry of that name, including one from `defaults.collectors` or a preset.
+
+**Merge by name.** An entry with the name of an earlier one (a default, a preset entry, `progress-log@app`) must have the same
+`id`; its `options` are merged key by key (the later value wins), and `intervalMs`, `enabled` and `project` replace. The same
+name twice in one list is an error. An entry that overrides a preset entry which was not made (no root, preset turned off,
+project left out) is dropped with a warning. Entries that come from the defaults or a preset for a collector that does not run on the
+machine's OS are skipped; an entry in the machine's own list that does not run on its OS is an error.
+
+**`processes` and projects.** Projects append to the `processes` entry: its own `projectPatterns` come first, then one pattern per
+project, then the built-in default pattern, which is kept only if the entry had no `projectPatterns` of its own (an explicit
+list replaces the defaults, as before). `targetDirs` are the entry's own plus the projects' globs, without duplicates. A machine
+with no `processes` entry gets a warning and nothing from its projects.
+
+### Version 1 files
+
+A file without `"version"` (or with `1`) loads exactly as before: a listed `collectors` replaces the default `health` and
+`processes`, `machines` must not be empty, and `projects` or `defaults` in it are ignored with a warning (they need
+`"version": 2`). The shorthands (string `ssh`, inferred `transport`, local `os`) work in both versions, so `add` writes the
+same entry into either. `add --root` needs a version 2 file. [`examples/config.v1.example.json`](examples/config.v1.example.json)
+is a version 1 file.
+
+`migrate` converts it. It extracts the project patterns that machines repeat into `projects` (folder, worktree pattern,
+`rust-cargo` and `step-log` presets, the machine's path as `projects.<id>.root`), writes `inherit: false` for machines that
+listed their collectors, and checks per machine that the version 2 result still contains everything the version 1 file ran,
+in the same order. A project that would lose something goes back onto the machine as it was. It never guesses another machine's
+paths. A pattern it cannot read as `folder` plus optional worktree suffix stays where it was (`left as it was: pattern …: <reason>`;
+the bundled version 1 example is such a file). The report says per machine what happened, for example for a file whose
+machines carried the `app` pattern:
+
+```
+projects: app (folder app)
+workstation:
+  moved to project app: patterns, target folder, progress-log (root C:\work)
+  kept: health, processes, progress-log, ghidra, openchamber-heavy
+laptop:
+  gains: patterns of app
+  labels change: jobs under app* show {wt|main} instead of the folder name (the new pattern comes first and matches only app after a path separator, not a bare app inside a command line)
+  no root for app: patterns only
+  kept: health, processes, flag-file, top
+```
+
+`gains` means the machine now also recognises the project's jobs; `labels change` means the project pattern now comes
+before a pattern the machine had, so jobs under that folder show the project label instead of the folder name; `no root`
+means no path was known for that machine, so only the patterns are added. A derived project pattern needs a separator in
+front of the folder name (`...\app\...`, not `--manifest-path app/...`).
+
+Without `--in-place`, `migrate` writes `<name>.v2.json` beside the file and refuses to overwrite one that exists. With
+`--in-place` it first copies the original to `<name>.v1.bak.json` (`<name>.v1.bak-2.json`, `-3` … when that exists), then
+replaces the file atomically. `--dry-run` prints the result and the report and writes nothing. A file that is already version 2
+reports "already version 2".
+
+### Using it for several projects
+
+One config can hold several projects: add them to `projects`. Every machine then watches all of them: each project that uses `step-log`
+adds one `progress-log` section per machine (cheap, but it runs every 4 s even where the glob matches nothing). On a machine where a
+project does not exist, leave it out with `"projects": { "other": false }`.
+
+Or keep **one file per project** and select it with `--profile`:
+
+```sh
+node bin/machine-monitor.mjs --profile app serve --port 8787      # <config folder>/app.json
+node bin/machine-monitor.mjs --profile tools serve --port 8788    # <config folder>/tools.json
+node bin/machine-monitor.mjs --profile app add mac --ssh alice@mac
+```
+
+`--profile <name>` works with every command. Two profiles served at the same time need two ports (`--port 0` picks one).
+There is no `extends` or include: a profile is a complete file.
+
+### Hot reload
+
+`serve` (not `--demo`) checks the config file every 2 s. A valid change is applied within about 2 s, without a restart:
+
+| Change | Result |
+|---|---|
+| A machine is added | It starts polling at once (unless `paused`). |
+| A machine is removed | Its poll is killed and it leaves the page at once. |
+| A machine changes (collectors, interval, ssh, project roots …) | Its loop restarts with the new values. The cargo and step estimates it learned survive for entries that did not change. |
+| Nothing about a machine changed | Untouched: no restart, no lost state. |
+| `collectorPaths` or `port` changed | Not applied: a warning says "needs a restart". |
+
+No code is loaded at runtime: the collectors found at start stay as they are, so a new collector file needs a restart. A
+file that does not parse, fails validation or is deleted keeps the **running** config. The page shows a red banner
+("Config not applied: the monitor keeps the last valid config") with the first reasons (never the file's text), and the next
+valid save clears it. Warnings (a project without a root, a preset override that overrides nothing) show as a "1 warning" pill
+in the bar. The same data is in `/api/state` as `config`.
 
 ### Polling
 
@@ -121,7 +333,7 @@ and the rest is skipped at the first miss.
 
 ### Job rows
 
-Every job (a build, a test run, a Ghidra analysis, a job from your own collector) is one row with a **state badge**: the kind (`build`, `test`, `analysis` ...) while it runs, then `queued`, `done` (green), `failed` (red) or `degraded` (orange); the dot before the label pulses blue while it runs. A thin **bar** shows how far it is when the collector can say; a hatched bar and a "≈" mean the total is an estimate (the bar is never drawn from an invented total). **Click a row** (or focus it and press Enter or Space) to open it in place: the facts the collector listed (process ids, start time, CPU time, memory and peak memory, the command), named sections (what rustc is compiling, the analyzer phases, the child processes), the last log lines and the history. Open rows stay open across updates, and the page keeps its address in step (`http://127.0.0.1:8787/#open=<machine id>/<job id>,...`, no history entries, at most 50 rows), so a reload or a bookmark opens the same rows again. A row's CPU is shown in **cores** ("1.1 cores": the processes' CPU time per second, summed; the same meaning on Windows, macOS and Linux), and the open row says "1.1 of 12 cores · 10% of the machine" with the plain percent of one core below it. Every collector fills one generic [job schema](docs/collectors.md#the-job-schema); the page does not know which collector made a row.
+Every job (a build, a test run, a Ghidra analysis, a job from your own collector) is one row with a **state badge**: the kind (`build`, `test`, `analysis` ...) while it runs, then `queued`, `done` (green), `failed` (red) or `degraded` (orange); the dot before the label is blue while it runs, and a light sweep runs along the bar (or the bottom edge of a row without a bar) of a running row. A thin **bar** shows how far it is when the collector can say; a hatched bar and a "≈" mean the total is an estimate (the bar is never drawn from an invented total). **Click a row** (or focus it and press Enter or Space) to open it in place: the facts the collector listed (process ids, start time, CPU time, memory and peak memory, the command), named sections (what rustc is compiling, the analyzer phases, the child processes), the last log lines and the history. Open rows stay open across updates, and the page keeps its address in step (`http://127.0.0.1:8787/#open=<machine id>/<job id>,...`, no history entries, at most 50 rows), so a reload or a bookmark opens the same rows again. A row's CPU is shown in **cores** ("1.1 cores": the processes' CPU time per second, summed; the same meaning on Windows, macOS and Linux), and the open row says "1.1 of 12 cores · 10% of the machine" with the plain percent of one core below it. Every collector fills one generic [job schema](docs/collectors.md#the-job-schema); the page does not know which collector made a row.
 
 ### Ghidra rows
 
@@ -156,6 +368,36 @@ A `processes` row whose tree has `cargo` or `rustc` in it shows, besides CPU, me
 
 `progress-log` reads the newest files that match `path` and gives the running jobs of the same project "step N of ~M: <title of the current step>". Without a `total` line in the log, M is the step count of the longest finished log (labelled with "~"); it is left out when the current run is already longer. What a log has reached is kept **per file**, so two worktrees never take each other's count as a total. The default project is the folder above a `target` folder in the file's path (`...\app-wt-x\target\dev\checks.log` → `app-wt-x`), else the file's own folder; with an own `project` pattern give every matching file its own label: of the files that share one, only the newest is the job's log. A log not written for `activeMinutes` (60) is only counted (for the estimate), not read for steps and tail. A `step`, `stepDone` or `total` pattern runs in JavaScript, `grep -E` and `Select-String`, so it may not use `(?:`, `\d \s \w \b`, `\t \n \xNN \uNNNN`, or back-references (`validate` says which); one that starts with `-` is fine.
 
+## The page
+
+From the top: a bar (search button, the config warnings pill, the connection pill, the clock), a banner when the config
+could not be applied, the **fleet strip**, the tabs, and the active view. At 1280 px and wider the **activity rail** sits
+to the right of Projects and Machines.
+
+- **Fleet strip.** One tile per machine, always visible: status dot, CPU and memory bars, how many jobs run or failed, queue summary, power. A click opens the Machines tab at that machine's column. An offline machine shows its last values greyed with the ssh reason.
+- **Projects** (the default tab when the config has projects). One card per project and worktree, with a sentence ("building on Desktop · testing on Laptop") and its job rows, each with a machine chip. Active groups come first, quiet ones (only done or failed jobs) are one line you can expand, projects with no jobs are listed as idle. Jobs without a project id are grouped by their `project` text, then "Unassigned": a version 1 config gets a usable tab.
+- **Machines** (the default tab without projects). The machine cards with meters, power, notes, the job rows and the machine's queue. A machine whose ssh host key is not in `known_hosts` shows a hint with what to do (see [Security notes](#security-notes)).
+- **Activity.** What started, finished, failed, went offline or came back, and config changes, newest first, with a filter (All, Jobs, Failures, Machines). It is **built in your browser from successive polls and kept for this page session only**: it is not stored and a reload starts empty. Right after load the page seeds it from the jobs it sees, with times shown as `≈10:35` under a "page opened" line. The rail shows the same feed beside the other tabs. A hidden live region announces finished and failed jobs to screen readers, at most one message per 5 s.
+- **Filters.** `All`, `Running` (running, queued, degraded) and `Attention` (failed in the last hour, degraded, offline or degraded machines) apply to Projects and Machines, never to the fleet strip.
+- **Address.** The page keeps its state in the fragment, so a bookmark or reload restores it: `#view=projects|machines|activity`, `f=running|attention`, `m=<machine id>` (the machine column to scroll to) and `open=<machine id>/<job id>,...` (the open rows, see [Job rows](#job-rows)), joined with `&`. Without `view` the page picks Projects or Machines as above.
+- **Command palette.** `Ctrl+K` / `⌘K` or `/` opens it; `?` opens it with the shortcut list. Type to jump to a machine, a project group or a job (fuzzy, accents and case ignored; each space-separated word must match). Prefixes narrow the list: `>` actions, `@` machines, `#` project groups, `!` jobs. An empty query lists what needs attention, the views and the filters. `↑` `↓` select, `Enter` opens (a job opens in its tab and expands), `Esc` closes.
+- **Keys.** These work anywhere on the page except in a text field:
+
+  | Key | Does |
+  |---|---|
+  | `1` `2` `3` | Projects, Machines, Activity |
+  | `j` / `k` | Focus the next / previous job row |
+  | `Enter` / `Space` | Open or close the focused row |
+  | `/` | Open the palette |
+  | `?` | Open the palette with the shortcuts |
+  | `Esc` | Close the palette, else clear the filter |
+  | `Ctrl+K` / `⌘K` | Open or close the palette (also in a text field) |
+  | `←` `→` `Home` `End` | Move between the tabs when the tab bar has focus |
+
+  The single-character keys (`1 2 3 j k / ?`) can be turned off with the palette action "Turn single-key shortcuts off" (stored in the browser's local storage as `mm.keys=off`); `Ctrl+K`, `Esc` and the arrow keys are not affected.
+- **Motion is one-shot and idles at zero cost.** The page has a static CSS background (no WebGL, no shader). Changes play once: a row slides in, a bar moves, a finished job glows green and a failed one red, a jumped-to row gets a ring. The only continuous motion is a light sweep along at most 12 running rows that are on screen (more get a static line) and a short loader line while connecting. When nothing runs, no animation runs and there is no animation-frame loop; clocks and elapsed times update once per second. A hidden tab pauses all animation and the page does not touch its DOM until you return, then redraws once without effects. With `prefers-reduced-motion` nothing moves (end states are drawn at once); `prefers-reduced-transparency` and forced-colors modes are honoured.
+- **No answer from the monitor** for 6 s: the pill says "Reconnecting", the page dims a little and the sweeps stop.
+
 ## Collectors (plug-ins)
 
 A collector is one `.mjs` file that exports `id`, `title`, `os`, `script(os, options, helpers)` and
@@ -170,7 +412,7 @@ minimal example and the rules for safe scripts are in [docs/collectors.md](docs/
 - **GET only.** Other methods get `405`. The page is served with a strict Content-Security-Policy (no inline script, no remote content). Machine data is only ever set as text, never as HTML.
 - **No injection.** Config values and machine output never become shell syntax. Values that go into a script (paths, names) are validated and passed as single-quoted literals; the script itself is sent as base64 (`-EncodedCommand` or `base64 -d`; to a Windows machine over ssh it travels gzip-compressed on ssh's standard input, read by a small fixed `-EncodedCommand` stub). Local processes are started without a shell. SSH gets the user and host as separate arguments; the host and user are checked against a strict pattern. Windows helper programs (`powershell`, `taskkill`, `rundll32`, the built-in `ssh`) are started by their full System32 path, not found through `PATH` or the current folder.
 - **SSH hardening.** ssh runs with `-a -x -T` and `BatchMode=yes` (no prompts, no agent or X11 forwarding), `ClearAllForwardings=yes`, `PermitLocalCommand=no`, `ControlMaster=no` and `ControlPath=none` (so a `~/.ssh/config` cannot add tunnels, a local command or a shared master connection), `UpdateHostKeys=no` and `StrictHostKeyChecking=yes`, a 3 s connect timeout and a hard kill of the local ssh process (and its process tree) after `timeoutMs`. ssh sends no hang-up to the remote command, so every remote script carries its own watchdog that ends the remote command `timeoutMs` + 2 s after it started: on Linux and macOS a background `sleep` then `kill -KILL 0` (the command's process group), on Windows a second runspace of the same PowerShell that runs `taskkill /t /f` on it. The watchdog only ends the monitor's own command. Quitting the monitor (Ctrl+C or SIGTERM) also ends every poll process that is running. **The monitor never writes `known_hosts`, and it refuses a host that is not in it.** Before the first poll of a new machine run `ssh <user>@<host>` once by hand (with the same key and port as the config), check the fingerprint and accept it. The card then shows "host key not trusted" until you do. Your `~/.ssh/config` is still read (host aliases, `ProxyJump`, `IdentityFile`), so keep it free of anything you would not want a read-only monitor to use.
-- **The only writes are to your own config.** `add`, `remove` and `migrate` write the config file you point them at (atomic: a temp file in the same folder, then a rename; one rolling `<file>.bak`; refused when the file changed since it was read; a symlinked config stays a link). `migrate` without `--in-place` writes a new `<name>.v2.json` and never overwrites a file. None of them ever writes `known_hosts`. `add` asks an ssh machine which OS it runs (`uname -s`, then a fixed PowerShell one-liner) through the same hardened ssh as a poll (batch mode, no forwarding, strict host key, timeout and kill); a host that is not in `known_hosts` is reported with the command to run by hand, never accepted. The probe reads a marker line, so a chatty login banner does not matter. A login shell that is WSL (it answers Linux for a Windows host, `uname -r` mentions Microsoft) is refused with exit 3: pass `--os windows` or `--os linux`. `add --root` needs a version 2 file (run `migrate` first). `migrate` reports per machine when a project pattern now comes before a pattern the machine had, so jobs under that folder show the project label (`{wt|main}`) instead of the folder name.
+- **The only writes are to your own config.** `init`, `add`, `remove` and `migrate` write the config file you point them at (atomic: a temp file in the same folder, then a rename; one rolling `<file>.bak`; refused when the file changed since it was read; a symlinked config stays a link; `init` never overwrites). `migrate` without `--in-place` writes a new `<name>.v2.json` and never overwrites a file. None of them ever writes `known_hosts`. `add` asks an ssh machine which OS it runs (`uname -s`, then a fixed PowerShell one-liner) through the same hardened ssh as a poll (batch mode, no forwarding, strict host key, timeout and kill); a host that is not in `known_hosts` is reported with the command to run by hand, never accepted. The probe reads a marker line, so a chatty login banner does not matter. A login shell that is WSL (it answers Linux for a Windows host, `uname -r` mentions Microsoft) is refused with exit 3: pass `--os windows` or `--os linux`. `add --root` needs a version 2 file (run `migrate` first). `migrate` reports per machine when a project pattern now comes before a pattern the machine had, so jobs under that folder show the project label (`{wt|main}`) instead of the folder name.
 - **Hot reload loads no code.** `serve` watches the config file and applies a valid change within about 2 s. An invalid file keeps the running config and shows the reason (never the file's text) as `config.error` in `/api/state`. Collectors are not loaded again, so a changed `collectorPaths` or `port` only produces a "needs a restart" warning.
 - **Secrets stay out of the repo.** Host names, users, key paths and project names belong in your config only. `.gitignore` covers `config.json`, logs and screenshots; `npm test` includes a leak scan (see below).
 
@@ -199,11 +441,27 @@ Layout:
 
 ```
 bin/            command line entry
-src/            config, poller, runner (local/ssh), script combiner, server, quoting, job schema cleaning (normalize), cargo command-line parsing, leak scan
+src/            the monitor, in modules:
+                  config.mjs, expand.mjs, presets.mjs, projectpaths.mjs, template.mjs, ids.mjs, hostos.mjs
+                                                      config loading, v2 expansion (defaults + projects + presets), preset and path rules, label templates and pattern compiling, id rules, this computer's OS name
+                  configfile.mjs, machinecmds.mjs, migrate.mjs, probe.mjs, reload.mjs, jsonproblem.mjs
+                                                      config file path and atomic edit, add/remove/list/expand/migrate, ssh OS probe, hot reload, JSON errors without file text
+                  cli.mjs, server.mjs, demo.mjs       commands, HTTP server, the --demo data
+                  poller.mjs, runner.mjs, script.mjs, quote.mjs, executables.mjs
+                                                      polling (with apply on reload), local/ssh runner, script combiner, quoting, helper program paths
+                  normalize.mjs, jobinfo.mjs, cargo.mjs, procs.mjs, format.mjs
+                                                      job schema cleaning, job facts, cargo command-line parsing, process snapshot, byte formatting
+                  leakcheck.mjs                       leak scan
 collectors/     the built-in collectors, one file each
-public/         the page (index.html, style.css, app.js)
-examples/       example config and an example collector
-docs/           collector API
+public/         the page, plain ES modules, no build:
+                  index.html, style.css, app.js                      skeleton, styles (tokens, motion), boot / poll / tabs
+                  model.js, format.js, url.js                        pure: state model, grouping, activity diff; formatting; address fragment
+                  dom.js, motion.js, beams.js, announce.js           keyed DOM updates, one-shot effects, beam budget, screen-reader messages
+                  rows.js                                            the job row
+                  view-fleet.js, view-projects.js, view-machines.js, view-activity.js, view-banner.js, view-empty.js
+                  palette.js, palette-ui.js, keys.js                 fuzzy search and index, the dialog, shortcuts
+examples/       example config (version 2), the version 1 example, an example collector
+docs/           collector API, the two design documents (implemented), screenshot, the page mockup
 test/           node --test files
 ```
 

@@ -1,6 +1,8 @@
 # Design: config v2 (projects, presets, machine commands, hot reload)
 
-Status: proposed. Scope: config schema, expansion, CLI, reload, `/api/state`. Grouping and visuals in the page belong to a
+Status: implemented. What it describes is in the README: [Config](../README.md#config) (v2 schema, projects and presets, [version 1 files](../README.md#version-1-files), [hot reload](../README.md#hot-reload)) and [Commands](../README.md#commands) (`add`, `remove`, `list`, `expand`, `migrate`, `--profile`). This document keeps the reasoning, the build plan and the rejected options.
+
+Scope: config schema, expansion, CLI, reload, `/api/state`. Grouping and visuals in the page belong to a
 separate UX design; this doc fixes only the data the page gets.
 
 ## Recommendation
@@ -45,7 +47,7 @@ per project keeps estimates apart; annotations reach jobs by `project` label; ss
 | Field | Meaning |
 |---|---|
 | `id` | Machine id rule (`^[a-z0-9][a-z0-9_-]{0,31}$`), unique. |
-| `name` | Display name, ≤ 40 chars (default: id). |
+| `name` | Display name, â‰¤ 40 chars (default: id). |
 | `folder` | Folder of the main checkout, `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`. Worktrees are `folder` + suffix. Two projects without `match` may not share a folder (error). |
 | `worktree` | Optional suffix pattern with a `wt` group: `"-wt-(?<wt>[\\w-]+)"`. |
 | `label` | Worktree label template (default `"{wt\|main}"`). |
@@ -126,7 +128,7 @@ like a hand-written v1 entry.
 2. Each project not excluded, in `projects` order: resolve the root (2.3) and preset options (project < machine,
    shallow), apply each preset (2.5).
 3. Merge `machine.collectors` by name (2.4).
-4. Drop `enabled: false`. Drop entries from steps 1–2 whose collector lacks the machine's OS (into `skipped`); an
+4. Drop `enabled: false`. Drop entries from steps 1â€“2 whose collector lacks the machine's OS (into `skipped`); an
    unsupported entry in the machine's own list stays an error, as in v1.
 5. Finish `processes` (2.6); validate all options.
 
@@ -195,14 +197,14 @@ quoting stays in the collector scripts. User-defined presets are out of scope.
 
 ### 2.8 Validation of new fields
 
-- Roots: ≤ 260 chars, no NUL/CR/LF, no `* ? [ ]`; absolute (`X:\`, `\\server\share`, `/…`) or `~`-prefixed. Relative
+- Roots: â‰¤ 260 chars, no NUL/CR/LF, no `* ? [ ]`; absolute (`X:\`, `\\server\share`, `/â€¦`) or `~`-prefixed. Relative
   roots are refused (over ssh they resolve against home).
 - Relative preset paths (`targetDir`, `log`): `/`-separated, no empty or `..` segment, no leading `/`, `\` or drive, no
-  `* ? [ ]`, ≤ 200.
+  `* ? [ ]`, â‰¤ 200.
 - `folder` is a plain token, so the glob holds exactly the one `*` the project added.
 - `worktree`, `match`, `jobMatch`: `compile()`. `step`, `stepDone`, `total`: the existing shell-dialect check.
-- `projectId` follows the id rule; `worktree` template ≤ 80.
-- Errors name the source: `projects[0].presets.step-log.log: …`, `machines[2] (laptop), entry "progress-log@app", options.path: …`.
+- `projectId` follows the id rule; `worktree` template â‰¤ 80.
+- Errors name the source: `projects[0].presets.step-log.log: â€¦`, `machines[2] (laptop), entry "progress-log@app", options.path: â€¦`.
 
 ## 3. v1 compatibility and `migrate`
 
@@ -217,7 +219,7 @@ quoting stays in the collector scripts. User-defined presets are out of scope.
 3. Per distinct `processes.projectPatterns[i].match` (and `progress-log` `project.match`):
    - parse `^([A-Za-z0-9._-]+)\(\?:(.+)\)\?$` into `folder` + `worktree`, else keep it as `match` (id `project-<n>`); the
      id is the lowercased folder when it fits the id rule;
-   - parse each `targetDirs` / `progress-log.path` as `<root><sep><folder>*<sep><rest>` (`rest` → `targetDir` / `log`);
+   - parse each `targetDirs` / `progress-log.path` as `<root><sep><folder>*<sep><rest>` (`rest` â†’ `targetDir` / `log`);
    - move pattern, those dirs and that `progress-log` entry into the project and its presets; set the root on that
      machine as `projects.<id>.root`. `project.roots` stays empty: migrate never guesses other machines' paths.
 4. Verify per machine: `expand(v2)` holds everything `expand(v1)` had, same relative order, same options (ignoring added
@@ -226,7 +228,7 @@ quoting stays in the collector scripts. User-defined presets are out of scope.
 5. Report per machine: `kept`, `moved to project app`, `gains: patterns of app`, `no root for app: patterns only`.
 
 Files: default writes `<name>.v2.json` beside the source (`wx`: refuses if present). `--in-place` copies the source to
-`<name>.v1.bak.json` (`wx`; `-2`, `-3` … if taken), then replaces it atomically (4.4). `--dry-run` prints JSON and report.
+`<name>.v1.bak.json` (`wx`; `-2`, `-3` â€¦ if taken), then replaces it atomically (4.4). `--dry-run` prints JSON and report.
 
 ## 4. CLI
 
@@ -253,8 +255,8 @@ without `--ssh`.
 
 ### 4.1 `add`
 
-1. Validate `id` (id rule, free), host and user (existing `HOST`/`USER`), `--ssh-port` 1–65535, `--key`, `--root` (2.8),
-   `--name` ≤ 40. Without `--ssh`: local, `--os auto` = this computer.
+1. Validate `id` (id rule, free), host and user (existing `HOST`/`USER`), `--ssh-port` 1â€“65535, `--key`, `--root` (2.8),
+   `--name` â‰¤ 40. Without `--ssh`: local, `--os auto` = this computer.
 2. Probe (ssh, unless `--no-probe`, 4.2). With `--os` the probe still checks connection and OS; a mismatch exits 1.
 3. Entry in its shortest form (string `ssh` unless port or key), `os`, `name` if not the id, `root`, `paused`.
 4. Apply to the raw JSON, validate and expand the whole result; write only when valid (4.4).
@@ -287,13 +289,13 @@ hold anything outside `[\w.@~/:-]`) and is never run.
 Uses the existing `run()` with a temporary machine (`transport: ssh`, given ssh fields, `timeoutMs: 8000`): the same ssh
 flags, watchdog and kill as a poll. Two fixed read-only scripts:
 
-1. `run({ …, os: 'linux' }, 'uname -s')`: first line `Darwin` → `macos`, `Linux` → `linux`.
-2. Else, if ssh did not exit 255: `run({ …, os: 'windows' }, "'windows'")` through the existing Windows stub; `windows` → `windows`.
+1. `run({ â€¦, os: 'linux' }, 'uname -s')`: first line `Darwin` â†’ `macos`, `Linux` â†’ `linux`.
+2. Else, if ssh did not exit 255: `run({ â€¦, os: 'windows' }, "'windows'")` through the existing Windows stub; `windows` â†’ `windows`.
 3. Else "could not tell the OS: pass --os". Exit 255 at step 1: stop and report (4.1).
 
 ### 4.3 `remove`, `list`, `expand`
 
-- `remove <id>`: delete, validate, write with backup. A v1 file keeps at least one machine. Prints `removed mac from …; backup: config.json.bak`.
+- `remove <id>`: delete, validate, write with backup. A v1 file keeps at least one machine. Prints `removed mac from â€¦; backup: config.json.bak`.
 - `list`: no ssh, no polling; columns `id name transport os host projects collectors`, e.g.
   `mac  Mac mini  ssh  macos  alice@mac  app  health, processes, top, progress-log@app, ghidra`. `--json`:
   `{ version, machines: [{ id, name, transport, os, host, user, paused, projects, collectors: [names] }], warnings }`.
@@ -301,7 +303,7 @@ flags, watchdog and kill as a poll. Two fixed read-only scripts:
 
 ### 4.4 Writing the file (`src/configfile.mjs`)
 
-Read raw text (≤ 1 MB, BOM stripped), parse (`readRaw` returns `{ raw, text }`), change only what the command changes,
+Read raw text (â‰¤ 1 MB, BOM stripped), parse (`readRaw` returns `{ raw, text }`), change only what the command changes,
 keep key order, 2-space indent, trailing newline. A symlinked config is resolved first (`realpath`): the temp and the
 `.bak` sit beside the real file and the link stays a link. Write `<file>.tmp-<pid>` (`wx`, `0o600` on POSIX); abort if
 the file's text differs from the text read ("the config changed while editing; run again", compared by content, not
@@ -317,7 +319,7 @@ message reaches `/api/state` (`config.error`) and logs.
 - `serve` (not `--demo`) calls `fs.watchFile(file, { interval: 2000, persistent: false })`. Not `fs.watch`: it loses a
   file that an editor saves by rename, and differs per platform. One `stat` per 2 s costs nothing.
 - On change: wait 300 ms, read, parse, validate, expand with the **registry loaded at start**. A changed
-  `collectorPaths` or `port` gives a warning "… needs a restart"; the rest applies (no code is loaded at runtime).
+  `collectorPaths` or `port` gives a warning "â€¦ needs a restart"; the rest applies (no code is loaded at runtime).
 - Invalid, unreadable or deleted: the running config stays, `config.error = { at, messages }`, one console line; the
   next valid save clears it.
 - Valid: `generation += 1`, `loadedAt`, `warnings`, then `poller.apply(machines)`.
@@ -347,7 +349,7 @@ the watch starts, one reload is queued (a save between the read and the watch is
               "warnings": ["laptop: no root for project app: patterns only"] },
   "projects": [{ "id": "app", "name": "App", "machines": ["desktop", "mac", "laptop"] }],
   "machines": [{
-    "id": "desktop", "…": "existing fields",
+    "id": "desktop", "â€¦": "existing fields",
     "paused": false,
     "projects": ["app"],
     "jobs": [{ "id": "proc-4120", "label": "cargo test", "project": "wt-x", "projectId": "app", "worktree": "wt-x" }]
@@ -355,10 +357,10 @@ the watch starts, one reload is queued (a save between the read and the watch is
 }
 ```
 
-- `config.error`: `null` or `{ "at": <ms>, "messages": [string] }` (≤ 20 × ≤ 300 chars); `warnings` ≤ 20. No file path.
+- `config.error`: `null` or `{ "at": <ms>, "messages": [string] }` (â‰¤ 20 Ã— â‰¤ 300 chars); `warnings` â‰¤ 20. No file path.
   v1 files: `version: 1`, `projects: []`.
-- `projects[]`: config order, ≤ 50; `machines` = ids it applies to.
-- Job `projectId` (id rule, else dropped) and `worktree` (≤ 80) are cleaned in `src/normalize.mjs`. Set by `processes`
+- `projects[]`: config order, â‰¤ 50; `machines` = ids it applies to.
+- Job `projectId` (id rule, else dropped) and `worktree` (â‰¤ 80) are cleaned in `src/normalize.mjs`. Set by `processes`
   when a pattern with `projectId` matched (`worktree` = filled template), by `progress-log` annotations, and by the poller
   for jobs of an entry with `project` that lack `projectId` (no `worktree` then).
 - Annotations: with `projectId`, a job needs the same `projectId` **and** `project` label; without it, label only (as
@@ -421,13 +423,13 @@ the watch starts, one reload is queued (a save between the read and the watch is
    and `.bak`; taken id or bad host/user/root exit 1 with the file unchanged; `--dry-run` writes nothing; `remove`
    backs up, unknown id exit 1, last v1 machine refused; a file changed between read and rename aborts and leaves no
    temp file; `--profile` path, and `--profile` with `--config` or a bad name exit 2; `list`/`--json` columns.
-7. **Probe** in `add`. `test/probe.test.mjs` (fake runner): `Darwin`, `Linux`, step-2 `windows`, neither → "pass --os";
-   exit 255 "Host key verification failed" → hint, no second probe, exit 3, nothing written (with `--os`: written plus
+7. **Probe** in `add`. `test/probe.test.mjs` (fake runner): `Darwin`, `Linux`, step-2 `windows`, neither â†’ "pass --os";
+   exit 255 "Host key verification failed" â†’ hint, no second probe, exit 3, nothing written (with `--os`: written plus
    warning); `--os` mismatch exit 1; probe arguments equal `sshArgs()`.
 8. **Migrate.** `test/migrate.test.mjs` on a three-machine v1 fixture with invented values: `app` extracted (folder,
-   worktree, presets, desktop root), mac/laptop report "gains", `expand(v2) ⊇ expand(v1)` per machine; unparsable
+   worktree, presets, desktop root), mac/laptop report "gains", `expand(v2) âŠ‡ expand(v1)` per machine; unparsable
    pattern becomes `match`, unparsable glob stays; `.v2.json` refused if present; `--in-place` makes `.v1.bak.json`
-   (then `-2`) first; `--dry-run` writes nothing; v2 input → "already version 2".
+   (then `-2`) first; `--dry-run` writes nothing; v2 input â†’ "already version 2".
 9. **Docs** (README, `docs/collectors.md`). Check: full `node --test` incl. the leak scan; by hand, `add`/`remove`
    against a running `serve` shows the machine appear and go within 2 s.
 ## 10. Risks, rejected options, open questions
