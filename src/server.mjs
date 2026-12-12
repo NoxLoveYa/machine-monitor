@@ -37,12 +37,18 @@ const FILES = {
   '/view-overview.js': ['view-overview.js', 'text/javascript; charset=utf-8'],
   '/view-banner.js': ['view-banner.js', 'text/javascript; charset=utf-8'],
   '/view-detail.js': ['view-detail.js', 'text/javascript; charset=utf-8'],
+  '/fonts/JetBrainsMono-VF.woff2': ['fonts/JetBrainsMono-VF.woff2', 'font/woff2'],
+  '/fonts/SymbolsNerdFontMono-Subset.woff2': ['fonts/SymbolsNerdFontMono-Subset.woff2', 'font/woff2'],
+  '/fonts/LICENSE-JetBrainsMono.txt': ['fonts/LICENSE-JetBrainsMono.txt', 'text/plain; charset=utf-8'],
+  '/fonts/LICENSE-NerdFonts.txt': ['fonts/LICENSE-NerdFonts.txt', 'text/plain; charset=utf-8'],
 };
+// The font files never change under one name: the browser keeps them for a year (the rest is no-store).
+const FONT_CACHE = { 'Cache-Control': 'private, max-age=31536000, immutable' };
 const HEADERS = {
   'Cache-Control': 'no-store',
   'X-Content-Type-Options': 'nosniff',
   'Referrer-Policy': 'no-referrer',
-  'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+  'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; font-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
 };
 const COOKIE = 'mm_token';
 
@@ -120,6 +126,6 @@ export function createServer({ getState, token = null }) {
       // A replacer function: a string would read "$'", "$`" and "$&" in the JSON (a command line such as `bash -c $'...'`) as patterns.
       return send(200, file.body.toString('utf8').replace('<!--boot-->', () => `<script type="application/json" id="boot">${json}</script>`), file.type);
     }
-    return send(200, file.body, file.type);
+    return send(200, file.body, file.type, url.pathname.startsWith('/fonts/') ? FONT_CACHE : {});
   });
 }

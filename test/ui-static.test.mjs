@@ -40,6 +40,29 @@ test('every public module is served, and every module a module imports is a publ
   }
 });
 
+test('every file in public/fonts is served with a font type and a long cache; every font url in style.css is one of them; the licenses ship', async () => {
+  const fonts = readdirSync(path.join(PUBLIC, 'fonts'));
+  const { server, base } = await listen();
+  try {
+    for (const f of fonts) {
+      const res = await fetch(`${base}/fonts/${f}`);
+      assert.equal(res.status, 200, `/fonts/${f} is missing from FILES in src/server.mjs`);
+      if (/\.woff2$/.test(f)) {
+        assert.equal(res.headers.get('content-type'), 'font/woff2');
+        assert.match(res.headers.get('cache-control'), /max-age=31536000/);
+        assert.equal(Buffer.from(await res.arrayBuffer()).subarray(0, 4).toString('latin1'), 'wOF2', `${f} is a woff2`);
+      } else assert.match(res.headers.get('content-type'), /^text\/plain/);
+    }
+  } finally {
+    server.close();
+  }
+  assert.ok(fonts.includes('LICENSE-JetBrainsMono.txt') && fonts.includes('LICENSE-NerdFonts.txt'));
+  const urls = [...read('style.css').matchAll(/url\(\s*['"]?([^'")]+)['"]?\s*\)/g)].map((m) => m[1]).filter((u) => !u.startsWith('data:'));
+  assert.ok(urls.length >= 2, 'the page names its bundled fonts');
+  for (const u of urls) assert.ok(u.startsWith('/fonts/') && fonts.includes(u.slice(7)), `${u} is a bundled font`);
+  assert.match(read('style.css'), /--font:\s*"JetBrainsMono Nerd Font"/, 'the page asks for the Nerd Font first');
+});
+
 test('no HTML is built from strings, and no inline style is written, in public/', () => {
   const banned = [
     /\binnerHTML\b/, /\bouterHTML\b/, /\binsertAdjacentHTML\b/, /\bdocument\.write/, /\bsetHTMLUnsafe\b/, /\bcreateContextualFragment\b/, /\bDOMParser\b/,

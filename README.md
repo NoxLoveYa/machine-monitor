@@ -472,6 +472,9 @@ public/         the page, plain ES modules, no build:
                   view-detail.js, view-job.js, view-machine.js, view-group.js, view-overview.js, view-notice.js, view-banner.js, view-empty.js, detail-parts.js
                                                                      the detail pane and its views
                   palette.js, palette-ui.js, keys.js                 fuzzy search and index, the dialog, shortcuts
+                   fonts/                                             the page's font, bundled (no CDN): JetBrains Mono variable woff2 (OFL-1.1) and a subset of the
+                                                                      Nerd Fonts "Symbols Only" font (MIT), with their license texts; a system copy of
+                                                                      "JetBrainsMono Nerd Font" / "JetBrains Mono" is used first when the machine has one
 examples/       example config (version 2), the version 1 example, an example collector
 docs/           collector API, the two design documents (implemented), screenshot, the page mockup
 test/           node --test files

@@ -9,6 +9,9 @@ import { ticker } from './motion.js';
 
 const LOG_LINES = 30;
 
+// The branch glyph of the Nerd Font (Powerline "branch", U+E0A0); the bundled symbols font draws it when the system has none.
+export const BRANCH = '';
+
 // A metric tile: label, a big value (rolling digits) with a unit, a line under it, and optionally a gauge bar.
 export function tile(label, { gauge = false } = {}) {
   const value = h('span');
@@ -32,13 +35,6 @@ export function setTile(t, big, unit, sub, pct) {
       setData(t.bar, 'tone', pctTone(pct));
     }
   }
-}
-
-// The icon box (32 or 48 px) with a tone and an icon name; later calls change only what differs.
-export function iconBox(name, tone, big = false) {
-  const svg = icon(name);
-  const el = h('span', { class: big ? 'ico lg' : 'ico', 'data-tone': tone }, svg);
-  return { el, set(nextName, nextTone) { setIcon(svg, nextName); setData(el, 'tone', nextTone); } };
 }
 
 // A <dl> of [label, text] rows: rebuilt only when the labels change, otherwise only the values are written.
