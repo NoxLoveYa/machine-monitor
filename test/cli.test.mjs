@@ -137,7 +137,7 @@ test('add --dry-run shows the entry and writes nothing, not even a backup', asyn
   noTemp();
 });
 
-test('add without --no-probe asks the probe hook for the os of an ssh machine; without a probe it refuses and writes nothing', async () => {
+test('add without --no-probe asks the probe hook for the os of an ssh machine; a probe error carries its exit code', async () => {
   const file = config();
   const seen = [];
   const probe = async (args) => {
@@ -148,11 +148,6 @@ test('add without --no-probe asks the probe hook for the os of an ssh machine; w
   assert.equal(r.code, 0, r.err);
   assert.deepEqual(seen, [{ ssh: { host: 'mac', user: 'alice' }, os: 'auto' }]);
   assert.deepEqual(json(file).machines[1], { id: 'box', os: 'linux', ssh: 'alice@mac' });
-  const before = text(file);
-  const none = await run(['add', 'other', '--ssh', 'alice@mac', '--config', file]);
-  assert.equal(none.code, 1);
-  assert.match(none.err, /probe is not available/);
-  assert.equal(text(file), before);
   const failed = await run(['add', 'other', '--ssh', 'alice@mac', '--config', file], {
     probe: async () => {
       throw Object.assign(new Error('probe failed'), { exitCode: 3 });

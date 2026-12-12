@@ -1,19 +1,16 @@
-// The commands that edit or show the machines of the config file: add, remove, list, expand. They work on the raw JSON, change
+// The commands that edit or show the machines of the config file: add, remove, list, expand, migrate. They work on the raw JSON, change
 // only what the command asks for, validate the whole result, and write only when it is valid (src/configfile.mjs).
 
+import { writeFileSync, copyFileSync, constants as fsConstants } from 'node:fs';
+import path from 'node:path';
 import { ID, isObj } from './ids.mjs';
 import { rootProblem, OSES } from './projectpaths.mjs';
 import { detectOs } from './hostos.mjs';
-import { HOST, USER, ConfigError, collectorPathsOf, validateConfig } from './config.mjs';
+import { HOST, USER, ConfigError, collectorPathsOf, validateConfig, expandHome } from './config.mjs';
 import { loadCollectors } from './collectors.mjs';
 import { ConfigFileError, UsageError, readRaw, writeConfig } from './configfile.mjs';
-
-
-// Step 7 replaces this with the ssh OS probe (src/probe.mjs). It receives { ssh: { host, user?, port?, identityFile? }, os } where os
-// is what --os asked for ("auto" when absent), and returns the detected OS or throws (exit 3 for a failed probe, 1 for a mismatch).
-async function noProbe() {
-  throw new Error('the ssh OS probe is not available in this build: give --os and --no-probe');
-}
+import { probeOs, ProbeError } from './probe.mjs';
+import { migrate, formatReport } from './migrate.mjs';
 
 function read(file) {
   try {
@@ -105,7 +102,9 @@ function buildEntry(id, values, hostOs) {
   return { entry, ssh, wantsOs };
 }
 
-export async function addMachine(values, id, file, { probe = noProbe, log = console.log, hostOs = detectOs() } = {}) {
+// `probe({ ssh: { host, user?, port?, identityFile? }, os, sshPath? })` is the ssh OS probe (src/probe.mjs; tests inject a fake). `os` is what
+// --os asked for ("auto" when absent). It returns the detected OS or throws: a ProbeError (exit code 3), or a plain error for a mismatch (1).
+export async function addMachine(values, id, file, { probe = probeOs, log = console.log, hostOs = detectOs() } = {}) {
   if (!id) throw new UsageError('add: give the machine id (machine-monitor add <id> [--ssh [user@]host] ...)');
   const { entry, ssh, wantsOs } = buildEntry(id, values, hostOs);
   const { raw, stat } = read(file);
@@ -116,7 +115,16 @@ export async function addMachine(values, id, file, { probe = noProbe, log = cons
       if (wantsOs === 'auto') throw new Error('--no-probe needs --os (nothing can tell the OS without the probe)');
       entry.os = wantsOs;
     } else {
-      entry.os = await probe({ ssh, os: wantsOs });
+      const sshPath = typeof raw.sshPath === 'string' && raw.sshPath ? expandHome(raw.sshPath) : undefined;
+      try {
+        entry.os = await probe({ ssh, os: wantsOs, ...(sshPath ? { sshPath } : {}) });
+        log(`probing ${id} over ssh (read-only: uname -s) ... ${entry.os}`);
+      } catch (err) {
+        // With --os the entry is written anyway (a sleeping laptop can be added): the failure becomes a warning. A mismatch still fails.
+        if (wantsOs === 'auto' || !(err instanceof ProbeError)) throw err;
+        log(`warning: ${err.detail}`);
+        entry.os = wantsOs;
+      }
     }
     entry.ssh = ssh.port === undefined && ssh.identityFile === undefined ? `${ssh.user ? `${ssh.user}@` : ''}${ssh.host}` : ssh;
   }
@@ -152,6 +160,59 @@ export async function removeMachine(values, id, file, { log = console.log } = {}
   log(`removed ${id} from ${file}`);
   log(`  backup:     ${backup}`);
   log('a running monitor picks this up within 2 s');
+  return 0;
+}
+
+// Copies `file` to `<name>.v1.bak.json` beside it (never over an older backup: `<name>.v1.bak-2.json`, ...). Returns the backup path.
+function backupOriginal(file) {
+  const { dir, name } = path.parse(file);
+  for (let n = 1; n < 1000; n++) {
+    const target = path.join(dir, `${name}.v1.bak${n === 1 ? '' : `-${n}`}.json`);
+    try {
+      copyFileSync(file, target, fsConstants.COPYFILE_EXCL);
+      return target;
+    } catch (err) {
+      if (err.code !== 'EEXIST') throw new ConfigFileError(`cannot write the backup: ${err.code || err.message}`);
+    }
+  }
+  throw new ConfigFileError('too many backups of the original next to it: remove some first');
+}
+
+// Writes the version 2 file: beside the source as `<name>.v2.json` (never over an existing file), or with --in-place over the source after
+// a copy of the original. --dry-run writes nothing. The source is only replaced through writeConfig (atomic, aborts when it changed).
+export async function migrateConfig(values, file, { log = console.log } = {}) {
+  if (values['in-place'] && values['dry-run']) throw new UsageError('migrate: use --in-place or --dry-run, not both');
+  const { raw, stat } = read(file);
+  if (isObj(raw) && raw.version === 2) {
+    log(`${file} is already version 2: nothing to do`);
+    return 0;
+  }
+  const { registry, problems } = await loadCollectors(collectorPathsOf(raw));
+  if (problems.length) throw new ConfigError(problems);
+  const { v2, report } = migrate(raw, registry);
+  const lines = formatReport(report);
+  if (values['dry-run']) {
+    log(JSON.stringify(v2, null, 2));
+    for (const l of lines) log(l);
+    log('dry run: nothing written');
+    return 0;
+  }
+  if (values['in-place']) {
+    const original = backupOriginal(file);
+    writeConfig(file, v2, stat);
+    log(`migrated ${file} to version 2`);
+    log(`  original:   ${original}`);
+  } else {
+    const { dir, name } = path.parse(file);
+    const out = path.join(dir, `${name}.v2.json`);
+    try {
+      writeFileSync(out, `${JSON.stringify(v2, null, 2)}\n`, { flag: 'wx', mode: 0o600 });
+    } catch (err) {
+      throw new Error(err.code === 'EEXIST' ? `${out} exists already: move it away first (nothing written)` : `cannot write ${out}: ${err.code || err.message}`);
+    }
+    log(`wrote ${out} (${file} is unchanged; use --config to try it, or run migrate --in-place)`);
+  }
+  for (const l of lines) log(`  ${l}`);
   return 0;
 }
 

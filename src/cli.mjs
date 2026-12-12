@@ -1,4 +1,4 @@
-// Command line: serve (default), init, check, add, remove, list, expand, leakcheck.
+// Command line: serve (default), init, check, add, remove, list, expand, migrate, leakcheck.
 
 import { parseArgs } from 'node:util';
 import { spawn } from 'node:child_process';
@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { defaultConfigPath, initConfig, readConfigFile, validateConfig, collectorPathsOf, ConfigError } from './config.mjs';
 import { loadCollectors } from './collectors.mjs';
 import { resolveConfigFile, UsageError } from './configfile.mjs';
-import { addMachine, removeMachine, listMachines, expandMachines } from './machinecmds.mjs';
+import { addMachine, removeMachine, listMachines, expandMachines, migrateConfig } from './machinecmds.mjs';
 import { createReloader } from './reload.mjs';
 import { Poller } from './poller.mjs';
 import { killAll } from './runner.mjs';
@@ -19,7 +19,7 @@ import { scan, scanHistory, formatHits } from './leakcheck.mjs';
 
 const HELP = `machine-monitor: a read-only live monitor for your machines
 
-Usage: machine-monitor [serve|init|check|add|remove|list|expand|leakcheck] [options]
+Usage: machine-monitor [serve|init|check|add|remove|list|expand|migrate|leakcheck] [options]
 
   serve      start the web page (default); a changed config file is applied within about 2 s
   init       write a starter config with only this machine (never overwrites)
@@ -31,6 +31,8 @@ Usage: machine-monitor [serve|init|check|add|remove|list|expand|leakcheck] [opti
   remove <id>  remove a machine from the config file (--dry-run: show only)
   list       the machines, their projects and collectors (--json for scripts); no ssh, no polling
   expand [<id>]  the collector entries each machine runs after defaults and projects are applied (JSON)
+  migrate    turn a version 1 config into version 2: writes <name>.v2.json beside it (never over a file)
+               --in-place  replace the file after copying the original to <name>.v1.bak.json   --dry-run  show the result, write nothing
   leakcheck  scan the repository files for private values (IP and e-mail addresses, home folders, your deny-list);
              with --history also every file version and commit message in the git history. Exit code 1 on a hit.
 
@@ -174,6 +176,7 @@ const OPTIONS = {
   paused: { type: 'boolean' },
   'no-probe': { type: 'boolean' },
   'dry-run': { type: 'boolean' },
+  'in-place': { type: 'boolean' },
   json: { type: 'boolean' },
   help: { type: 'boolean', short: 'h' },
 };
@@ -211,6 +214,10 @@ export async function main(argv, deps = {}) {
     if (command === 'list') {
       if (positionals.length > 1) throw new UsageError('list: no arguments');
       return await listMachines(values, resolveConfigFile(values));
+    }
+    if (command === 'migrate') {
+      if (positionals.length > 1) throw new UsageError('migrate: no arguments');
+      return await migrateConfig(values, resolveConfigFile(values));
     }
     if (command in ID_COMMANDS) {
       if (positionals.length > 2) throw new UsageError(`${command}: one machine id only`);
