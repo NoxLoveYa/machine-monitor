@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#050507">
+  <title>Machine Monitor</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="bar">
+    <div class="bar-title">Machine Monitor</div>
+    <time class="clock" id="clock" aria-label="Current time"></time>
+    <div class="conn" id="conn" data-state="connecting"><span class="dot"></span><span id="conn-text">Connecting</span></div>
+  </header>
+  <main>
+    <section id="machines" class="machines" aria-label="Machines"></section>
+    <section id="queues" class="queues" aria-label="Queues"></section>
+    <p id="empty" class="empty" hidden>No machines configured.</p>
+  </main>
+  <!--boot-->
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

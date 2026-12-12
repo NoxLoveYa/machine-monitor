@@ -1,0 +1,149 @@
+// Command line: serve (default), init, check.
+
+import { parseArgs } from 'node:util';
+import { spawn } from 'node:child_process';
+import os from 'node:os';
+import { defaultConfigPath, initConfig, readConfigFile, validateConfig, collectorPathsOf, ConfigError } from './config.mjs';
+import { loadCollectors } from './collectors.mjs';
+import { Poller } from './poller.mjs';
+import { createServer, newToken } from './server.mjs';
+import { demoState } from './demo.mjs';
+
+const HELP = `machine-monitor: a read-only live monitor for your machines
+
+Usage: machine-monitor [serve|init|check] [options]
+
+  serve      start the web page (default)
+  init       write a starter config with only this machine (never overwrites)
+  check      validate the config, load the collectors and poll every machine once
+
+Options:
+  --config <file>   config file (default: ${defaultConfigPath()})
+  --port <n>        port (default: from the config, else 8787; 0 = any free port)
+  --lan             listen on all interfaces; every request then needs the token printed at start
+  --no-browser      do not open the page
+  --demo            serve with three invented machines (no config needed)
+  -h, --help        this text
+`;
+
+function openBrowser(url) {
+  const [file, args] = process.platform === 'win32' ? ['rundll32', ['url.dll,FileProtocolHandler', url]] : process.platform === 'darwin' ? ['open', [url]] : ['xdg-open', [url]];
+  try {
+    const child = spawn(file, args, { stdio: 'ignore', detached: true, windowsHide: true });
+    child.on('error', () => {});
+    child.unref();
+  } catch {
+    /* no browser: the URL is printed anyway */
+  }
+}
+
+async function loadAll(file) {
+  const raw = readConfigFile(file);
+  const { registry, problems } = await loadCollectors(collectorPathsOf(raw));
+  if (problems.length) throw new ConfigError(problems);
+  return { config: validateConfig(raw, registry), registry };
+}
+
+function lanUrls(port, token) {
+  const urls = [];
+  for (const list of Object.values(os.networkInterfaces())) {
+    for (const a of list || []) if (a.family === 'IPv4' && !a.internal) urls.push(`http://${a.address}:${port}/?token=${token}`);
+  }
+  return urls;
+}
+
+async function serve(values) {
+  const lan = values.lan === true;
+  const token = lan ? newToken() : null;
+  let getState;
+  let stop = () => {};
+  let port = values.port !== undefined ? Number(values.port) : undefined;
+  if (values.demo) {
+    const startedAt = Date.now();
+    getState = () => demoState(startedAt);
+    port ??= 8787;
+  } else {
+    const { config, registry } = await loadAll(values.config || defaultConfigPath());
+    port ??= config.port;
+    const poller = new Poller(config.machines, registry);
+    poller.start();
+    getState = () => poller.snapshot();
+    stop = () => poller.stop();
+  }
+  if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('--port must be a whole number from 0 to 65535');
+  const server = createServer({ getState, token });
+  await new Promise((resolve, reject) => {
+    server.once('error', (err) => reject(err.code === 'EADDRINUSE' ? new Error(`port ${port} is in use (try --port 0)`) : err));
+    server.listen(port, lan ? '0.0.0.0' : '127.0.0.1', resolve);
+  });
+  const actual = server.address().port;
+  const local = `http://127.0.0.1:${actual}/${token ? `?token=${token}` : ''}`;
+  console.log(`machine-monitor ${values.demo ? '(demo) ' : ''}is running`);
+  console.log(`  open: ${local}`);
+  if (lan) {
+    for (const u of lanUrls(actual, token)) console.log(`  lan:  ${u}`);
+    console.log('  Anyone with the token can read this page. Plain HTTP: use it on a network you trust.');
+  }
+  console.log('  stop: Ctrl+C');
+  if (!values['no-browser']) openBrowser(local);
+  const shutdown = () => {
+    stop();
+    server.close();
+    process.exit(0);
+  };
+  process.on('SIGINT', shutdown);
+  process.on('SIGTERM', shutdown);
+}
+
+async function check(values) {
+  const file = values.config || defaultConfigPath();
+  const { config, registry } = await loadAll(file);
+  console.log(`config ok: ${file}`);
+  console.log(`collectors: ${[...registry.keys()].join(', ')}`);
+  const poller = new Poller(config.machines, registry);
+  await Promise.all(poller.machines.filter((m) => !m.cfg.paused).map((m) => poller.pollOnce(m)));
+  let bad = 0;
+  for (const s of poller.snapshot()) {
+    const errs = Object.entries(s.collectorErrors).map(([id, e]) => `${id}: ${e}`);
+    if (s.status === 'offline') bad++;
+    console.log(`  ${s.id.padEnd(16)} ${s.status.padEnd(8)} jobs ${s.jobs?.length ?? 0}, queues ${s.queues?.length ?? 0}, notes ${s.notes?.length ?? 0}${s.error ? `  (${s.error})` : ''}${errs.length ? `  [${errs.join('; ')}]` : ''}`);
+  }
+  return bad ? 1 : 0;
+}
+
+export async function main(argv) {
+  let parsed;
+  try {
+    parsed = parseArgs({
+      args: argv,
+      allowPositionals: true,
+      options: { config: { type: 'string' }, port: { type: 'string' }, lan: { type: 'boolean' }, 'no-browser': { type: 'boolean' }, demo: { type: 'boolean' }, help: { type: 'boolean', short: 'h' } },
+    });
+  } catch (err) {
+    console.error(`${err.message}\n\n${HELP}`);
+    return 2;
+  }
+  const { values, positionals } = parsed;
+  const command = positionals[0] || 'serve';
+  if (values.help) {
+    console.log(HELP);
+    return 0;
+  }
+  try {
+    if (command === 'serve') {
+      await serve(values);
+      return null; // keeps running
+    }
+    if (command === 'init') {
+      const r = initConfig(values.config || defaultConfigPath());
+      console.log(r.created ? `wrote ${r.path}` : `${r.path} already exists: left as it is`);
+      return 0;
+    }
+    if (command === 'check') return await check(values);
+    console.error(`unknown command "${command}"\n\n${HELP}`);
+    return 2;
+  } catch (err) {
+    console.error(err instanceof ConfigError ? err.message : `error: ${err.message}`);
+    return 1;
+  }
+}

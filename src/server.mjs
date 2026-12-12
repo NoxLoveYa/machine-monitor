@@ -1,0 +1,91 @@
+// The local web server: a static page and /api/state. Read-only (GET and HEAD only).
+
+import http from 'node:http';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
+
+const PUBLIC_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
+const FILES = {
+  '/': ['index.html', 'text/html; charset=utf-8'],
+  '/index.html': ['index.html', 'text/html; charset=utf-8'],
+  '/style.css': ['style.css', 'text/css; charset=utf-8'],
+  '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
+};
+const HEADERS = {
+  'Cache-Control': 'no-store',
+  'X-Content-Type-Options': 'nosniff',
+  'Referrer-Policy': 'no-referrer',
+  'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+};
+const COOKIE = 'mm_token';
+
+export function newToken() {
+  return randomBytes(18).toString('base64url');
+}
+
+function sameToken(a, b) {
+  const x = Buffer.from(String(a));
+  const y = Buffer.from(String(b));
+  return x.length === y.length && timingSafeEqual(x, y);
+}
+
+function cookieOf(req, name) {
+  for (const part of String(req.headers.cookie || '').split(';')) {
+    const i = part.indexOf('=');
+    if (i > 0 && part.slice(0, i).trim() === name) return part.slice(i + 1).trim();
+  }
+  return '';
+}
+
+const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]']);
+
+// Decides whether a request may be served. Returns { ok, setCookie? }.
+export function authorize(req, url, { token }) {
+  if (!token) {
+    // Loopback only: the Host header must name the loopback address, which blocks DNS-rebinding pages.
+    const host = String(req.headers.host || '').replace(/:\d+$/, '').toLowerCase();
+    return { ok: LOOPBACK.has(host) };
+  }
+  const given = url.searchParams.get('token');
+  if (given && sameToken(given, token)) return { ok: true, setCookie: true };
+  const supplied = cookieOf(req, COOKIE) || req.headers['x-monitor-token'];
+  return { ok: Boolean(supplied) && sameToken(supplied, token) };
+}
+
+// Returns an http.Server (not yet listening). getState() -> object served at /api/state.
+export function createServer({ getState, token = null }) {
+  const files = Object.fromEntries(Object.entries(FILES).map(([url, [name, type]]) => [url, { body: readFileSync(path.join(PUBLIC_DIR, name)), type }]));
+  return http.createServer((req, res) => {
+    const send = (status, body, type = 'text/plain; charset=utf-8', extra = {}) => {
+      res.writeHead(status, { ...HEADERS, 'Content-Type': type, ...extra });
+      res.end(req.method === 'HEAD' ? undefined : body);
+    };
+    if (req.method !== 'GET' && req.method !== 'HEAD') return send(405, 'Method not allowed', undefined, { Allow: 'GET, HEAD' });
+    let url;
+    try {
+      url = new URL(req.url, 'http://x');
+    } catch {
+      return send(400, 'Bad request');
+    }
+    const auth = authorize(req, url, { token });
+    if (!auth.ok) return send(403, 'Forbidden');
+    if (auth.setCookie) {
+      const cookie = `${COOKIE}=${token}; Path=/; HttpOnly; SameSite=Strict`;
+      if (url.pathname === '/') return send(302, '', undefined, { 'Set-Cookie': cookie, Location: '/' });
+      res.setHeader('Set-Cookie', cookie);
+    }
+    if (url.pathname === '/api/state') {
+      return send(200, JSON.stringify({ generatedAt: Date.now(), machines: getState() }), 'application/json; charset=utf-8');
+    }
+    const file = files[url.pathname];
+    if (!file) return send(404, 'Not found');
+    if (file.type.startsWith('text/html')) {
+      // The first state travels inside the page, so the first paint already shows data.
+      const json = JSON.stringify({ generatedAt: Date.now(), machines: getState() }).replace(/</g, '\\u003c');
+      return send(200, file.body.toString('utf8').replace('<!--boot-->', `<script type="application/json" id="boot">${json}</script>`), file.type);
+    }
+    return send(200, file.body, file.type);
+  });
+}

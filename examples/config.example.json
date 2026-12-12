@@ -1,0 +1,50 @@
+{
+  "port": 8787,
+  "machines": [
+    {
+      "id": "workstation",
+      "name": "Workstation",
+      "transport": "local",
+      "os": "windows",
+      "collectors": [
+        { "id": "health" },
+        {
+          "id": "processes",
+          "options": {
+            "projectPatterns": [{ "match": "work[\\\\/](?<project>[^\\\\/]+)", "label": "{project}" }]
+          }
+        },
+        { "id": "ghidra", "options": { "projectsDir": "C:\\work\\ghidra\\projects" } },
+        {
+          "id": "openchamber-heavy",
+          "options": { "node": "C:\\Apps\\OpenChamber\\Server.exe", "script": "C:\\Apps\\OpenChamber\\heavy.cjs" }
+        }
+      ]
+    },
+    {
+      "id": "laptop",
+      "name": "Laptop",
+      "transport": "ssh",
+      "os": "windows",
+      "ssh": { "host": "laptop.example", "user": "alice", "identityFile": "~/.ssh/monitor_key" },
+      "collectors": [
+        { "id": "health" },
+        { "id": "processes" },
+        { "id": "flag-file", "options": { "path": "C:\\work\\busy", "label": "Busy flag", "presentText": "busy", "absentText": "free" } },
+        { "id": "top", "options": { "count": 3 } }
+      ]
+    },
+    {
+      "id": "mac-mini",
+      "name": "Mac mini",
+      "transport": "ssh",
+      "os": "macos",
+      "ssh": { "host": "mac.example", "user": "alice", "identityFile": "~/.ssh/monitor_key" },
+      "collectors": [
+        { "id": "health" },
+        { "id": "processes" },
+        { "id": "ghidra", "options": { "projectsDir": "~/ghidra/projects" } }
+      ]
+    }
+  ]
+}
