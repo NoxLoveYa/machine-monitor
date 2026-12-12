@@ -9,7 +9,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync }
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { helpers } from '../src/quote.mjs';
-import { minify } from '../src/script.mjs';
+import { combine, minify, splitSections } from '../src/script.mjs';
 import * as progressLog from '../collectors/progress-log.mjs';
 import * as ghidra from '../collectors/ghidra.mjs';
 import * as gpu from '../collectors/gpu.mjs';
@@ -207,23 +207,59 @@ test('gpu (sh): the script runs under a POSIX shell and its output parses', { sk
   for (const g of gpu.parseLinux(out)) assert.ok(g.name && g.vendor);
 });
 
-test('gpu (PowerShell): both the nvidia-smi path and the CIM path run to their end, in a scriptblock like the monitor builds', { skip: skipPs }, () => {
+// A fake nvidia-smi under the temp folder is the only thing that stands in for the machine's: the line that picks the real one
+// is replaced by a fixed path (the script finds nvidia-smi by full path only, so PATH cannot be used here).
+test('sh: a hung nvidia-smi ends after its time limit and the next section is complete; a running one is not started again', { skip: skipSh }, () => {
+  const root = tmp();
+  try {
+    const fake = (name, body) => writeFileSync(path.join(root, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+    const nonce = 'abc123';
+    const script = combine('linux', [{ id: 'gpu', script: gpu.script('linux', {}, helpers) }, { id: 'next', script: 'echo after' }], nonce);
+    const run = () => execFileSync(SH, ['-c', script], { encoding: 'utf8', timeout: 60_000, windowsHide: true, env: { ...process.env, PATH: `${root}${path.delimiter}${process.env.PATH}` } });
+    // exec: the TERM of `timeout` reaches the sleep itself, so no child holds the pipe open
+    fake('nvidia-smi', 'exec sleep 120');
+    const hung = splitSections(run(), nonce);
+    assert.equal(hung.gpu.complete, true, 'the gpu section ends by itself');
+    assert.equal(hung.next.complete, true);
+    assert.match(hung.next.text, /after/);
+    assert.deepEqual(gpu.parseLinux(hung.gpu.text).filter((g) => g.vendor === 'nvidia' && g.util !== undefined), []);
+    // a pgrep that finds a running nvidia-smi: the fake one (which would print a GPU) is not started
+    fake('nvidia-smi', 'echo "NVIDIA Fake, 1, 2, 3, 4, 5, 6, 7, 8"');
+    assert.equal(gpu.parseLinux(splitSections(run(), nonce).gpu.text).length, 1, 'without a running one, nvidia-smi is read');
+    fake('pgrep', 'exit 0');
+    assert.deepEqual(gpu.parseLinux(splitSections(run(), nonce).gpu.text), []);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('gpu (PowerShell): the nvidia-smi path and the CIM path run to their end; a hung nvidia-smi is killed after 3 s', { skip: skipPs }, () => {
   const root = tmp();
   try {
     const original = gpu.script('windows', {}, helpers);
-    // the second script never takes the nvidia-smi branch, so the CIM queries run on every machine
-    const cim = original.replace('if ($smi) {', 'if ($false) {');
-    assert.notEqual(cim, original);
+    const withSmi = (file) => original.replace(/^\$smi = .*$/m, () => `$smi = ${file ? `'${file}'` : '$null'}`);
     const run = (script, name) => {
       const file = path.join(root, name);
       writeFileSync(file, `& {\n${minify(script)}\n}\n`);
       return execFileSync(PS, ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', file], { encoding: 'utf8', timeout: 60_000, windowsHide: true });
     };
-    const viaSmi = run(original, 'smi.ps1');
-    const viaCim = run(cim, 'cim.ps1');
+    // the CIM script never takes the nvidia-smi branch (when the machine has several PCI adapters it stops after #vc)
+    const viaCim = run(withSmi(null), 'cim.ps1');
     assert.match(viaCim, /^#vc\r?$/m);
-    assert.match(viaCim, /^#mem\r?$/m);
-    for (const out of [viaSmi, viaCim]) {
+    const viaReal = run(original, 'smi.ps1');
+    // a fake nvidia-smi that answers at once: its line is read through the process path and its arguments
+    const quick = path.join(root, 'quick.cmd');
+    writeFileSync(quick, '@echo off\r\necho NVIDIA Fake GPU, 1, 2, 3, 4, 5, 6, 7, 8\r\n');
+    const viaQuick = run(withSmi(quick), 'quick.ps1');
+    assert.match(viaQuick, /^#smi\r?$/m);
+    assert.deepEqual(gpu.parseWindows(viaQuick)[0].name, 'NVIDIA Fake GPU');
+    // one that answers after the limit: killed, so its line never reaches the output, and the script goes on to #vc
+    const slow = path.join(root, 'slow.cmd');
+    writeFileSync(slow, '@echo off\r\nping -n 8 127.0.0.1 >nul\r\necho NVIDIA Fake GPU, 1, 2, 3, 4, 5, 6, 7, 8\r\n');
+    const viaSlow = run(withSmi(slow), 'slow.ps1');
+    assert.doesNotMatch(viaSlow, /NVIDIA Fake GPU/);
+    assert.match(viaSlow, /^#vc\r?$/m);
+    for (const out of [viaCim, viaReal, viaQuick, viaSlow]) {
       assert.ok(Buffer.byteLength(out) < 4000, `${Buffer.byteLength(out)} bytes`);
       for (const g of gpu.parseWindows(out)) assert.ok(g.name && g.vendor);
     }
