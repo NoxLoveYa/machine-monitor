@@ -197,6 +197,66 @@ test('a version 2 input is "already version 2"; "version": 1 is treated like no 
   assert.equal(v2.projects.length, 1);
 });
 
+const LIB = { match: 'Lib(?:-(?<wt>\\w+))?', label: '{wt|main}' };
+const oneMachine = (options, extra = []) => ({ machines: [{ id: 'd', os: 'windows', transport: 'local', collectors: [{ id: 'processes', options }, ...extra] }] });
+
+test('a machine that used the built-in pattern: the derived pattern comes first, so the report says the labels change', () => {
+  const raw = v1();
+  const { v2, report } = migrate(raw, registry, { hostOs: 'windows' });
+  const line = (id) => report.machines.find((m) => m.id === id).lines.find((l) => l.startsWith('labels change'));
+  for (const id of ['mac', 'laptop']) assert.match(line(id), /^labels change: jobs under App\* show \{wt\|main\} instead of the folder name/, id);
+  assert.equal(line('desktop'), undefined, 'its own list had the pattern already: nothing changes');
+  // the real regexes: the built-in pattern still comes after the project's
+  const patterns = expand(v2, registry, 'windows').machines[1].collectors.find((c) => c.name === 'processes').options.projectPatterns;
+  const re = (p) => new RegExp(p.match);
+  const job = '/srv/work/App/target/debug/app ';
+  assert.ok(re(patterns[0]).test(job) && patterns[0].projectId === 'app');
+  assert.match(formatReport(report).join('\n'), /labels change: jobs under App\*/);
+});
+
+test('several projects on one machine all migrate; a failing one does not take the others down', () => {
+  const raw = oneMachine({ projectPatterns: [{ ...PROJECT }, { ...LIB }], targetDirs: ['D:\\w\\App*\\target', 'D:\\w\\Lib*\\target'] });
+  const { v2, report } = migrate(raw, registry, { hostOs: 'windows' });
+  assert.deepEqual(v2.projects.map((p) => p.id), ['app', 'lib']);
+  assert.deepEqual(byId(v2, 'd').projects, { app: { root: 'D:\\w' }, lib: { root: 'D:\\w' } });
+  assert.deepEqual(report.dropped, []);
+  // moved folders are appended after the machine's own: app's folder first would end up behind the plain one, lib's last stays in place
+  raw.machines[0].collectors[0].options.targetDirs = ['D:\\w\\App*\\target', 'D:\\w\\Extra\\target', 'D:\\w\\Lib*\\target'];
+  const part = migrate(raw, registry, { hostOs: 'windows' });
+  assert.deepEqual(part.v2.projects.map((p) => p.id), ['lib']);
+  assert.deepEqual(part.report.dropped.map((d) => d.project), ['app']);
+});
+
+test('a project id never collides with the id another project takes from its folder', () => {
+  const odd = 'zz(?<project>x)';
+  const raw = oneMachine(
+    { projectPatterns: [{ match: 'project-2(?:-(?<wt>\\w+))?' }, { match: odd, label: '{project}' }] },
+    [{ id: 'progress-log', options: { path: 'D:\\w\\Zed*\\c.log', project: { match: odd, label: '{project}' } } }],
+  );
+  const { v2 } = migrate(raw, registry, { hostOs: 'windows' });
+  const ids = (v2.projects ?? []).map((p) => p.id);
+  assert.equal(new Set(ids).size, ids.length);
+  assert.ok(!ids.includes('project-2') || v2.projects.find((p) => p.id === 'project-2').folder === 'project-2');
+  assert.deepEqual(ids, ['project-3'], 'project-2 is the folder name of the first pattern: the second takes the next free number');
+  assert.deepEqual(expand(v2, registry, 'windows').errors, []);
+});
+
+test('a disabled collector entry names no project', () => {
+  const raw = v1();
+  raw.machines[0].collectors[1].enabled = false;
+  raw.machines[0].collectors[2].enabled = false;
+  const { v2, report } = migrate(raw, registry, { hostOs: 'windows' });
+  assert.equal(v2.projects, undefined);
+  assert.deepEqual(report.dropped, []);
+  assert.deepEqual(byId(v2, 'desktop').collectors[1], { id: 'processes', options: raw.machines[0].collectors[1].options, enabled: false });
+});
+
+test('on Windows a glob that spells the folder in another case still migrates', () => {
+  const raw = oneMachine({ projectPatterns: [{ ...PROJECT }], targetDirs: ['D:\\work\\app*\\target'] });
+  const { v2 } = migrate(raw, registry, { hostOs: 'windows' });
+  assert.equal(v2.projects?.[0]?.id, 'app');
+  assert.deepEqual(byId(v2, 'd').projects, { app: { root: 'D:\\work' } });
+});
 // --- the command ---
 
 function fixtureFile(raw = v1()) {

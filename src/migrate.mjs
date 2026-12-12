@@ -24,7 +24,9 @@ const ACTIVATED = { top: ['projects', 'defaults'], machine: ['root', 'projects',
 const entryOf = (c) => (typeof c === 'string' ? { id: c } : c);
 const sameFolder = (os, a, b) => (os === 'windows' ? a.toLowerCase() === b.toLowerCase() : a === b);
 const normPath = (os, p) => (typeof p !== 'string' ? p : os === 'windows' ? p.replace(/\//g, '\\').replace(/(?!^)\\+/g, '\\') : p.replace(/(?!^)\/+/g, '/'));
-const rootKey = (os, r) => normPath(os, r).replace(/[\\/]+$/, '');
+// Windows paths differ in case only when nobody cares: compare them lowercased there.
+const cmpPath = (os, p) => (os === 'windows' && typeof p === 'string' ? normPath(os, p).toLowerCase() : normPath(os, p));
+const rootKey = (os, r) => cmpPath(os, r).replace(/[\\/]+$/, '');
 const onlyKeys = (o, keys) => isObj(o) && Object.keys(o).every((k) => keys.includes(k));
 
 // `<root><sep><folder>*[<sep><rest>]` with exactly one `*` -> { root, folder, rest (written with "/") } or null.
@@ -82,7 +84,7 @@ function findPatterns(machines, oses) {
   machines.forEach((m, i) => {
     for (const c of Array.isArray(m.collectors) ? m.collectors : []) {
       const e = entryOf(c);
-      if (!isObj(e) || !isObj(e.options)) continue;
+      if (!isObj(e) || !isObj(e.options) || e.enabled === false) continue; // a disabled entry runs nothing: it names no project
       if (e.id === 'processes' && Array.isArray(e.options.projectPatterns)) {
         for (const p of e.options.projectPatterns) if (isObj(p) && typeof p.match === 'string') note(p.match, p.label, onlyKeys(p, ['match', 'label']));
       } else if (e.id === 'progress-log' && isObj(e.options.project) && typeof e.options.project.match === 'string') {
@@ -99,6 +101,7 @@ function planProjects(patterns, oses) {
   const left = [];
   const ids = new Set();
   const folders = new Set();
+  const named = new Set(patterns.map((p) => FOLDER_PATTERN.exec(p.match)?.[1]?.toLowerCase()).filter(Boolean)); // ids a folder may still take
   patterns.forEach((p, i) => {
     if (!p.clean) return left.push({ match: p.match, reason: 'the pattern carries more than match and label' });
     const parsed = FOLDER_PATTERN.exec(p.match);
@@ -117,7 +120,8 @@ function planProjects(patterns, oses) {
     if (byFolder && folders.has(folder.toLowerCase())) return left.push({ match: p.match, reason: `the folder ${folder} belongs to another project already` });
     if (byFolder) folders.add(folder.toLowerCase());
     const lower = folder.toLowerCase();
-    const id = byFolder && ID.test(lower) && !ids.has(lower) ? lower : `project-${i + 1}`;
+    let id = byFolder && ID.test(lower) && !ids.has(lower) ? lower : undefined;
+    for (let n = i + 1; id === undefined; n++) if (!ids.has(`project-${n}`) && !named.has(`project-${n}`)) id = `project-${n}`;
     ids.add(id);
     const project = { id, ...(folder !== id ? { name: folder } : {}), folder, ...(byFolder ? { worktree: parsed[2] } : { match: p.match }), ...(p.label !== DEFAULT_LABEL ? { label: p.label } : {}) };
     projects.push(Object.defineProperties(project, { origin: { value: p.match }, rawLabel: { value: p.label } }));
@@ -131,7 +135,7 @@ function takeFromMachine(m, os, p) {
   if (!Array.isArray(m.collectors)) return got;
   const ownPattern = (el) => isObj(el) && el.match === p.origin && onlyKeys(el, ['match', 'label']) && (el.label ?? NO_LABEL) === p.rawLabel;
   for (const c of m.collectors) {
-    if (!isObj(c) || c.id !== 'processes' || !isObj(c.options)) continue;
+    if (!isObj(c) || c.id !== 'processes' || !isObj(c.options) || c.enabled === false) continue;
     const o = c.options;
     if (Array.isArray(o.projectPatterns)) {
       const keep = o.projectPatterns.filter((el) => !ownPattern(el));
@@ -153,7 +157,7 @@ function takeFromMachine(m, os, p) {
     }
   }
   m.collectors.forEach((c, index) => {
-    if (got.log || !isObj(c) || c.id !== 'progress-log' || !isObj(c.options) || !onlyKeys(c, ['id', 'options'])) return;
+    if (got.log || !isObj(c) || c.id !== 'progress-log' || !isObj(c.options) || !onlyKeys(c, ['id', 'options'])) return; // (an `enabled` key fails onlyKeys)
     const o = c.options;
     if (!onlyKeys(o, ['path', 'project', ...STEP_KEYS]) || !isObj(o.project) || !ownPattern(o.project)) return;
     const g = parseGlob(o.path, os);
@@ -249,7 +253,7 @@ function covers(a, b, os, origins) {
     if (key === 'projectPatterns' && Array.isArray(value) && Array.isArray(bo[key])) {
       if (!isSubsequence(patternList(value), patternList(bo[key], origins))) return false;
     } else if (key === 'targetDirs' && Array.isArray(value) && Array.isArray(bo[key])) {
-      if (!isSubsequence(value.map((g) => normPath(os, g)), bo[key].map((g) => normPath(os, g)))) return false;
+      if (!isSubsequence(value.map((g) => cmpPath(os, g)), bo[key].map((g) => cmpPath(os, g)))) return false;
     } else if (!isDeepStrictEqual(value, bo[key])) return false;
   }
   // What a project adds to `processes` is allowed; any other new option is not.
@@ -261,19 +265,36 @@ function sameMovedEntry(moved, b, os, origins) {
   if (!b || b.id !== 'progress-log' || b.project !== moved.projectId) return false;
   const norm = (o, fromV2) => {
     const { path, project, ...rest } = o;
-    return { ...rest, path: normPath(os, path), project: { match: fromV2 ? origins.get(project?.projectId) ?? project?.match : project?.match, label: project?.label } };
+    return { ...rest, path: cmpPath(os, path), project: { match: fromV2 ? origins.get(project?.projectId) ?? project?.match : project?.match, label: project?.label } };
   };
   return isDeepStrictEqual(norm(moved.entry.options ?? {}, false), norm(b.options ?? {}, true));
 }
 
-// Problems of `v2` against the version 1 file `raw`: [string]; empty when nothing is lost.
+// The project patterns a processes entry ends up with (an own list replaces the collector's built-in one), as the collector sees them.
+const effectivePatterns = (registry, options) => options?.projectPatterns ?? registry.get('processes')?.mod.defaults?.projectPatterns ?? [];
+
+// Project patterns that the expanded entry `b` tries before a pattern that version 1 `a` already had: jobs they match change label.
+// The real regexes are compared (version 1's own list, or the built-in one when it gave none); nothing is substituted.
+function labelChanges(a, b, registry) {
+  const before = effectivePatterns(registry, a.options);
+  const after = effectivePatterns(registry, b.options);
+  const out = new Map();
+  after.forEach((el, j) => {
+    if (!isObj(el) || el.projectId === undefined) return;
+    if (after.slice(j + 1).some((later) => isObj(later) && later.projectId === undefined && before.some((v) => isDeepStrictEqual(v, later)))) out.set(el.projectId, el.label ?? NO_LABEL);
+  });
+  return out;
+}
+
+// { problems: [string] (empty when nothing is lost), labels: [machine] -> Map(project id -> label of the pattern that now comes first) }.
 function verify(raw, v2, registry, hostOs, oses, defs, moved) {
+  const labels = raw.machines.map(() => new Map());
   let x;
   try {
     validateConfig(v2, registry, { hostOs });
     x = expand(v2, registry, hostOs);
   } catch (err) {
-    return err instanceof ConfigError ? err.errors : [err.message];
+    return { problems: err instanceof ConfigError ? err.errors : [err.message], labels };
   }
   const origins = new Map(defs.map((p) => [p.id, p.origin]));
   const problems = [];
@@ -284,13 +305,16 @@ function verify(raw, v2, registry, hostOs, oses, defs, moved) {
     for (const a of v1Entries(m).filter((e) => !gone.has(e.index))) {
       const k = out.findIndex((b, j) => j >= at && b.id === a.id && covers(a, b, oses[i], origins));
       if (k < 0) problems.push(`${m.id}: the ${a.id} entry no longer holds what it did`);
-      else at = k + 1;
+      else {
+        at = k + 1;
+        if (a.id === 'processes') for (const [id, label] of labelChanges(a, out[k], registry)) labels[i].set(id, label);
+      }
     }
     for (const mv of moved.filter((x2) => x2.machine === i)) {
       if (!sameMovedEntry(mv, out.find((b) => b.name === mv.name), oses[i], origins)) problems.push(`${m.id}: ${mv.name} differs from the progress-log entry it replaces`);
     }
   });
-  return problems;
+  return { problems, labels };
 }
 
 function guard(raw) {
@@ -306,25 +330,31 @@ export function migrate(raw, registry, { hostOs = detectOs() } = {}) {
   guard(raw);
   const oses = raw.machines.map((m, i) => resolveMachine(m, hostOs, `machines[${i}]`).machine.os);
   const base = lossless(raw);
-  const baseProblems = verify(raw, base, registry, hostOs, oses, [], []);
+  const baseProblems = verify(raw, base, registry, hostOs, oses, [], []).problems;
   if (baseProblems.length) throw new Error(`cannot migrate without losing something:\n  - ${baseProblems.join('\n  - ')}`);
 
   const { projects: planned, left } = planProjects(findPatterns(base.machines, oses), oses);
   const dropped = [...left];
   const attempt = (defs) => {
     const built = build(base, defs, oses);
-    return { ...built, problems: verify(raw, built.v2, registry, hostOs, oses, defs, built.moved) };
+    return { ...built, ...verify(raw, built.v2, registry, hostOs, oses, defs, built.moved) };
   };
-  let keep = [];
-  for (const p of planned) {
-    const r = attempt([p]);
-    if (r.problems.length) dropped.push({ match: p.origin, project: p.id, reason: r.problems[0] });
-    else keep.push(p);
-  }
+  // All projects together first; when that fails, each alone, then the largest combined set of the ones that pass alone.
+  let keep = planned;
   let result = attempt(keep);
-  while (result.problems.length && keep.length) {
-    const last = keep.pop();
-    dropped.push({ match: last.origin, project: last.id, reason: `does not combine with the other projects (${result.problems[0]})` });
+  if (result.problems.length) {
+    const alone = [];
+    for (const p of planned) {
+      const r = attempt([p]);
+      if (r.problems.length) dropped.push({ match: p.origin, project: p.id, reason: r.problems[0] });
+      else alone.push(p);
+    }
+    keep = [];
+    for (const p of alone) {
+      const r = attempt([...keep, p]);
+      if (r.problems.length) dropped.push({ match: p.origin, project: p.id, reason: `does not combine with the other projects (${r.problems[0]})` });
+      else keep.push(p);
+    }
     result = attempt(keep);
   }
   return { v2: result.v2, report: reportOf(raw, result, keep, oses, dropped) };
@@ -339,6 +369,9 @@ function reportOf(raw, result, defs, oses, dropped) {
       const has = result.v2.projects.find((q) => q.id === p.id).presets || {};
       if (parts.length) lines.push(`moved to project ${p.id}: ${parts.join(', ')}${got.root !== undefined ? ` (root ${got.root})` : ''}`);
       if (!got.patterns) lines.push(`gains: patterns of ${p.id}`);
+      if (result.labels[i].has(p.id)) {
+        lines.push(`labels change: jobs under ${p.folder}* show ${result.labels[i].get(p.id)} instead of the folder name (the new pattern comes first and matches only ${p.match === undefined ? `${p.folder} after a path separator` : 'what its own "match" says'}, not a bare ${p.folder} inside a command line)`);
+      }
       if (got.root === undefined) lines.push(`no root for ${p.id}: patterns only`);
       else {
         if (has['rust-cargo'] && !got.dirs) lines.push(`gains: target folder of ${p.id}`);

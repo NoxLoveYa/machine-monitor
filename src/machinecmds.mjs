@@ -110,6 +110,7 @@ export async function addMachine(values, id, file, { probe = probeOs, log = cons
   const { raw, text } = read(file);
   const machines = machinesOf(raw);
   if (machines.some((m) => isObj(m) && m.id === id)) throw new Error(`a machine "${id}" already exists in ${file}`);
+  if (values.root !== undefined && raw.version !== 2) throw new Error('--root needs version 2: run migrate first'); // version 1 ignores root, and migrate refuses a file that has one
   if (ssh) {
     if (values['no-probe']) {
       if (wantsOs === 'auto') throw new Error('--no-probe needs --os (nothing can tell the OS without the probe)');
