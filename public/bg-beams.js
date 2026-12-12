@@ -1,11 +1,15 @@
 // The background shader: a few broad diagonal crimson light beams with a bright core that falls off into a wide soft glow and a
 // faint blue fringe. Everything is a smooth function of position and time (gaussians, sines): no per-frame randomness, so it
-// drifts without grain. The only noise is a STATIC 1.5/255 dither that keeps the dark gradients from banding.
+// drifts without grain. The only noise is a STATIC ±1.5/255 dither that keeps the dark gradients from banding.
 // Uniforms: `mood` (0..1) brightens and warms the beams when something failed or is offline; `energy` (0..1) is how many jobs
 // run (the page turns it into the drift speed through the clock `t`, see startShader's `speed`). `g` (coverage) and `core` are
 // both at most 1, which is what the contrast test in ui-static.test.mjs relies on.
 
 import { GLSL_HEAD } from './shader.js';
+
+// The picture repeats exactly every 20π in `tt`, i.e. 400π seconds of `t`: the clock wraps here without a visible jump.
+// tt = t*.05; every tt frequency must be a multiple of .1
+export const BEAMS_PERIOD_S = 400 * Math.PI;
 
 export const BEAMS_FRAG = `${GLSL_HEAD}
 uniform float mood; uniform float energy;

@@ -101,7 +101,23 @@ test('style.css: text on the window glass and on a tile reaches 4.5:1 even over 
   const vec = (src) => src.split(',').map(Number);
   const base = vec(/vec3 col=vec3\(([^)]*)\)/.exec(beams)[1]);
   const hotColour = vec(/hot=vec3\(([^)]*)\)/.exec(beams)[1]);
-  const hot = base.map((v, i) => Math.min(1, v + hotColour[i] * 0.85)); // core = 1: the brightest
+  // The brightest pixel: core = 1 (hot at .35 + .5 strength) plus the pointer light at its centre (ml = 1) and the dither at its top.
+  // These are all the lines that add to `col`: a new one fails here until it is counted above.
+  assert.deepEqual(
+    beams.match(/col\+=[^;]+;/g),
+    [
+      'col+=mix(crimson,hot,core*core)*g*(.35+.5*core);',
+      'col+=blue*g*(1.-core)*(1.-core)*.3*(1.-.4*mood);',
+      'col+=blue*halo*(1.-g)*(1.-g)*.035;',
+      'col+=vec3(1.,.5,.55)*ml*.045;',
+      'col+=(hash(fc)-.5)*(3./255.);',
+    ],
+    'the colour sources this test accounts for',
+  );
+  const pointerLight = vec(/col\+=vec3\(([^)]*)\)\*ml\*([\d.]+);/.exec(beams)[1]);
+  const pointerGain = Number(/col\+=vec3\([^)]*\)\*ml\*([\d.]+);/.exec(beams)[1]);
+  const ditherTop = Number(/col\+=\(hash\(fc\)-\.5\)\*\(([\d.]+)\/255\.\);/.exec(beams)[1]) / 2 / 255;
+  const hot = base.map((v, i) => Math.min(1, v + hotColour[i] * 0.85 + pointerLight[i] * pointerGain + ditherTop));
   const glass = /\.win\s*\{[^}]*linear-gradient\(180deg,\s*rgb\((\d+) (\d+) (\d+) \/ ([\d.]+)\),\s*rgb\((\d+) (\d+) (\d+) \/ ([\d.]+)\)\)/.exec(css);
   assert.ok(glass, 'the .win gradient is two rgb(r g b / alpha) stops');
   const stops = [glass.slice(1, 5), glass.slice(5, 9)].map(([r, g, b, a]) => ({ rgb: [r, g, b].map(Number), alpha: Number(a) }));

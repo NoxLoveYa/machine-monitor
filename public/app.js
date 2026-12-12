@@ -4,7 +4,7 @@
 //   shader.js + bg-beams.js (the background); palette.js + palette-ui.js (Ctrl K); keys.js (single keys).
 
 import { setAttr, setData, setText } from './dom.js';
-import { BEAMS_FRAG } from './bg-beams.js';
+import { BEAMS_FRAG, BEAMS_PERIOD_S } from './bg-beams.js';
 import { clockTime } from './format.js';
 import { mountKeys, readKeysOn, saveKeysOn, isTyping } from './keys.js';
 import { buildList, groupSel, resolveSelection, stepRow, VIEW_SECTION } from './list-model.js';
@@ -40,7 +40,7 @@ function start() {
   const search = $('q');
   const announcer = createAnnouncer($('live'), () => document.hidden);
   const phone = typeof matchMedia === 'function' ? matchMedia(PHONE) : { matches: false };
-  const gfx = $('bg') ? startShader($('bg'), BEAMS_FRAG, { uniforms: { mood: 0, energy: 0.3 }, speed: (u) => 1 + u.energy, on: app.shaderOn }) : null;
+  const gfx = $('bg') ? startShader($('bg'), BEAMS_FRAG, { uniforms: { mood: 0, energy: 0.3 }, speed: (u) => 1 + u.energy, period: BEAMS_PERIOD_S, on: app.shaderOn }) : null;
   if (gfx && /[?&]perf\b/.test(location.search)) mountPerf(gfx);
   // The clock of the data: the server's time at the last good poll, moving on with the page. When the server stops answering it stops
   // at the moment "Reconnecting" starts: elapsed times and "… ago" do not keep counting for a machine we cannot hear from.
