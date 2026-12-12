@@ -2,7 +2,7 @@
 // functions only set and clear the marks. Nothing here runs at import time. With reduced motion, a hidden tab, or `animate` off
 // (first render, the render after the tab returns) every function writes the end state at once.
 
-import { h, setText } from './dom.js';
+import { h, setData, setText } from './dom.js';
 
 const ENTER_MS = 450; // --dur-move
 const EXIT_FALLBACK_MS = 400;
@@ -84,6 +84,11 @@ const isDigit = (ch) => ch >= '0' && ch <= '9';
 
 // Makes `el` a ticker. set(text): a text of the same shape (digits in the same places) only moves the digit strips; another shape
 // is rebuilt. The text is also in a visually hidden span, so a screen reader reads the number, not the strips.
+// Two things never roll: the first text (it lands with `data-still` on the element, which the next frame removes), and the seconds
+// digit of an elapsed time ("4m 48s": a digit right before a closing "s" is `data-still` for good, it ticks every second and a roll
+// that long would never rest). Every other digit rolls to its new value.
+const isSecondsDigit = (chars, i) => isDigit(chars[i]) && chars[i + 1] === 's' && i + 2 === chars.length;
+
 export function ticker(el) {
   el.classList.toggle('tk', true);
   let current = null; // the text shown
@@ -94,23 +99,30 @@ export function ticker(el) {
       const str = String(value);
       if (str === current) return;
       const chars = [...str];
+      if (current === null) {
+        el.dataset.still = '';
+        if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => delete el.dataset.still);
+        else delete el.dataset.still;
+      }
       const same = shape !== null && shape.length === chars.length && chars.every((ch, i) => isDigit(ch) === isDigit(shape[i]));
       if (same) {
         chars.forEach((ch, i) => {
           const node = el.children[i + 1];
-          if (isDigit(ch)) node.firstChild.style.setProperty('--d', ch);
-          else setText(node, ch);
+          if (isDigit(ch)) {
+            setData(node, 'still', isSecondsDigit(chars, i) ? '' : null);
+            node.firstChild.style.setProperty('--d', ch);
+          } else setText(node, ch);
         });
         setText(sr, str);
       } else {
         sr = h('span', { class: 'sr-only', text: str });
         el.replaceChildren(
           sr,
-          ...chars.map((ch) => {
+          ...chars.map((ch, i) => {
             if (!isDigit(ch)) return h('span', { text: ch, 'aria-hidden': 'true' });
             const strip = h('span', { class: 's' }, ...DIGITS.map((n) => h('span', { text: n })));
             strip.style.setProperty('--d', ch);
-            return h('span', { class: 'd', 'aria-hidden': 'true' }, strip);
+            return h('span', { class: 'd', 'aria-hidden': 'true', 'data-still': isSecondsDigit(chars, i) ? '' : null }, strip);
           }),
         );
       }

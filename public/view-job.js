@@ -10,6 +10,7 @@ import { finishedAge, groupOfJob, isLive, jobSince, jobState, lastSeen, progress
 import { ticker } from './motion.js';
 
 const CODE_SHORT = 240;
+const NUMBERS = /(~?\d[\d.,]*(?:\s+of\s+~?\d[\d.,]*)?)/; // one group: split() keeps the numbers at the odd places
 const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 
 // A running job's state word: what it is doing for a kind the page knows ("Building"), else "Running".
@@ -134,7 +135,11 @@ export function mountJob() {
     const eta = run && !stale && p.etaSec !== null ? `~${duration(p.etaSec)} left` : '';
     const line1 = j.state === 'queued' ? j.detail || 'waiting for a free slot' : finished ? `${cap(j.state)} ${ago}` : stale ? p.label || j.detail || j.summary || lastSeen(m, now) : p.label || j.detail || j.summary || stateWord(j);
     const line2 = [eta, run && p.ratio === null && p.label ? 'no total reported' : '', run && p.estimate && !/estimate/i.test(p.label) ? 'estimate' : '', finished && took !== null && p.pct !== null ? `took ${duration(took)}` : ''].filter(Boolean).join(' · ');
-    setText(l1, line1);
+    if (l1.sig !== line1) {
+      // the numbers of the sentence ("123 of ~212") are the bright part, the words around them are quiet
+      l1.sig = line1;
+      l1.replaceChildren(...line1.split(NUMBERS).map((piece, i) => (i % 2 ? h('b', { text: piece }) : piece)).filter(Boolean));
+    }
     setText(l2, line2);
     setHidden(hero, !showBig && !line2 && (j.state === 'failed' || line1 === stateWord(j))); // the status pill (and a failure's banner) already say it
     const ratio = j.state === 'done' ? 1 : p.ratio;

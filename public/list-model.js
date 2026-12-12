@@ -172,7 +172,7 @@ function groupRow(g, now) {
     type: 'project',
     title: groupTitle(g),
     sub: g.idle ? `idle · ${g.machines.join(', ')}` : sentence || (unseen.length ? `not answering: ${[...new Set(unseen.map((r) => r.machineName))].join(', ')}` : 'idle'),
-    tone: 'accent',
+    tone: 'violet', // red is for failures
     icon: 'branch',
     state: running ? 'running' : failed ? 'failed' : 'idle',
     accText: running ? `${running} running` : failed ? 'failed' : g.counts.queued ? `${g.counts.queued} queued` : unseen.length ? `${unseen.length} not seen` : 'idle',
@@ -188,7 +188,7 @@ export function fleetText({ running, failed, queued = 0, healthy, total }) {
 
 function overviewRow(state, { running, queued, failed }) {
   const healthy = state.machines.filter((m) => m.status === 'online' && !m.paused).length;
-  return { key: 'fleet:overview', sel: 'overview', type: 'overview', title: 'Overview', sub: fleetText({ running, queued, failed, healthy, total: state.machines.length }), tone: 'accent', icon: 'grid', state: 'overview', accText: '', accTone: '', search: 'overview fleet summary all machines' };
+  return { key: 'fleet:overview', sel: 'overview', type: 'overview', title: 'Overview', sub: fleetText({ running, queued, failed, healthy, total: state.machines.length }), tone: 'cyan', icon: 'grid', state: 'overview', accText: '', accTone: '', search: 'overview fleet summary all machines' };
 }
 
 function noticeRows(state) {

@@ -451,6 +451,29 @@ test('phone: the window resized across the breakpoint with the pane open: no sli
   assert.equal('inert' in p.els.list.attrs, false);
 });
 
+test('the selection strip takes the tone of the selected row (a data attribute, never an inline colour); a project is never the red accent', async () => {
+  const p = await boot({ hash: '#sel=job%3Aa%2Fj1' });
+  const hl = p.els.list.querySelector('.hl');
+  const selected = p.rows().find((r) => r.attrs['aria-selected'] === 'true');
+  assert.ok(selected.parts.row.tone, 'the selected row has a tone');
+  assert.equal(hl.dataset.tone, selected.parts.row.tone);
+  assert.doesNotMatch(String(hl.attrs.style ?? ''), /color|background/, 'the tone reaches the strip through data-tone');
+  const projects = p.rows().filter((r) => r.parts.row.type === 'project');
+  assert.ok(projects.length > 0);
+  assert.deepEqual([...new Set(projects.map((r) => r.parts.row.tone))], ['violet'], 'red is for failures only');
+});
+
+test('the sentence beside the percentage has its numbers in <b>, and its nodes stay while the text stays', async () => {
+  const p = await boot({ hash: '#sel=job%3Aa%2Fj1' });
+  const l1 = p.els.detail.querySelector('.l1');
+  assert.equal(l1.textContent, '40 of 100');
+  assert.deepEqual(l1.querySelectorAll('b').map((b) => b.textContent), ['40 of 100']);
+  const kid = l1.children[0];
+  p.answer.state = raw([job('j1', 'running', { elapsedSec: 96, progress: { done: 40, total: 100, label: '40 of 100' }, log: ['one', 'two', 'three'] }), job('j2', 'failed', { finishedAgoSec: 61 }), job('j3', 'done'), job('j4', 'queued')], 1);
+  await p.poll();
+  assert.equal(l1.children[0], kid, 'the same text writes nothing');
+});
+
 test('a job of a machine that is offline reads "last seen", is grey, and keeps its values; its machine pane says so too', async () => {
   const state = raw(JOBS(), 0, { a: { status: 'offline', updatedAt: Date.now() - 300_000, error: 'ssh: timed out' } });
   const p = await boot({ hash: '#sel=job%3Aa%2Fj1', state });

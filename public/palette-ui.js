@@ -97,6 +97,7 @@ export function mountPalette(dialog, button, host) {
     // With an empty text the results come under headings (what needs attention, where to go, what to show); a typed query is a
     // plain ranked list.
     const prefix = parseQuery(input.value);
+    setData(list, 'query', prefix.text.trim() ? '' : null); // with a text, the title is dimmed so the matched letters stand out
     const entries = [];
     let heading = '';
     for (const r of results) {
@@ -148,6 +149,7 @@ export function mountPalette(dialog, button, host) {
     if (!isOpen()) {
       opener = document.activeElement;
       dialog.showModal();
+      host.hold?.(true);
     }
     helpMode = showHelp;
     input.value = query;
@@ -216,6 +218,7 @@ export function mountPalette(dialog, button, host) {
     (back || document.getElementById('list'))?.focus({ preventScroll: true });
   }
   dialog.addEventListener('close', () => {
+    host.hold?.(false);
     // The browser returns the focus to the opener; this covers one that does not, unless a choice already moved the focus. When it
     // cannot (the opener is gone) the focus is still on the field inside the closed dialog, or on <body>.
     const active = document.activeElement;
@@ -225,8 +228,8 @@ export function mountPalette(dialog, button, host) {
 
   button.hidden = false;
   setAttr(button, 'aria-keyshortcuts', 'Control+K Meta+K');
-  const keyHint = button.querySelector('.kbd');
-  if (keyHint) setText(keyHint, MAC ? '⌘K' : 'Ctrl K');
+  const caps = button.querySelectorAll?.('.kbd') || []; // two caps: the modifier and the letter
+  if (caps[0]) setText(caps[0], MAC ? '⌘' : 'Ctrl');
   button.addEventListener('click', () => (isOpen() ? close() : open()));
 
   return {

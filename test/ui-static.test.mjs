@@ -145,8 +145,8 @@ test('style.css: text on the window glass and on a tile reaches 4.5:1 even over 
     beams.match(/col\+=[^;]+;/g),
     [
       'col+=mix(crimson,hot,core*core)*g*(.35+.5*core);',
-      'col+=blue*g*(1.-core)*(1.-core)*.3*(1.-.4*mood);',
-      'col+=blue*halo*(1.-g)*(1.-g)*.035;',
+      'col+=blue*g*(1.-core)*(1.-core)*.16*(1.-.4*mood);',
+      'col+=blue*halo*(1.-g)*(1.-g)*.02;',
       'col+=vec3(1.,.5,.55)*ml*.045;',
       'col+=(hash(fc)-.5)*(3./255.);',
     ],
@@ -159,8 +159,9 @@ test('style.css: text on the window glass and on a tile reaches 4.5:1 even over 
   const glass = /\.win\s*\{[^}]*linear-gradient\(180deg,\s*rgb\((\d+) (\d+) (\d+) \/ ([\d.]+)\),\s*rgb\((\d+) (\d+) (\d+) \/ ([\d.]+)\)\)/.exec(css);
   assert.ok(glass, 'the .win gradient is two rgb(r g b / alpha) stops');
   const stops = [glass.slice(1, 5), glass.slice(5, 9)].map(([r, g, b, a]) => ({ rgb: [r, g, b].map(Number), alpha: Number(a) }));
-  const film = /\.tile\s*\{[^}]*background:\s*rgba\(255,\s*255,\s*255,\s*([\d.]+)\)/.exec(css);
-  assert.ok(film, 'a tile is a white film over the glass');
+  const tileFilm = /\.tile\s*\{[^}]*linear-gradient\(180deg,\s*rgba\(255,\s*255,\s*255,\s*([\d.]+)\),\s*rgba\(255,\s*255,\s*255,\s*([\d.]+)\)\)/.exec(css);
+  assert.ok(tileFilm, 'a tile is a white film (two stops) over the glass');
+  const film = [null, Math.max(Number(tileFilm[1]), Number(tileFilm[2]))];
   // A machine card, at rest and hovered: a white film over the glass, from its top stop (the brighter one) to its bottom stop.
   const cardFilm = (selector) => {
     const m = new RegExp(`${selector}\\s*\\{[^}]*linear-gradient\\(180deg,\\s*rgba\\(255,\\s*255,\\s*255,\\s*([\\d.]+)\\),\\s*rgba\\(255,\\s*255,\\s*255,\\s*([\\d.]+)\\)\\)`).exec(css);
@@ -182,6 +183,41 @@ test('style.css: text on the window glass and on a tile reaches 4.5:1 even over 
   }
   assert.match(css, /\.cmd input::placeholder\s*\{\s*color:\s*var\(--text-3\);?\s*\}/, 'the placeholder is --text-3, which is checked above');
   assert.match(css, /\.pal-input::placeholder\s*\{\s*color:\s*var\(--text-3\);?\s*\}/);
+
+  // The light that falls on the window from above (.win::after: a radial spill, --spill) and the palette's own: the colour of each mood
+  // is lightened where it is brightest, at the top centre. The command bar sits there, so its text is checked on the glass plus the
+  // strongest spill; the counters are further down (the spill is 25% there at most) and also carry the hover film.
+  const spills = [...css.matchAll(/--spill:\s*rgba\((\d+),\s*(\d+),\s*(\d+),\s*([\d.]+)\)/g)].map((m) => ({ rgb: [m[1], m[2], m[3]].map(Number), alpha: Number(m[4]) }));
+  assert.equal(spills.length, 3, 'a spill for the default mood, warn and bad');
+  assert.match(css, /\.win::after\s*\{[^}]*radial-gradient\(50% 100% at 50% 0%,\s*var\(--spill\),\s*transparent 72%\)/, 'the window spill is the --spill radial of 230px');
+  assert.match(css, /\.win::after\s*\{[^}]*height:\s*230px/);
+  assert.match(css, /\.pal::after\s*\{[^}]*radial-gradient\(50% 100% at 50% 0%,\s*var\(--spill\),\s*transparent 72%\)/, 'the palette spill is the same --spill');
+  const palHeight = Number(/\.pal::after\s*\{[^}]*height:\s*(\d+)px/.exec(css)[1]);
+  assert.ok(palHeight * 0.72 < 70, 'the palette spill has faded out before the first option (the search row is about 62px)');
+  const hover = /\.chip:hover\s*\{[^}]*radial-gradient\([^)]*rgb\(255 255 255 \/ ([\d.]+)\)/.exec(css);
+  assert.ok(hover, 'a counter lights up on hover with a white radial film');
+  const optFilm = /\.opt\[aria-selected="true"\]\s*\{[^}]*linear-gradient\(90deg,\s*rgb\(255 255 255 \/ ([\d.]+)\),\s*rgb\(255 255 255 \/ [\d.]+\)\)/.exec(css);
+  assert.ok(optFilm, 'the selected palette option is a white film');
+  const palette = /\.pal\s*\{[^}]*background:\s*rgb\((\d+) (\d+) (\d+) \/ ([\d.]+)\)/.exec(css);
+  assert.ok(palette, 'the palette is one rgb(r g b / alpha) surface over a blur');
+  const palRgb = palette.slice(1, 4).map(Number);
+  const palAlpha = Number(palette[4]);
+  const over = (under, top, alpha) => top.map((v, i) => Math.round(alpha * v + (1 - alpha) * under[i]));
+  const beam = hot.map((v) => v * 255); // the hottest beam, which is also what the blur behind the palette can show at most
+  const check = (what, surface) => {
+    for (const text of ['text', 'text-2', 'text-3']) assert.ok(contrast(token(text), hex(surface)) >= 4.5, `--${text} on ${what} ${hex(surface)}`);
+  };
+  for (const { rgb, alpha } of stops) {
+    const glass = over(beam, rgb, alpha);
+    for (const s of spills) {
+      check(`the command bar glass under the spill ${s.rgb}/${s.alpha}`, over(glass, s.rgb, s.alpha));
+      check(`a hovered counter under the spill ${s.rgb}/${s.alpha}`, over(over(glass, s.rgb, s.alpha * 0.25), [255, 255, 255], Number(hover[1])));
+    }
+  }
+  const palette0 = over(beam, palRgb, palAlpha);
+  check('the palette', palette0);
+  check('the selected palette option', over(palette0, [255, 255, 255], Number(optFilm[1])));
+  for (const s of spills) check(`the palette search row under the spill ${s.rgb}/${s.alpha}`, over(palette0, s.rgb, s.alpha));
 });
 
 test('index.html: the search field is the combobox of the list (its active row is announced while the focus stays in the field)', () => {
@@ -201,6 +237,23 @@ test('style.css: rows and tiles that are not live are dimmed by colour, never by
   }
   assert.match(css, /\.row\[data-dim\] \.t\s*\{[^}]*var\(--text-2\)/);
   assert.match(css, /@media \(forced-colors: active\)[^@]*forced-color-adjust:\s*none/, 'meters keep their colours in forced-colors mode');
+});
+
+test('style.css: the only endless animation is the sheen of a running big bar; the window ring is static; forced colors and reduced motion end the effects', () => {
+  const css = read('style.css');
+  const endless = [...css.matchAll(/([^{}]+)\{([^{}]*animation:[^{}]*\binfinite\b[^{}]*)\}/g)].map((m) => m[1].trim());
+  assert.deepEqual(endless, ['.bar.xl[data-running] > i::after'], 'motion means an event: nothing else loops forever');
+  assert.doesNotMatch(css, /@keyframes spin|\.gb::before/, 'the window ring does not turn');
+  assert.match(css, /\.conn\[data-state="live"\] \.dot::after\s*\{[^}]*animation: ping 2s var\(--ease-out\) 3;/, 'the live ping beats three times');
+  const forced = /@media \(forced-colors: active\)\s*\{([\s\S]*)$/.exec(css)[1];
+  assert.match(forced, /\.big \.s > span[^{]*\{[^}]*background: none;[^}]*background-clip: border-box;[^}]*color: CanvasText/, 'the metallic digits are plain text in forced colors');
+  assert.match(forced, /\.win::before, \.win::after, \.pal::before, \.pal::after \{ display: none; \}|\.win::before, \.win::after, \.pal::before, \.pal::after/, 'the light lines are off in forced colors');
+  const reduced = /@media \(prefers-reduced-motion: reduce\)\s*\{([\s\S]*?)\n\}/.exec(css)[1];
+  assert.match(reduced, /\.bar\[data-running\] > i::after/, 'reduced motion ends the sheen');
+  for (const [, selector, body] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    // an animation or transition may only move what the compositor moves; a static filter and a mask are not animated
+    if (/transition:/.test(body) && /(?:^|[\s;])(?:width|height|left|top|margin|padding)\b[^;]*\d/.test(body.match(/transition:[^;]*/)[0])) assert.fail(`${selector.trim()} transitions a layout property`);
+  }
 });
 
 test('every view module is a mount() and no module touches the page at import time', () => {

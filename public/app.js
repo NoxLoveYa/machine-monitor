@@ -270,6 +270,7 @@ function start() {
     keysOn: () => app.keysOn,
     index: () => buildIndex(app.state || NO_STATE, serverNow(Date.now()), { filter: app.filter, keysOn: app.keysOn, shaderOn: app.shaderOn }),
     choose,
+    hold: (on) => gfx && gfx.hold(on), // the backdrop blur of the open palette would redo its blur on every beam frame: the beams stand still meanwhile
   });
 
   // The arrow keys move the selection through the list.

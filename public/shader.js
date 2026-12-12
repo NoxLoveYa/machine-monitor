@@ -198,7 +198,8 @@ export function startShader(canvas, frag, { scale = 0.5, still = 7.5, speed = ()
   }
 
   const usable = () => enabled && !lost && gl !== null && !forced();
-  const shouldRun = () => usable() && !document.hidden && !reduced();
+  let held = false; // hold(true): the last frame stays on the canvas, nothing is drawn (the command palette is open over it)
+  const shouldRun = () => usable() && !document.hidden && !reduced() && !held;
   const halt = () => {
     if (raf) cancelAnimationFrame(raf);
     raf = 0;
@@ -318,6 +319,13 @@ export function startShader(canvas, frag, { scale = 0.5, still = 7.5, speed = ()
       if (!(name in target)) keys = [...keys, name];
       target[name] = value;
       if (reduced()) drawStill();
+    },
+    // Stops the loop and keeps the last frame (true), or lets it run again (false). A resize while held still redraws once.
+    hold(value) {
+      if (held === value) return;
+      held = value;
+      if (value) halt();
+      else kick();
     },
     enable(value) {
       if (enabled === value) return;

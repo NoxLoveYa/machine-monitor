@@ -118,7 +118,7 @@ export function buildIndex(state, now, { view = '', filter = '', keysOn = true, 
   for (const g of groupJobs(state)) {
     const sentence = groupSentence(g, now).map((c) => (c.more ? c.verb : `${c.verb}${c.machines.length ? ` on ${c.machines.join(', ')}` : ''}`)).join(' · ');
     const name = g.type === 'project' ? `${g.name} / ${g.worktree}` : g.name;
-    out.push(item(`group:${g.key}`, 'group', name, g.idle ? `idle · ${g.machines.join(', ')}` : sentence || 'quiet', { kind: 'group', key: g.key }, { keywords: g.projectId, tone: 'accent', icon: 'branch', right: g.type === 'project' ? 'project' : 'group' }));
+    out.push(item(`group:${g.key}`, 'group', name, g.idle ? `idle · ${g.machines.join(', ')}` : sentence || 'quiet', { kind: 'group', key: g.key }, { keywords: g.projectId, tone: 'violet', icon: 'branch', right: g.type === 'project' ? 'project' : 'group' }));
     for (const r of g.rows) {
       const j = r.job;
       const m = state.machines.find((x) => x.id === r.machineId);

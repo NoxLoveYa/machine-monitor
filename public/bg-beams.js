@@ -1,6 +1,8 @@
-// The background shader: a few broad diagonal crimson light beams with a bright core that falls off into a wide soft glow and a
-// faint blue fringe. Everything is a smooth function of position and time (gaussians, sines): no per-frame randomness, so it
-// drifts without grain. The only noise is a STATIC ±1.5/255 dither that keeps the dark gradients from banding.
+// The background shader: a few narrow diagonal crimson light beams with a pale-hot core and a quick falloff, on a near-black field
+// (a vignette keeps the lower left dark, the beams come in from the top right, behind the window's top edge) and a faint blue
+// fringe. Darkness is what makes the light. Everything is a smooth function of position and time (gaussians, sines): no
+// per-frame randomness, so it drifts without grain. The only noise is a STATIC ±1.5/255 dither that keeps the dark gradients
+// from banding.
 // Uniforms: `mood` (0..1) brightens and warms the beams when something failed or is offline; `energy` (0..1) is how many jobs
 // run (the page turns it into the drift speed through the clock `t`, see startShader's `speed`). `g` (coverage) and `core` are
 // both at most 1, which is what the contrast test in ui-static.test.mjs relies on.
@@ -20,26 +22,26 @@ void main(){
   float acc=0., halo=0.;
   for(int i=0;i<5;i++){
     float fi=float(i);
-    float c=-.3+fi*.15+.035*sin(tt*2.3+fi*1.9)+.03*sin(tt*.9+1.)+(m.x-.5)*.05;
-    float s=.036+.012*sin(fi*2.1+tt*1.3);
+    float c=.12+fi*.09+.035*sin(tt*2.3+fi*1.9)+.03*sin(tt*.9+1.)+(m.x-.5)*.05;
+    float s=.016+.005*sin(fi*2.1+tt*1.3);
     float d=across-c;
-    float a0=.12*sin(fi*1.3+tt*1.7)+.08*(fi-2.);
-    float env=exp(-pow((along-a0)/(.32+.08*sin(fi*1.7+tt)),2.));
+    float a0=.12*sin(fi*1.3+tt*1.7)+.08*(fi-2.)-.05;
+    float env=exp(-pow((along-a0)/(.42+.08*sin(fi*1.7+tt)),2.));
     float k=env*(.6+.4*sin(fi*1.7+1.+tt*1.1));
-    acc+=k*(exp(-d*d/(2.*s*s))+.22*exp(-d*d/(24.*s*s)));
+    acc+=k*(exp(-d*d/(2.*s*s))+.05*exp(-d*d/(24.*s*s)));
     halo+=k*exp(-d*d/(2.*.16*.16));
   }
-  acc*=1.12+.1*mood;
-  float g=1.-exp(-acc*3.);
+  acc*=1.3+.15*mood;
+  float g=1.-exp(-acc*2.4);
   float core=smoothstep(.5,1.2,acc);
-  vec3 col=vec3(.027,.028,.036);
-  vec3 crimson=mix(vec3(.9,.1,.22),vec3(.95,.3,.12),mood*.5), hot=vec3(1.,.36,.44), blue=vec3(.22,.24,.95);
+  vec3 col=vec3(.016,.016,.022);
+  vec3 crimson=mix(vec3(.9,.1,.22),vec3(.95,.3,.12),mood*.5), hot=vec3(1.,.5,.58), blue=vec3(.22,.24,.95);
   col+=mix(crimson,hot,core*core)*g*(.35+.5*core);
-  col+=blue*g*(1.-core)*(1.-core)*.3*(1.-.4*mood);
-  col+=blue*halo*(1.-g)*(1.-g)*.035;
+  col+=blue*g*(1.-core)*(1.-core)*.16*(1.-.4*mood);
+  col+=blue*halo*(1.-g)*(1.-g)*.02;
   vec2 mp=(m*r-.5*r)/r.y; float ml=exp(-dot(p-mp,p-mp)*5.);
   col+=vec3(1.,.5,.55)*ml*.045;
-  col*=mix(.5,1.,smoothstep(1.4,.25,length(p)));
+  col*=mix(.12,1.,smoothstep(1.,.15,length(p-vec2(.2,.3))));
   col+=(hash(fc)-.5)*(3./255.);
   gl_FragColor=vec4(col,1.);
 }`;

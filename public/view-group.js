@@ -10,7 +10,7 @@ import { createRow, updateRow } from './list-row.js';
 export function mountGroup(host) {
   const title = h('h2');
   const crumbs = h('p', { class: 'crumbs' });
-  const pill = h('span', { class: 'pill', 'data-tone': 'accent' }, 'Project');
+  const pill = h('span', { class: 'pill', 'data-tone': 'violet' }, 'Project');
   const tiles = [tile('Running'), tile('Queued'), tile('Failed'), tile('Finished')];
   const jobs = h('div', { class: 'jl', role: 'list', 'aria-label': 'Jobs' });
   const jobsBlock = block('Jobs', jobs);

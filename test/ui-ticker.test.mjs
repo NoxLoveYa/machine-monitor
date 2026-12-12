@@ -41,3 +41,45 @@ test('ticker: the same shape only moves the strips (the same elements), another 
   assert.deepEqual(strips(el), [], 'a value without digits has no strips');
   assert.equal(el.querySelector('.sr-only').textContent, '—');
 });
+
+test('ticker: the first text lands without a roll (data-still on the element until the next frame); later texts roll', () => {
+  dom = installDom();
+  const frames = [];
+  const saved = globalThis.requestAnimationFrame;
+  globalThis.requestAnimationFrame = (fn) => frames.push(fn);
+  try {
+    const el = dom.document.createElement('span');
+    const tk = ticker(el);
+    tk.set('58%');
+    assert.equal('still' in el.dataset, true, 'the first text is written still');
+    assert.equal(frames.length, 1);
+    frames.shift()();
+    assert.equal('still' in el.dataset, false, 'the next frame lets the strips roll again');
+    tk.set('59%');
+    assert.equal('still' in el.dataset, false, 'a later text rolls');
+    assert.equal(frames.length, 0);
+    tk.set('100%');
+    assert.equal('still' in el.dataset, false, 'a new shape is rebuilt, never marked still after the first text');
+  } finally {
+    if (saved) globalThis.requestAnimationFrame = saved;
+    else delete globalThis.requestAnimationFrame;
+  }
+});
+
+test('ticker: the seconds digit of an elapsed time swaps without rolling (data-still on that digit only); the others roll', () => {
+  dom = installDom();
+  const el = dom.document.createElement('span');
+  const tk = ticker(el);
+  const stills = () => el.querySelectorAll('.d').map((d) => 'still' in d.dataset);
+  tk.set('4m 29s');
+  assert.deepEqual(stills(), [false, false, true], 'the 9 of 29s');
+  tk.set('4m 30s');
+  assert.deepEqual(strips(el), ['4', '3', '0']);
+  assert.deepEqual(stills(), [false, false, true], 'the same shape keeps the mark');
+  tk.set('59s');
+  assert.deepEqual(stills(), [false, true], 'under a minute: the ones digit');
+  tk.set('1h 04m');
+  assert.deepEqual(stills(), [false, false, false], 'minutes are not seconds: they roll');
+  tk.set('47%');
+  assert.deepEqual(stills(), [false, false]);
+});

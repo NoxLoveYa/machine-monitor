@@ -580,3 +580,28 @@ test('the period check catches what would break the repeat: aliasing, scaling ou
     assert.notDeepEqual(ttFrequencies(bad).problems, [], `${bad} must fail the check`);
   }
 });
+
+test('hold: the last frame stays and the loop stops (the palette is open over it); released, the loop returns; a hidden tab or reduced motion stay still', () => {
+  const p = page();
+  const gfx = start(p.canvas, 'x');
+  p.step(100);
+  const draws = p.gl.draws;
+  assert.equal(p.pending(), 1, 'running');
+  gfx.hold(true);
+  assert.equal(p.pending(), 0, 'held: the pending frame is cancelled');
+  p.step(200);
+  p.step(300);
+  assert.equal(p.gl.draws, draws, 'not one frame while held');
+  gfx.hold(true);
+  gfx.hold(false);
+  assert.equal(p.pending(), 1, 'released: the loop starts again');
+  gfx.hold(false);
+  assert.equal(p.pending(), 1, 'a second release starts no second loop');
+  p.step(400);
+  assert.ok(p.gl.draws > draws, 'and draws');
+  const reduced = page({ reduced: true });
+  const still = start(reduced.canvas, 'x');
+  still.hold(true);
+  still.hold(false);
+  assert.equal(reduced.pending(), 0, 'reduced motion never gets a loop from a release');
+});

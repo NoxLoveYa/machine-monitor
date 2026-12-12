@@ -269,3 +269,20 @@ test('palette: an empty query lists under headings, a prefix lists one kind, a t
   p.type('');
   assert.deepEqual(heads(), ['Needs attention', 'Go to', 'Show'], 'and back');
 });
+
+test('palette: the host is asked to hold the background still while it is open, and to let it go when it closes; a typed text marks the list so titles dim and the match stands out', async () => {
+  const p = page();
+  const calls = [];
+  p.host.hold = (on) => calls.push(on);
+  p.palette.open();
+  p.palette.open(); // a second open while open does not hold twice
+  assert.deepEqual(calls, [true]);
+  assert.equal('query' in p.list.dataset, false, 'no text: titles are bright');
+  p.type('al');
+  assert.equal(p.list.dataset.query, '', 'a text: titles are dimmed, the matched letters (mark) are bright');
+  p.type('>');
+  assert.equal('query' in p.list.dataset, false, 'a prefix alone is not a text');
+  p.dialog.close();
+  await new Promise((resolve) => setImmediate(resolve)); // the dialog's `close` event is a microtask later
+  assert.deepEqual(calls, [true, false]);
+});
