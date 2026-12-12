@@ -2,11 +2,14 @@
 
 import { createHash } from 'node:crypto';
 import { compile } from './template.mjs';
+import { ID, WORKTREE_MAX } from './ids.mjs';
 
 const TONES = new Set(['blue', 'green', 'orange', 'red', 'gray']);
 // Control characters other than tab are dropped: a log line from a machine can hold anything.
 const str = (v, max = 200) => (v === undefined || v === null || v === '' ? undefined : String(v).replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '').slice(0, max) || undefined);
 const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
+// A project id that does not follow the id rule is dropped, not repaired.
+const projectId = (v) => (typeof v === 'string' && ID.test(v) ? v : undefined);
 
 // A job without an id gets one from its content, so the page keeps the same row from poll to poll.
 const stableId = (machine, kind, label) => `job-${createHash('sha1').update([machine, kind, label].join('\0')).digest('hex').slice(0, 10)}`;
@@ -79,6 +82,8 @@ function job(j, machine) {
     kind,
     label,
     project: str(j.project, 80),
+    projectId: projectId(j.projectId),
+    worktree: str(j.worktree, WORKTREE_MAX),
     detail: str(j.detail, 200),
     summary: str(j.summary, 200),
     state: STATES.has(j.state) ? j.state : 'running',
@@ -149,10 +154,12 @@ export function normalizeResult(r, machine = '') {
 }
 
 // What a collector knows about the running jobs of a project that another collector found (for example the step a build log is at).
-// project: the job's project label. jobMatch: optional pattern for the job's "label detail" text. ageSec: seconds since the source was last written.
+// project: the job's project label. projectId: optional; with it a job needs the same projectId and the same label, so two projects whose
+// worktrees are both "main" stay apart. jobMatch: optional pattern for the job's "label detail" text. ageSec: seconds since the source was last written.
 function annotation(a) {
   return {
     project: str(a.project, 80) ?? '',
+    projectId: projectId(a.projectId),
     jobMatch: str(a.jobMatch, 200),
     ageSec: num(a.ageSec),
     ...extras(a),
@@ -172,6 +179,7 @@ function annotate(jobs, annotations) {
     }
     for (const j of jobs) {
       if (j.state !== 'running' || !a.project || j.project !== a.project) continue;
+      if (a.projectId && j.projectId !== a.projectId) continue;
       if (re && !re.test(`${j.label} ${j.detail || ''}`)) continue;
       if (a.ageSec !== undefined && j.elapsedSec !== undefined && a.ageSec > j.elapsedSec + STALE_SLACK_SEC) continue;
       j.progress ||= a.progress;

@@ -113,6 +113,27 @@ test('the job gets the progress only when project, job text and age fit', () => 
   assert.equal(mergeResults([normalizeResult({ jobs: [job()] }), normalizeResult({ annotations: [{ ...annotation, jobMatch: '(a+)+$' }] })]).jobs[0].progress, undefined, 'a bad pattern is ignored');
 });
 
+test('an annotation with projectId reaches only the job with the same projectId and label: two "main" worktrees stay apart', () => {
+  const options = { ...OPTIONS, project: { ...OPTIONS.project, projectId: 'app', worktree: '{wt|main}' } };
+  const [annotation] = run(MAIN, options);
+  assert.equal(annotation.projectId, 'app');
+  const job = (extra) => ({ id: 'proc-1', kind: 'build', label: 'cargo test', project: 'main', detail: 'via checks.ps1', state: 'running', elapsedSec: 300, ...extra });
+  const [same, other, none] = mergeResults([
+    normalizeResult({ jobs: [job({ projectId: 'app' }), job({ id: 'proc-2', projectId: 'lib' }), job({ id: 'proc-3' })] }),
+    normalizeResult({ annotations: [annotation] }),
+  ]).jobs;
+  assert.equal(same.progress.label, 'step 3: build: debug', 'no finished log in this run: no total');
+  assert.equal(other.progress, undefined, 'same label, other project');
+  assert.equal(none.progress, undefined, 'same label, no project id');
+  // without a projectId the label alone decides, as before
+  const [plain] = run(MAIN);
+  assert.equal(plain.projectId, undefined);
+  assert.ok(mergeResults([normalizeResult({ jobs: [job({ projectId: 'lib' })] }), normalizeResult({ annotations: [plain] })]).jobs[0].progress);
+  assert.deepEqual(pl.validate({ ...options }), []);
+  assert.match(pl.validate({ ...OPTIONS, project: { ...OPTIONS.project, projectId: 'Bad Id' } })[0], /project\.projectId/);
+  assert.match(pl.validate({ ...OPTIONS, project: { ...OPTIONS.project, worktree: 'w'.repeat(81) } })[0], /project\.worktree/);
+});
+
 test('scripts read only and quote the path; * is the only wildcard', () => {
   const ps = pl.script('windows', { path: "C:\\it's*\\checks.log", stepDone: '^(PASS|FAIL):' }, helpers);
   assert.match(ps, /Get-ChildItem -Path 'C:\\it''s\*\\checks\.log' -File/);

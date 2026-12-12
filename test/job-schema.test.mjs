@@ -85,6 +85,18 @@ test('a bad collector cannot break the page: wrong types, unknown kinds, huge li
   assert.equal(JSON.stringify(normalizeResult({ jobs: [{ label: 'x', stats: 'nope', sections: 5, log: 'text', history: {}, progress: 7 }] })).includes('nope'), false);
 });
 
+test('job projectId must follow the id rule (else dropped); worktree is cut at 80 characters; annotation projectId is cleaned the same way', () => {
+  const jobs = normalizeResult({ jobs: [
+    { label: 'a', projectId: 'app', worktree: 'wt-x' },
+    { label: 'b', projectId: 'App', worktree: 'w'.repeat(200) },
+    { label: 'c', projectId: 7 },
+    { label: 'd' },
+  ] }).jobs;
+  assert.deepEqual(jobs.map((j) => [j.projectId, j.worktree?.length ?? j.worktree]), [['app', 4], [undefined, 80], [undefined, undefined], [undefined, undefined]]);
+  const a = normalizeResult({ annotations: [{ project: 'main', projectId: 'app' }, { project: 'main', projectId: 'Bad Id' }] }).annotations;
+  assert.deepEqual(a.map((x) => x.projectId), ['app', undefined]);
+});
+
 test('a plain text item of a section is cleaned like every other text: control characters out, 200 characters, no empty line', () => {
   const { jobs: [j] } = normalizeResult({ jobs: [{ label: 'x', sections: [{ title: 's', items: ['ok\u0000\u001b[31m line\u0007', 'z'.repeat(500), '\u0000\u0001', ''] }] }] });
   assert.deepEqual(j.sections[0].items.map((i) => i.label), ['ok[31m line', 'z'.repeat(200)]);
