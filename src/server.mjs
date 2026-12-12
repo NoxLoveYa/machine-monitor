@@ -12,6 +12,11 @@ const FILES = {
   '/index.html': ['index.html', 'text/html; charset=utf-8'],
   '/style.css': ['style.css', 'text/css; charset=utf-8'],
   '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
+  '/format.js': ['format.js', 'text/javascript; charset=utf-8'],
+  '/url.js': ['url.js', 'text/javascript; charset=utf-8'],
+  '/dom.js': ['dom.js', 'text/javascript; charset=utf-8'],
+  '/rows.js': ['rows.js', 'text/javascript; charset=utf-8'],
+  '/model.js': ['model.js', 'text/javascript; charset=utf-8'],
 };
 const HEADERS = {
   'Cache-Control': 'no-store',

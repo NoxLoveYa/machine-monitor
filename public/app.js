@@ -473,7 +473,7 @@ function render() {
   const conn = $('conn');
   conn.dataset.state = !lastOk ? 'connecting' : stale ? 'lost' : 'live';
   setText($('conn-text'), !lastOk ? 'Connecting' : stale ? 'Connection lost' : 'Live');
-  setText($('clock'), new Date(now).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
+  setText($('clock'), clockTime(now));
 }
 
 async function poll() {
