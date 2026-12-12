@@ -1,0 +1,103 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { loadCollectors } from '../src/collectors.mjs';
+import { normalizeResult } from '../src/normalize.mjs';
+
+const EXAMPLES = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'examples', 'collectors');
+
+// A collector nobody has seen before fills a job with the generic schema; the server keeps it, bounded and as text.
+test('the job schema: states, progress, stats, sections, log and history survive normalization', () => {
+  const { jobs: [j] } = normalizeResult({
+    jobs: [{
+      label: 'Anything', state: 'queued', summary: 'one line',
+      progress: { done: 3, total: 12, unit: 'files', label: 'copying', estimate: true, etaSeconds: 40 },
+      stats: [
+        { label: 'Files', value: 3, kind: 'number', unit: 'of 12' },
+        { label: 'Size', value: 2048, kind: 'bytes' },
+        { label: 'Took', value: 61, kind: 'duration' },
+        { label: 'CPU', value: 12.5, kind: 'percent' },
+        { label: 'Started', value: 1_700_000_000_000, kind: 'time' },
+        { label: 'Command', value: 'copy a b', kind: 'code' },
+        { label: 'Host', value: 'box' },
+      ],
+      sections: [{ title: 'Now', stats: [{ label: 'x', value: 1 }], items: ['plain line', { label: 'item', value: '4 s' }] }],
+      log: ['a', 'b'],
+      history: [{ at: 1_700_000_000_000, text: 'started' }],
+    }],
+  });
+  assert.equal(j.state, 'queued');
+  assert.deepEqual(j.progress, { done: 3, total: 12, unit: 'files', label: 'copying', etaSeconds: 40, estimate: true });
+  assert.deepEqual(j.stats.map((s) => [s.label, s.kind, s.value]), [['Files', 'number', 3], ['Size', 'bytes', 2048], ['Took', 'duration', 61], ['CPU', 'percent', 12.5], ['Started', 'time', 1_700_000_000_000], ['Command', 'code', 'copy a b'], ['Host', 'text', 'box']]);
+  assert.equal(j.stats[0].unit, 'of 12');
+  assert.deepEqual(j.sections[0].items.map((i) => [i.label, i.value]), [['plain line', ''], ['item', '4 s']]);
+  assert.deepEqual(j.log, ['a', 'b']);
+  assert.deepEqual(j.history, [{ at: 1_700_000_000_000, text: 'started' }]);
+  for (const state of ['running', 'queued', 'done', 'failed', 'degraded']) assert.equal(normalizeResult({ jobs: [{ state }] }).jobs[0].state, state);
+  assert.equal(normalizeResult({ jobs: [{ state: 'exploded' }] }).jobs[0].state, 'running');
+});
+
+test('a bad collector cannot break the page: wrong types, unknown kinds, huge lists, control characters', () => {
+  const huge = (n, make) => Array.from({ length: n }, (_, i) => make(i));
+  const { jobs: [j] } = normalizeResult({
+    jobs: [{
+      label: 'L',
+      progress: { done: 'x', total: -5, label: 'l'.repeat(1000), etaSeconds: -1, estimate: 'yes' },
+      stats: [
+        { label: 'n', value: 'not a number', kind: 'number' },
+        { label: 'b', value: NaN, kind: 'bytes' },
+        { label: 'u', value: 5, kind: 'sparkles' },
+        { label: 'o', value: { a: 1 } },
+        { label: '', value: 1 },
+        null, 7, 'text',
+        { label: 'long', value: 'v'.repeat(5000), kind: 'text' },
+        { label: 'code', value: 'c'.repeat(5000), kind: 'code' },
+        ...huge(100, (i) => ({ label: `s${i}`, value: i })),
+      ],
+      sections: [...huge(50, (i) => ({ title: `t${i}`, items: huge(100, (k) => `item ${k}`) })), { title: 'empty' }, 'bad', null],
+      log: huge(500, () => `line\u0000\u0007 with controls\tand a tab ${'x'.repeat(1000)}`),
+      history: [...huge(100, (i) => ({ at: i, text: 't'.repeat(1000) })), { at: 'soon', text: 'no time' }, { at: 1 }],
+    }],
+  });
+  assert.equal(j.progress.total, undefined, 'a bar needs a positive total');
+  assert.equal(j.progress.done, undefined);
+  assert.equal(j.progress.label.length, 100);
+  assert.equal(j.progress.etaSeconds, undefined);
+  assert.equal(j.progress.estimate, undefined, 'only true means estimate');
+  const byLabel = Object.fromEntries(j.stats.map((s) => [s.label, s]));
+  assert.deepEqual([byLabel.n.kind, byLabel.n.value], ['text', 'not a number']);
+  assert.equal(byLabel.b.kind, 'text');
+  assert.equal(byLabel.u.kind, 'text');
+  assert.equal(byLabel.u.value, '5');
+  assert.equal(byLabel.o.value, '', 'an object is not shown as [object Object]');
+  assert.equal(byLabel.long.value.length, 200);
+  assert.equal(byLabel.code.value.length, 1500);
+  assert.equal(j.stats.length, 26, 'the first 30 entries, minus the 4 that are not stats');
+  assert.equal(j.sections.length, 8);
+  assert.equal(j.sections[0].items.length, 20);
+  assert.equal(j.log.length, 12);
+  assert.equal(j.log[0].length <= 240, true);
+  assert.equal(/[\u0000\u0007]/.test(j.log[0]), false, 'control characters are dropped, the tab stays');
+  assert.match(j.log[0], /\tand a tab/);
+  assert.equal(j.history.length, 16);
+  assert.equal(j.history[0].text.length, 120);
+  assert.equal(JSON.stringify(normalizeResult({ jobs: [{ label: 'x', stats: 'nope', sections: 5, log: 'text', history: {}, progress: 7 }] })).includes('nope'), false);
+});
+
+test('the example collector (a third party\'s) fills a job with progress, stats and a section', async () => {
+  const { registry, problems } = await loadCollectors([EXAMPLES]);
+  assert.deepEqual(problems, []);
+  const { mod } = registry.get('load-average');
+  const quiet = mod.parse('10:00  up 3 days,  2:11, 4 users,  load averages: 1.50 2.25 3.00');
+  assert.equal(quiet.jobs, undefined, 'a quiet machine has no job');
+  const busy = normalizeResult(mod.parse('10:00  up 3 days,  2:11, 4 users,  load averages: 9.50 6.25 3.00'));
+  const [j] = busy.jobs;
+  assert.equal(j.id, 'load-average');
+  assert.equal(j.state, 'running');
+  assert.deepEqual([j.progress.done, j.progress.total, j.progress.estimate], [9.5, 16, true]);
+  assert.deepEqual(j.stats.map((s) => s.label), ['1 minute', '5 minutes', '15 minutes', 'Command']);
+  assert.equal(j.sections[0].title, 'Trend');
+  assert.equal(j.log.length, 1);
+  assert.equal(normalizeResult(mod.parse('x  load averages: 20.00 6.25 3.00')).jobs[0].state, 'degraded');
+});

@@ -110,7 +110,7 @@ test('ssh ignores what the user ssh config would add: no forwarding, tunnels, lo
 // What a machine gets when every built-in collector is on (the longest real script).
 async function allBuiltInSections(os) {
   const { registry } = await loadCollectors();
-  const options = { ghidra: { projectsDir: 'C:\\work\\ghidra\\projects' }, 'openchamber-heavy': { node: 'C:\\Apps\\OpenChamber\\Server.exe', script: 'C:\\Apps\\OpenChamber\\heavy.cjs' }, 'flag-file': { path: 'C:\\work\\busy' } };
+  const options = { ghidra: { projectsDir: 'C:\\work\\ghidra\\projects' }, 'openchamber-heavy': { node: 'C:\\Apps\\OpenChamber\\Server.exe', script: 'C:\\Apps\\OpenChamber\\heavy.cjs' }, 'flag-file': { path: 'C:\\work\\busy' }, 'progress-log': { path: 'C:\\work\\app*\\target\\dev\\checks.log', stepDone: '^(PASS|FAIL):', total: '^steps: ([0-9]+)' }, processes: { targetDirs: ['C:\\work\\app*\\target\\dev'] } };
   const sections = [{ id: PROCS_ID, script: procsScript(os) }];
   for (const [id, { mod }] of registry) {
     if (!mod.os.includes(os) || !mod.script) continue;

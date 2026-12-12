@@ -79,16 +79,17 @@ Every poll of a machine is **one** call: the scripts of all enabled collectors a
 (sections with random markers), run once, and each collector parses its own section. Over SSH that is one connection per
 poll. A machine that does not answer shows "Offline" with its last good data greyed out; it never delays the others.
 A poll that hits its timeout but still returned some data shows "Degraded" with the timeout as the reason, not a plain "Online". When ssh cannot connect, the card shows ssh's own message ("Connection timed out", "Permission denied", "host key not trusted").
-A collector can also ask to run less often (the heavy-queue and Ghidra collectors run at most every 4 s).
+A collector can also ask to run less often (the heavy-queue, Ghidra and progress-log collectors run at most every 4 s).
 
 ### Built-in collectors
 
 | Collector | OS | Reads | Options |
 |---|---|---|---|
 | `health` | all | CPU load, memory, disks, power source, battery, power mode, sleep prevention. macOS CPU is the second sample of `top -l 2` (the first is not a reading of the last second), which adds about 1 s to each poll of a Mac | `disks`: drives (Windows, e.g. `"C:"`) or folders (macOS/Linux) to show |
-| `processes` | all | Build and test processes as job rows: one row per process tree (cargo → rustc → linker …) with child count, CPU, memory, elapsed time, project, and the script that started it | `rules`, `projectPatterns`, `viaPatterns`, `ignoreChildren`, `groupChildren` |
+| `processes` | all | Build and test processes as job rows: one row per process tree (cargo → rustc → linker …) with child count, CPU, memory, peak memory, elapsed time, project, and the script that started it. A **cargo** row also shows the cargo command and profile, the crates the running `rustc` processes build (longest first), the linker, build scripts and test binaries running, and, with `targetDirs`, the units rebuilt so far and a bar | `rules`, `projectPatterns`, `viaPatterns`, `ignoreChildren`, `groupChildren`, `targetDirs` |
 | `top` | all | The top N processes by CPU | `count` (3), `exclude`, `minCpu` |
-| `ghidra` | all | Headless Ghidra analyses: running ones with the latest log line (the current analyzer), recently finished ones | `projectsDir` (required), `recentMinutes`, `processMatch` |
+| `ghidra` | all | Headless Ghidra analyses, one row per project: **running** (with the current phase and log line), **done** or **failed** (with the reason), see [Ghidra rows](#ghidra-rows) | `projectsDir` (required; a folder or a list), `keepFinishedHours` (24), `processMatch` |
+| `progress-log` | all | "Step N of M" from a log whose lines mark each step (for example a check script's log), put on the running jobs of the same project | `path` (required, `*` allowed), `project`, `jobMatch`, `step`, `stepDone`, `total`, `activeMinutes` |
 | `openchamber-heavy` | all | The OpenChamber heavy-helper queue (`status` only): running, reserved and waiting runs in order | `node`, `script` (required) |
 | `flag-file` | all | Whether a file exists and its first lines (for example a "busy" marker) | `path` (required), `label`, `presentText`, `absentText` |
 
@@ -116,6 +117,35 @@ pattern that repeats a group which itself repeats (`(a+)+`, `(\w+\s?)*`, `(a+){2
 best effort: it does not see overlapping alternations such as `(a|a)+`. Keep patterns simple and anchored, and only put
 patterns you wrote yourself in the config. Per rule the patterns are tried name first, then path, then the command line,
 and the rest is skipped at the first miss.
+
+### Job rows
+
+Every job (a build, a test run, a Ghidra analysis, a job from your own collector) is one row with a **state badge**: the kind (`build`, `test`, `analysis` ...) while it runs, then `queued`, `done` (green), `failed` (red) or `degraded` (orange); the dot before the label pulses blue while it runs. A thin **bar** shows how far it is when the collector can say; a hatched bar and a "≈" mean the total is an estimate (the bar is never drawn from an invented total). **Click a row** (or focus it and press Enter or Space) to open it in place: the facts the collector listed (process ids, start time, CPU time, memory and peak memory, the command), named sections (what rustc is compiling, the analyzer phases, the child processes), the last log lines and the history. Open rows stay open across updates, and `http://127.0.0.1:8787/#open=<machine id>/<job id>` opens one when the page loads. A row's CPU is shown in **cores** ("1.1 cores": the processes' CPU time per second, summed; the same meaning on Windows, macOS and Linux), and the open row says "1.1 of 12 cores · 10% of the machine" with the plain percent of one core below it. Every collector fills one generic [job schema](docs/collectors.md#the-job-schema); the page does not know which collector made a row.
+
+### Ghidra rows
+
+The `ghidra` collector reads the newest projects in `projectsDir` (any of `<name>.ghidra.log`, `<name>.progress.log`, `<name>.analyze.out`) and shows one row per project:
+
+- **running**: a `java … AnalyzeHeadless <folder> <name>` process exists. The row shows elapsed time, CPU, memory (and its peak), the last log line (the current analyzer) and the phase: Ghidra's headless run prints no percentage, so it says "phase N · analyzer" (N counts the analyzers that have logged since `ANALYZING all memory and code`; there is no total). If an earlier run of the project is known (a `done in N min` line left in its `progress.log`, or a run this monitor watched finish) there is also a bar, hatched and labelled as an estimate from that run.
+- **done**: no process, and the log has Ghidra's success marker `REPORT: Import succeeded` or `REPORT: Save succeeded` (from `HeadlessAnalyzer`), or the last `progress.log` line is `<time>Z done in N min: …`. The row shows when it finished and how long it took.
+- **failed**: no process and the last `progress.log` line is `<time>Z failed after N min: …`, or the log shows `Abort due to Headless analyzer error: …` (Ghidra's own end for an uncaught error: an `OutOfMemoryError` shows as "out of memory (Java heap space)"), `REPORT: Analysis timed out at N seconds`, `REPORT: Import failed`, `REPORT: Save failed`, `Error during analysis`, a `REPORT SCRIPT ERROR` or an `ERROR` line with no success marker after it, or nothing at all ("ended without a success marker", after the log has been quiet for 20 s).
+
+Done and failed rows stay for `keepFinishedHours` (24; `0` hides them) and then drop off. A project with a running process is always shown. Log content never decides anything about the monitor itself: every log line the script prints carries a `>` prefix, so a line that looks like a marker is only text.
+
+### Cargo rows
+
+A `processes` row whose tree has `cargo` or `rustc` in it shows, besides CPU, memory, peak memory and elapsed time: the cargo command (`test -p crate --release …`), the profile and target folder (read from the rustc `--out-dir`), how many `rustc` run in parallel and which crates (`--crate-name`, crate type, edition, `opt-level`, longest running first), whether the linker (`link`, `lld-link`, `ld`, `rust-lld`, `cc` …) runs, how many build scripts and test binaries (`target/<profile>/deps/<name>-<hash>`) run. With `targetDirs` the row also counts the **units cargo rebuilt since the job started**: the units are the folders cargo writes in `<target>/<profile>/.fingerprint/` (older cargo) or `<target>/<profile>/build/<package>/<hash>/fingerprint` (newer cargo) when it builds a unit; their modification time is compared with the start of the cargo process. A unit that was up to date is not touched, so this counts what was rebuilt, not all units. The bar appears once the same cargo command (same project, subcommand, packages and flags) has run before while the monitor was watching: the number of units that run rebuilt is the estimate (hatched, "≈", `est.`). Without such an earlier run there is only the count. The script reads those folders only while a `cargo` or `rustc` process exists.
+
+```json
+{ "id": "processes", "options": { "targetDirs": ["C:\\work\\app*\\target\\dev"] } },
+{ "id": "progress-log", "options": {
+  "path": "C:\\work\\app*\\target\\dev\\checks.log",
+  "project": { "match": "app(?:-wt-(?<wt>[\\w-]+))?", "label": "{wt|main}" },
+  "jobMatch": "checks\\.ps1", "step": "^=== ", "stepDone": "^(PASS|FAIL):" }
+}
+```
+
+`progress-log` reads the newest files that match `path` and gives the running jobs of the same project "step N of ~M: <title of the current step>". Without a `total` line in the log, M is the step count of the longest finished log (labelled with "~"); it is left out when the current run is already longer.
 
 ## Collectors (plug-ins)
 
@@ -158,7 +188,7 @@ Layout:
 
 ```
 bin/            command line entry
-src/            config, poller, runner (local/ssh), script combiner, server, quoting, leak scan
+src/            config, poller, runner (local/ssh), script combiner, server, quoting, job schema cleaning (normalize), cargo command-line parsing, leak scan
 collectors/     the built-in collectors, one file each
 public/         the page (index.html, style.css, app.js)
 examples/       example config and an example collector

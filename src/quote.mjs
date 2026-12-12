@@ -39,9 +39,18 @@ export function pathArg(os, value) {
   return rest ? `"$HOME"${quoteSh('/' + rest)}` : '"$HOME"';
 }
 
+// A path argument that may contain `*` as a wildcard (within one folder or file name): the text between the stars is quoted, the
+// stars are left for the shell (POSIX) or the cmdlet (PowerShell) to expand. Use it where a name for a *list* of files is wanted.
+export function globArg(os, value) {
+  checkText(value, 'path');
+  if (/[?[\]]/.test(value)) throw new TypeError('path: only * may be used as a wildcard');
+  if (os === 'windows') return pathArg(os, value);
+  return value.split('*').map((piece, i) => (piece ? (i === 0 ? pathArg(os, piece) : quoteSh(piece)) : '')).join('*');
+}
+
 // A name of an executable or a plain token: letters, digits and . _ + -
 export function isToken(value) {
   return typeof value === 'string' && /^[\w.+-]{1,100}$/.test(value);
 }
 
-export const helpers = { quote, quotePs, quoteSh, pathArg, isToken };
+export const helpers = { quote, quotePs, quoteSh, pathArg, globArg, isToken };

@@ -12,7 +12,7 @@ const EXAMPLES = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '
 test('the built-in collectors all load and are valid', async () => {
   const { registry, problems } = await loadCollectors();
   assert.deepEqual(problems, []);
-  assert.deepEqual([...registry.keys()].sort(), ['flag-file', 'ghidra', 'health', 'openchamber-heavy', 'processes', 'top']);
+  assert.deepEqual([...registry.keys()].sort(), ['flag-file', 'ghidra', 'health', 'openchamber-heavy', 'processes', 'progress-log', 'top']);
   for (const { mod } of registry.values()) assert.deepEqual(checkModule(mod), []);
 });
 

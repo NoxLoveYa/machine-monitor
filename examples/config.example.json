@@ -11,10 +11,21 @@
         {
           "id": "processes",
           "options": {
-            "projectPatterns": [{ "match": "work[\\\\/](?<project>[^\\\\/]+)", "label": "{project}" }]
+            "projectPatterns": [{ "match": "work[\\\\/](?<project>[^\\\\/]+)", "label": "{project}" }],
+            "targetDirs": ["C:\\work\\*\\target"]
           }
         },
-        { "id": "ghidra", "options": { "projectsDir": "C:\\work\\ghidra\\projects" } },
+        {
+          "id": "progress-log",
+          "options": {
+            "path": "C:\\work\\*\\target\\checks.log",
+            "project": { "match": "work[\\\\/](?<project>[^\\\\/]+)", "label": "{project}" },
+            "jobMatch": "checks\\.ps1",
+            "step": "^=== ",
+            "stepDone": "^(PASS|FAIL):"
+          }
+        },
+        { "id": "ghidra", "options": { "projectsDir": "C:\\work\\ghidra\\projects", "keepFinishedHours": 24 } },
         {
           "id": "openchamber-heavy",
           "options": { "node": "C:\\Apps\\OpenChamber\\Server.exe", "script": "C:\\Apps\\OpenChamber\\heavy.cjs" }

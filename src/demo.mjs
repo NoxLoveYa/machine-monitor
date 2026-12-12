@@ -16,9 +16,28 @@ export function demoState(startedAt, now = Date.now()) {
       power: { source: 'ac', percent: null, charging: false, mode: 'High performance', sleepDisabled: false },
     },
     jobs: [
-      { id: 'a', kind: 'build', label: 'cargo build', project: 'parser-core', detail: 'via build.ps1', state: 'running', elapsedSec: 252 + t, cpu: wave(t, 17, 380, 640), rssBytes: wave(t, 31, 2.6, 3.4) * GB, children: 14 },
+      {
+        id: 'a', kind: 'build', label: 'cargo build', project: 'parser-core', summary: 'build · -p parser-core · debug', detail: 'via build.ps1', state: 'running', elapsedSec: 252 + t, cpu: wave(t, 17, 380, 640), rssBytes: wave(t, 31, 2.6, 3.4) * GB, children: 14,
+        progress: { done: 118 + Math.floor(t / 6), total: 212, unit: 'units', estimate: true, label: `${118 + Math.floor(t / 6)} of ~212 units · estimate from the last run of this command`, etaSeconds: 160 },
+        stats: [
+          { label: 'Cargo command', value: 'build -p parser-core --target-dir target\\dev', kind: 'code' },
+          { label: 'Profile', value: 'debug' },
+          { label: 'rustc running', value: 6, kind: 'number' },
+          { label: 'Linker', value: 'not running' },
+          { label: 'Units rebuilt so far', value: 118, kind: 'number' },
+          { label: 'Peak memory', value: 3.6 * GB, kind: 'bytes' },
+          { label: 'CPU time', value: 1210, kind: 'duration' },
+        ],
+        sections: [{ title: 'Compiling now (6 rustc in parallel, longest first)', items: [{ label: 'regex_syntax · lib · ed. 2021 · opt 0', value: 41, kind: 'duration' }, { label: 'parser_core · lib · ed. 2021 · opt 0', value: 23, kind: 'duration' }, { label: 'serde_derive · proc-macro · ed. 2021 · opt 0', value: 9, kind: 'duration' }] }],
+      },
       { id: 'b', kind: 'test', label: 'cargo test', project: 'api-server', state: 'running', elapsedSec: 71 + t, cpu: wave(t, 13, 90, 260), rssBytes: 0.9 * GB, children: 5 },
-      { id: 'c', kind: 'analysis', label: 'Ghidra · sample-app', project: 'sample-app.exe', detail: 'DecompilerSwitchAnalyzer · found 214 switch tables', state: 'running', elapsedSec: 1130 + t, cpu: wave(t, 19, 95, 130), rssBytes: 11.8 * GB },
+      {
+        id: 'c', kind: 'analysis', label: 'Ghidra · sample-app', project: 'sample-app.exe', detail: 'DecompilerSwitchAnalyzer · found 214 switch tables', state: 'running', elapsedSec: 1130 + t, cpu: wave(t, 19, 95, 130), rssBytes: 11.8 * GB,
+        progress: { label: 'phase 4 · DecompilerSwitchAnalyzer' },
+        stats: [{ label: 'Process', value: '4120' }, { label: 'Peak memory', value: 12.4 * GB, kind: 'bytes' }],
+        sections: [{ title: 'Phases (analyzers that logged)', items: [{ label: '1. NoReturnFunctionAnalyzer', value: '+0s' }, { label: '2. DWARFAnalyzer', value: '+1s' }, { label: '3. ApplyDataArchiveAnalyzer', value: '+5m 02s' }, { label: '4. DecompilerSwitchAnalyzer', value: '+9m 40s' }] }],
+        log: ['2026-01-02 03:04:01 INFO  (ApplyDataArchiveAnalyzer) Applied data type archive: windows_vs12_64', '2026-01-02 03:13:40 INFO  (DecompilerSwitchAnalyzer) found 214 switch tables'],
+      },
       { id: 'd', kind: 'analysis', label: 'Ghidra · tools-cli', detail: 'done in 0.3 min: 1582 functions, 79501 instructions', state: 'done', finishedAgoSec: 540 + t },
     ],
     queues: [{
@@ -57,6 +76,7 @@ export function demoState(startedAt, now = Date.now()) {
       power: { source: 'ac', percent: 83, charging: false, mode: 'Automatic', sleepDisabled: true },
     },
     jobs: [
+      { id: 'h', kind: 'analysis', label: 'Ghidra · app-bundle-old', detail: 'out of memory (Java heap space)', state: 'failed', finishedAgoSec: 5400, durationSec: 2520 },
       { id: 'g', kind: 'analysis', label: 'Ghidra · app-bundle', project: 'app-bundle.exe', detail: 'PEFunctionsThatDoNotReturn · no-return names loaded', state: 'running', elapsedSec: 507 + t, cpu: wave(t, 21, 98, 112), rssBytes: 6.7 * GB, quietSec: 12 },
     ],
     queues: [],

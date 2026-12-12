@@ -40,6 +40,7 @@ Rules for a safe script:
    | Helper | Use |
    |---|---|
    | `helpers.pathArg(os, p)` | A path argument. A leading `~` means the home folder of the account the script runs under. |
+   | `helpers.globArg(os, p)` | A path where `*` may stand for part of a folder or file name (a list of files). Other wildcard characters are refused. |
    | `helpers.quote(os, s)` | Any other value as a single-quoted literal for the machine's shell. |
    | `helpers.isToken(s)` | `true` for a plain token (letters, digits, `. _ + -`): for names you want to check yourself. |
 
@@ -49,8 +50,8 @@ Rules for a safe script:
    script is sent gzip-compressed on ssh's standard input (the command line is a small fixed stub, so the remote
    `cmd.exe` limit of 8191 characters does not apply). Over ssh to Linux and macOS it is base64 in the command line, which
    those systems allow to be much longer. A **local** Windows machine passes the script (compressed when over about 4.5 KB of
-   text) in the command line, which Windows limits to 32 KB. With every built-in collector the combined Windows script is
-   about 3.4 KB of text.
+   text) in the command line, which Windows limits to 32 KB. With every built-in collector (and the optional parts of `processes` and `progress-log` on) the combined Windows script is
+   about 7 KB of text, which a local machine sends compressed.
 6. The script is **minified** before it is sent: each line is trimmed, and blank lines and lines that start with `#` are
    dropped. The minifier does not know about quoting, so inside a multi-line string or a here-doc the indentation is lost
    and a line that starts with `#` disappears. Put such text on one line (`\n`, `printf`, `"`a`n"`) instead.
@@ -78,7 +79,7 @@ such line (the `ghidra` collector prefixes them with `>`) and strip the prefix i
 |---|---|
 | `ctx.os` | The machine's OS. |
 | `ctx.machine` | The machine id. |
-| `ctx.memory` | A plain object that is yours for this machine: keep what you need from the previous poll (for example a CPU counter) here. |
+| `ctx.memory` | A plain object that is yours for this collector entry on this machine: keep what you need from the previous poll (a CPU counter, the peak memory of a job, how long the last run took) here. It lives as long as the monitor runs. |
 | `ctx.shared` | Shared data, see below. |
 | `ctx.now` | The time of the poll in ms. |
 
@@ -95,25 +96,67 @@ Return any of these (all optional). The server cleans every field and bounds siz
     power: { source: 'ac' | 'battery', percent, charging, mode, sleepDisabled },
     uptimeSec,
   },
-  jobs: [{                                         // rows under the machine card
-    id,                                            // stable while the job runs (left out: a hash of machine, kind and label)
-    kind,                                          // 'build' | 'test' | 'analysis' | any word
-    label, project, detail,                        // title, second line parts
-    state,                                         // 'running' (default) | 'done'
-    elapsedSec, finishedAgoSec, quietSec,
-    cpu,                                           // percent of one core (400 = four cores)
-    rssBytes, children,
-  }],
+  jobs: [ /* see "The job schema" below */ ],
   queue: { title, items: [{ n, state, label, owner }] },   // a queue section under the machines
   notes: [{                                        // small facts in the card
     id, label, value, detail,
     tone,                                          // 'blue' | 'green' | 'orange' | 'red' | 'gray'
     items: [{ label, value, sub }],                // optional short list (for example the top processes)
   }],
+  annotations: [ /* extra facts for another collector's jobs, see below */ ],
 }
 ```
 
 Several collectors can fill `health` (their keys are merged), `jobs` and `notes` (concatenated) and `queue` (one section each).
+
+### The job schema
+
+A job is a row under the machine card. **Every collector, built-in or yours, fills the same schema, and the page draws a row from it without knowing which collector made it**: nothing in the page looks at a collector id. Only `label` matters; every other field is optional, and the page draws what is there.
+
+```js
+{
+  id,                       // stable while the job lasts: the row keeps its place and stays expanded (left out: a hash of machine, kind and label)
+  kind,                     // 'build' | 'test' | 'analysis' | any word: the badge of a running row
+  label, project,           // the title; a second-line part (a project, a worktree, an input file)
+  summary,                  // one line about what the job is doing
+  detail,                   // another second-line part (older name for a second summary line)
+  state,                    // 'running' (default) | 'queued' | 'done' | 'failed' | 'degraded': the badge, the dot, the colour
+  elapsedSec,               // running: seconds since it started (the page keeps counting between polls)
+  finishedAgoSec,           // done / failed: seconds since it ended
+  durationSec,              // done / failed: how long it took
+  quietSec,                 // seconds since it last wrote anything ("log quiet 5m")
+  cpu,                      // percent of one core (400 = four cores)
+  rssBytes, children,       // memory and the number of child processes
+
+  progress: {               // a thin bar under the row
+    done, total,            // the bar is done / total; without a positive total there is no bar, only the label
+    unit,                   // 'steps', 'units', 'files' ...: only for the reader, the bar is a ratio
+    label,                  // the line under the bar ("step 12 of ~28: build the docs")
+    estimate,               // true: the total is a guess (the bar is hatched and the percentage has a "≈"). Never invent a total: leave it out
+    etaSeconds,             // seconds left, when you can say
+  },
+
+  stats: [                  // the facts in the expanded row, in this order
+    { label: 'Memory', value: 123456, kind: 'bytes' },   // kind: text (default) | number | bytes | duration (seconds) | percent | time (epoch ms) | code
+    { label: 'Files', value: 3, kind: 'number', unit: 'of 12' },
+    { label: 'Command', value: 'cargo test -p a', kind: 'code' },   // monospace, wrapped; long values show "Show more"
+  ],
+  sections: [               // named groups in the expanded row
+    { title: 'Compiling now', items: [{ label: 'serde · lib', value: 41, kind: 'duration' }, 'a plain line'] },
+    { title: 'Totals', stats: [{ label: 'x', value: 1 }] },    // a section may hold stats, items or both
+  ],
+  log: ['the last lines', 'of a log'],                         // at most 12 lines, shown in monospace
+  history: [{ at: 1700000000000, text: 'started' }],           // timestamped events, at most 16 (at is epoch ms)
+}
+```
+
+The page shows a row's badge as its kind while it runs and as the state word when it is `queued`, `done`, `failed` or `degraded`. Clicking the row (it is a button: Enter and Space work) opens it in place and shows what the row has itself (project, elapsed, CPU, memory, children), your `stats`, `sections`, `log` and `history`. Which rows are open survives polls and a reload (`#open=<machine id>/<job id>`).
+
+**The server bounds everything**, so a buggy collector cannot break the page: at most 100 jobs, 30 stats, 8 sections of at most 30 stats and 20 items, 12 log lines of 240 characters, 16 history events; text is cut (200 characters; 1500 for `code`), control characters are dropped, an unknown `kind` or a number kind with a value that is not a number is shown as text, an unknown `state` is `running`, and a `progress` without a positive `total` has no bar.
+
+**Annotations** let one collector add facts to the jobs another one found. `{ project, jobMatch?, ageSec?, progress?, stats?, sections?, log?, history? }` goes to every running job whose `project` is the same and whose "label detail" text matches `jobMatch` (a pattern); a source last written long before the job started (`ageSec` more than a minute over the job's `elapsedSec`) is ignored. The built-in `progress-log` collector uses it to put "step N of M" from a build's log on the `processes` job of the same project.
+
+Example: [`examples/collectors/load-average.mjs`](../examples/collectors/load-average.mjs) returns a job with progress, stats, a section, a log and a history.
 
 ## Shared process snapshot (`uses: ['procs']`)
 

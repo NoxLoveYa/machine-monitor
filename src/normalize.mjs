@@ -1,13 +1,72 @@
 // Cleans what a collector's parse() returns, so a buggy collector cannot break the page or the API.
 
 import { createHash } from 'node:crypto';
+import { compile } from './template.mjs';
 
 const TONES = new Set(['blue', 'green', 'orange', 'red', 'gray']);
-const str = (v, max = 200) => (v === undefined || v === null || v === '' ? undefined : String(v).slice(0, max));
+// Control characters other than tab are dropped: a log line from a machine can hold anything.
+const str = (v, max = 200) => (v === undefined || v === null || v === '' ? undefined : String(v).replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '').slice(0, max) || undefined);
 const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
 
 // A job without an id gets one from its content, so the page keeps the same row from poll to poll.
 const stableId = (machine, kind, label) => `job-${createHash('sha1').update([machine, kind, label].join('\0')).digest('hex').slice(0, 10)}`;
+
+const list = (v, max, f) => (Array.isArray(v) ? v.slice(0, max).map(f).filter((x) => x !== undefined && x !== null) : undefined);
+
+const STATES = new Set(['running', 'queued', 'done', 'failed', 'degraded']);
+const STAT_KINDS = new Set(['text', 'number', 'bytes', 'duration', 'percent', 'time', 'code']);
+const NUMERIC_KINDS = new Set(['number', 'bytes', 'duration', 'percent', 'time']);
+
+// { label, value, unit?, kind? }: a number kind needs a finite number, else the value is shown as text; unknown kinds are text.
+function stat(s) {
+  if (!s || typeof s !== 'object') return undefined;
+  const label = str(s.label, 60);
+  if (!label) return undefined;
+  const wanted = STAT_KINDS.has(s.kind) ? s.kind : 'text';
+  const numeric = NUMERIC_KINDS.has(wanted) && num(s.value) !== undefined;
+  const kind = NUMERIC_KINDS.has(wanted) && !numeric ? 'text' : wanted;
+  const value = numeric ? s.value : (str(typeof s.value === 'object' ? '' : s.value, kind === 'code' ? 1500 : 200) ?? '');
+  return { label, value, unit: kind === 'number' ? str(s.unit, 12) : undefined, kind };
+}
+
+// A list item is a text line or a stat without the need for a label.
+function item(i) {
+  if (typeof i === 'string') return i ? { label: i.slice(0, 200), value: '', kind: 'text' } : undefined;
+  if (!i || typeof i !== 'object') return undefined;
+  const s = stat({ ...i, label: i.label || ' ' });
+  return s ? { ...s, label: s.label.trim() ? s.label : '' } : undefined;
+}
+
+function section(s) {
+  if (!s || typeof s !== 'object') return undefined;
+  const out = { title: str(s.title, 60) || '', stats: list(s.stats, 30, stat), items: list(s.items, 20, item) };
+  return out.stats?.length || out.items?.length ? out : undefined;
+}
+
+// { done, total, unit, label, etaSeconds, estimate }: a bar needs a positive total; without one only the label is shown.
+function progress(p) {
+  if (!p || typeof p !== 'object') return undefined;
+  const out = {
+    done: num(p.done),
+    total: num(p.total) > 0 ? p.total : undefined,
+    unit: str(p.unit, 12),
+    label: str(p.label, 100),
+    etaSeconds: num(p.etaSeconds) >= 0 ? p.etaSeconds : undefined,
+    estimate: p.estimate === true ? true : undefined,
+  };
+  return out.total !== undefined || out.label ? out : undefined;
+}
+
+// The fields that fill the expanded row, shared by jobs and by the annotations a collector adds to another collector's jobs.
+function extras(j) {
+  return {
+    progress: progress(j.progress),
+    stats: list(j.stats, 30, stat),
+    sections: list(j.sections, 8, section),
+    log: list(j.log, 12, (l) => str(l, 240)),
+    history: list(j.history, 16, (e) => (e && num(e.at) !== undefined && str(e.text, 120) ? { at: e.at, text: str(e.text, 120) } : undefined)),
+  };
+}
 
 function job(j, machine) {
   const kind = str(j.kind, 20) || 'process';
@@ -18,13 +77,16 @@ function job(j, machine) {
     label,
     project: str(j.project, 80),
     detail: str(j.detail, 200),
-    state: j.state === 'done' ? 'done' : 'running',
+    summary: str(j.summary, 200),
+    state: STATES.has(j.state) ? j.state : 'running',
     elapsedSec: num(j.elapsedSec),
     finishedAgoSec: num(j.finishedAgoSec),
+    durationSec: num(j.durationSec),
     quietSec: num(j.quietSec),
     cpu: num(j.cpu),
     rssBytes: num(j.rssBytes),
     children: num(j.children),
+    ...extras(j),
   };
 }
 
@@ -79,17 +141,56 @@ export function normalizeResult(r, machine = '') {
   if (Array.isArray(r.jobs)) out.jobs = uniqueIds(r.jobs.slice(0, 100).map((j) => job(j, machine)));
   if (r.queue && typeof r.queue === 'object') out.queue = { title: str(r.queue.title, 60) || 'Queue', items: (Array.isArray(r.queue.items) ? r.queue.items : []).slice(0, 100).map(queueItem) };
   if (Array.isArray(r.notes)) out.notes = r.notes.slice(0, 30).map(note);
+  if (Array.isArray(r.annotations)) out.annotations = r.annotations.slice(0, 20).map(annotation);
   return out;
+}
+
+// What a collector knows about the running jobs of a project that another collector found (for example the step a build log is at).
+// project: the job's project label. jobMatch: optional pattern for the job's "label detail" text. ageSec: seconds since the source was last written.
+function annotation(a) {
+  return {
+    project: str(a.project, 80) ?? '',
+    jobMatch: str(a.jobMatch, 200),
+    ageSec: num(a.ageSec),
+    ...extras(a),
+  };
+}
+
+// A source written before the job started is the log of an earlier run, not this one (a little slack for clocks and polling).
+const STALE_SLACK_SEC = 60;
+
+function annotate(jobs, annotations) {
+  for (const a of annotations) {
+    let re = null;
+    try {
+      re = a.jobMatch ? compile(a.jobMatch, 'jobMatch') : null;
+    } catch {
+      continue;
+    }
+    for (const j of jobs) {
+      if (j.state !== 'running' || !a.project || j.project !== a.project) continue;
+      if (re && !re.test(`${j.label} ${j.detail || ''}`)) continue;
+      if (a.ageSec !== undefined && j.elapsedSec !== undefined && a.ageSec > j.elapsedSec + STALE_SLACK_SEC) continue;
+      j.progress ||= a.progress;
+      j.log ||= a.log;
+      j.history ||= a.history;
+      if (a.stats) j.stats = [...(j.stats || []), ...a.stats].slice(0, 30);
+      if (a.sections) j.sections = [...(j.sections || []), ...a.sections].slice(0, 8);
+    }
+  }
 }
 
 // Merges the results of one machine's collectors into the part of the machine state they fill.
 export function mergeResults(results) {
   const merged = { health: {}, jobs: [], queues: [], notes: [] };
+  const annotations = [];
   for (const r of results) {
     if (r.health) Object.assign(merged.health, r.health);
     if (r.jobs) merged.jobs.push(...r.jobs);
     if (r.queue) merged.queues.push(r.queue);
     if (r.notes) merged.notes.push(...r.notes);
+    if (r.annotations) annotations.push(...r.annotations);
   }
+  annotate(merged.jobs, annotations);
   return merged;
 }
