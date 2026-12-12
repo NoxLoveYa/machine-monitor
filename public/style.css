@@ -6,7 +6,7 @@
   --s1: #0c0d10; --s2: #18181d; --bg: #07080a;
   --line: rgba(255, 255, 255, .08); --line-2: rgba(255, 255, 255, .14);
   --green: #5ee0a0; --red: #ff6b6b; --amber: #ffc53d; --blue: #5cc8ff; --violet: #b69cff; --cyan: #4fe3e0; --gray: #9a9aa8; --accent: #ff5a6a;
-  --font: "JetBrainsMono Nerd Font", "JetBrainsMono NF", "JetBrains Mono", "JetBrainsMonoNL Nerd Font", "MM JetBrains Mono", "MM Symbols Nerd Font", ui-monospace, "SF Mono", "Cascadia Mono", Consolas, monospace;
+  --font: "JetBrainsMono Nerd Font", "JetBrainsMono NF", "JetBrains Mono", "JetBrainsMonoNL Nerd Font", "MM JetBrains Mono", ui-monospace, "SF Mono", "Cascadia Mono", Consolas, monospace;
   --mono: var(--font);
   --ease-out: cubic-bezier(.16, 1, .3, 1); --ease-io: cubic-bezier(.45, 0, .55, 1);
   --spot-rgb: 255 255 255; --glow: rgba(255, 80, 100, .45);
@@ -31,11 +31,9 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 #bg.ready { opacity: 1; }
 .no-webgl #bg, html[data-bg="off"] #bg { display: none; }
 
-/* ===== type: JetBrains Mono everywhere. A system copy ("JetBrainsMono Nerd Font", "JetBrains Mono") wins; the bundled variable font (all weights) and the
-   bundled Nerd Font symbols (fetched only when a symbol is on the page) stand in when the machine has none. ===== */
-@font-face { font-family: "MM JetBrains Mono"; src: url("/fonts/JetBrainsMono-VF.woff2") format("woff2"); font-weight: 100 800; font-style: normal; font-display: swap; }
-@font-face { font-family: "MM Symbols Nerd Font"; src: url("/fonts/SymbolsNerdFontMono-Subset.woff2") format("woff2"); font-weight: 400; font-style: normal; font-display: swap;
-  unicode-range: U+E0A0-E0D7, U+E5FA-E6B7, U+E700-E7C5, U+EA60-EBEB, U+F000-F2E0, U+F400-F533; }
+/* ===== type: JetBrains Mono everywhere. A system copy ("JetBrainsMono Nerd Font", "JetBrains Mono") wins; the bundled variable font (all weights, with the
+   branch glyph) stands in when the machine has none. An installed Nerd Font also supplies every icon glyph. ===== */
+@font-face { font-family: "MM JetBrains Mono"; src: url("/fonts/JetBrainsMono-2.304.woff2") format("woff2"); font-weight: 100 800; font-style: normal; font-display: swap; }
 :root {
   /* scale: size / line height. 12 and 13 are secondary text, 14 body, 16 titles of rows, 20 and up are display */
   --fs-1: 12px; --lh-1: 16px; --fs-2: 13px; --lh-2: 18px; --fs-3: 14px; --lh-3: 20px; --fs-4: 16px; --lh-4: 24px;
@@ -203,7 +201,6 @@ html[data-stale] .bar[data-running] > i::after, html[data-stale] .fx { animation
 .crumbs .where, .crumbs .on { color: var(--text); font-weight: var(--w-med); }
 .hero { display: flex; align-items: baseline; gap: 24px; margin-top: 32px; flex-wrap: wrap; }
 .hero[data-plain] { margin-top: 24px; }
-.hero[data-plain] .big { display: none !important; }
 .big { font: var(--w-heavy) var(--fs-8)/var(--lh-8) var(--font); letter-spacing: var(--ls-big); }
 .big[data-tone] { color: var(--c); }
 .hero .side { min-width: 0; flex: 1 1 280px; }
@@ -246,10 +243,10 @@ html[data-stale] .bar[data-running] > i::after, html[data-stale] .fx { animation
 .empty .muted { margin: 12px 0 0; }
 
 /* Overview: one card per machine with its meters */
-.mcards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.mcards { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
 .mcard { display: flex; flex-direction: column; gap: 12px; width: 100%; min-width: 0; padding: 16px 20px 18px; text-align: left; border-radius: var(--r-2);
-  background: linear-gradient(180deg, rgba(255, 255, 255, .045), rgba(255, 255, 255, .02)); box-shadow: inset 0 0 0 1px var(--line), inset 0 1px 0 rgba(255, 255, 255, .05); transition: background .25s; }
-.mcard:hover { background: linear-gradient(180deg, rgba(255, 255, 255, .07), rgba(255, 255, 255, .035)); }
+  background: linear-gradient(180deg, rgba(255, 255, 255, .03), rgba(255, 255, 255, .015)); box-shadow: inset 0 0 0 1px var(--line), inset 0 1px 0 rgba(255, 255, 255, .05); transition: background .25s, box-shadow .25s; }
+.mcard:hover { background: linear-gradient(180deg, rgba(255, 255, 255, .04), rgba(255, 255, 255, .025)); box-shadow: inset 0 0 0 1px var(--line-2), inset 0 1px 0 rgba(255, 255, 255, .08); }
 .mcard .top { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .mcard .nm { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .mcard .nm b { font: var(--w-bold) var(--fs-4)/var(--lh-4) var(--font); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

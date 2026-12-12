@@ -9,7 +9,7 @@ import { ticker } from './motion.js';
 
 const LOG_LINES = 30;
 
-// The branch glyph of the Nerd Font (Powerline "branch", U+E0A0); the bundled symbols font draws it when the system has none.
+// The branch glyph (Powerline "branch", U+E0A0): JetBrains Mono itself draws it, bundled or installed.
 export const BRANCH = '';
 
 // A metric tile: label, a big value (rolling digits) with a unit, a line under it, and optionally a gauge bar.
@@ -83,8 +83,10 @@ export function syncSections(root, sections) {
 }
 
 // A log: one line per element, keyed by the text (and how often it came before), so a new line adds one element and the lines
-// the user is reading stay. `failed` lines are red.
+// the user is reading stay. `failed` lines are red. The box follows the tail: a new box, or one scrolled to its end, ends at the
+// newest line after the sync; a reader who scrolled up is left where they are.
 export function syncLog(root, lines) {
+  const follow = !root.children.length || root.scrollHeight - root.scrollTop - root.clientHeight < 4;
   const shown = lines.slice(-LOG_LINES);
   const seen = new Map();
   const items = shown.map((t) => {
@@ -99,6 +101,7 @@ export function syncLog(root, lines) {
     (x) => h('div', { class: /error|fail|panic|fatal/i.test(x.t) ? 'err' : '', text: x.t || ' ' }),
     () => {},
   );
+  if (follow) root.scrollTop = root.scrollHeight;
 }
 
 // The history of a job: time and text per line.

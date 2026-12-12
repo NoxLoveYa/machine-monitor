@@ -40,7 +40,7 @@ test('every public module is served, and every module a module imports is a publ
   }
 });
 
-test('every file in public/fonts is served with a font type and a long cache; every font url in style.css is one of them; the licenses ship', async () => {
+test('every .woff2 in public/fonts carries a version and is served with a font type and a long cache; the license .txt is not long-cached; every font url in style.css is one of them', async () => {
   const fonts = readdirSync(path.join(PUBLIC, 'fonts'));
   const { server, base } = await listen();
   try {
@@ -48,19 +48,34 @@ test('every file in public/fonts is served with a font type and a long cache; ev
       const res = await fetch(`${base}/fonts/${f}`);
       assert.equal(res.status, 200, `/fonts/${f} is missing from FILES in src/server.mjs`);
       if (/\.woff2$/.test(f)) {
+        assert.match(f, /\d+\.\d+/, `${f} is cached for a year, so its name carries a version`);
         assert.equal(res.headers.get('content-type'), 'font/woff2');
         assert.match(res.headers.get('cache-control'), /max-age=31536000/);
         assert.equal(Buffer.from(await res.arrayBuffer()).subarray(0, 4).toString('latin1'), 'wOF2', `${f} is a woff2`);
-      } else assert.match(res.headers.get('content-type'), /^text\/plain/);
+      } else {
+        assert.match(res.headers.get('content-type'), /^text\/plain/);
+        assert.equal(res.headers.get('cache-control'), 'no-store', `${f} is not long-cached`);
+      }
     }
   } finally {
     server.close();
   }
-  assert.ok(fonts.includes('LICENSE-JetBrainsMono.txt') && fonts.includes('LICENSE-NerdFonts.txt'));
-  const urls = [...read('style.css').matchAll(/url\(\s*['"]?([^'")]+)['"]?\s*\)/g)].map((m) => m[1]).filter((u) => !u.startsWith('data:'));
-  assert.ok(urls.length >= 2, 'the page names its bundled fonts');
+  assert.deepEqual(fonts.filter((f) => !/\.woff2$/.test(f)), ['LICENSE-JetBrainsMono.txt']);
+  const css = read('style.css');
+  const urls = [...css.matchAll(/url\(\s*['"]?([^'")]+)['"]?\s*\)/g)].map((m) => m[1]).filter((u) => !u.startsWith('data:'));
+  assert.ok(urls.length >= 1, 'the page names its bundled font');
   for (const u of urls) assert.ok(u.startsWith('/fonts/') && fonts.includes(u.slice(7)), `${u} is a bundled font`);
-  assert.match(read('style.css'), /--font:\s*"JetBrainsMono Nerd Font"/, 'the page asks for the Nerd Font first');
+  assert.match(css, /--font:\s*"JetBrainsMono Nerd Font",\s*"JetBrainsMono NF"/, 'the page asks for an installed Nerd Font first');
+  assert.doesNotMatch(css, /Symbols Nerd Font/, 'no bundled symbols font: the installed Nerd Font or JetBrains Mono draws the glyphs');
+});
+
+test('index.html preloads the font the stylesheet declares, anonymously (a font request is CORS)', () => {
+  const link = /<link\b[^>]*rel="preload"[^>]*as="font"[^>]*>/.exec(read('index.html'))?.[0];
+  assert.ok(link, 'a font preload');
+  assert.match(link, /\bcrossorigin\b/, 'without crossorigin the preload is fetched twice');
+  assert.match(link, /type="font\/woff2"/);
+  const urls = [...read('style.css').matchAll(/@font-face[^}]*url\(\s*['"]?([^'")]+)['"]?\s*\)/g)].map((m) => m[1]);
+  assert.ok(urls.includes(/href="([^"]+)"/.exec(link)[1]), 'the preload href is a font-face url of style.css');
 });
 
 test('no HTML is built from strings, and no inline style is written, in public/', () => {
@@ -146,14 +161,23 @@ test('style.css: text on the window glass and on a tile reaches 4.5:1 even over 
   const stops = [glass.slice(1, 5), glass.slice(5, 9)].map(([r, g, b, a]) => ({ rgb: [r, g, b].map(Number), alpha: Number(a) }));
   const film = /\.tile\s*\{[^}]*background:\s*rgba\(255,\s*255,\s*255,\s*([\d.]+)\)/.exec(css);
   assert.ok(film, 'a tile is a white film over the glass');
+  // A machine card, at rest and hovered: a white film over the glass, from its top stop (the brighter one) to its bottom stop.
+  const cardFilm = (selector) => {
+    const m = new RegExp(`${selector}\\s*\\{[^}]*linear-gradient\\(180deg,\\s*rgba\\(255,\\s*255,\\s*255,\\s*([\\d.]+)\\),\\s*rgba\\(255,\\s*255,\\s*255,\\s*([\\d.]+)\\)\\)`).exec(css);
+    assert.ok(m, `${selector} is two white film stops`);
+    return Math.max(Number(m[1]), Number(m[2]));
+  };
+  const cardAlpha = { 'a machine card': cardFilm('\\.mcard'), 'a hovered machine card': cardFilm('\\.mcard:hover') };
   const hex = (rgb) => `#${rgb.map((v) => v.toString(16).padStart(2, '0')).join('')}`;
   const token = (name) => new RegExp(`--${name}:\\s*(#[0-9a-f]{6})\\b`, 'i').exec(css)?.[1];
   for (const { rgb, alpha } of stops) {
     const over = rgb.map((v, i) => Math.round(alpha * v + (1 - alpha) * hot[i] * 255));
-    const tile = over.map((v) => Math.round(v * (1 - Number(film[1])) + 255 * Number(film[1])));
+    const film255 = (a) => over.map((v) => Math.round(v * (1 - a) + 255 * a));
+    const tile = film255(Number(film[1]));
     for (const text of ['text', 'text-2', 'text-3']) {
       assert.ok(contrast(token(text), hex(over)) >= 4.5, `--${text} on the glass ${hex(over)}`);
       assert.ok(contrast(token(text), hex(tile)) >= 4.5, `--${text} on a tile ${hex(tile)}`);
+      for (const [what, a] of Object.entries(cardAlpha)) assert.ok(contrast(token(text), hex(film255(a))) >= 4.5, `--${text} on ${what} ${hex(film255(a))}`);
     }
   }
   assert.match(css, /\.cmd input::placeholder\s*\{\s*color:\s*var\(--text-3\);?\s*\}/, 'the placeholder is --text-3, which is checked above');

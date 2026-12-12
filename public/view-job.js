@@ -33,7 +33,7 @@ export function mountJob() {
   const bar = h('div', { class: 'bar xl' }, h('i'));
   const hero = h('div', { class: 'hero' }, bigText, h('div', { class: 'side' }, l1, l2));
   const tiles = [tile('Elapsed'), tile('CPU'), tile('Memory'), tile('Machine load')];
-  const logBody = h('div', { class: 'log', role: 'log', 'aria-live': 'off', 'aria-label': 'Log' }); // a log is read on request, not announced line by line
+  const logBody = h('div', { class: 'log', role: 'log', tabindex: '0', 'aria-live': 'off', 'aria-label': 'Log' }); // a log is read on request, not announced line by line
   const log = block('Log', logBody);
   const facts = h('dl', { class: 'kv' });
   const code = h('div', { class: 'codes' });

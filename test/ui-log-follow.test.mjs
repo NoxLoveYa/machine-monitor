@@ -1,0 +1,73 @@
+import test, { afterEach } from 'node:test';
+import assert from 'node:assert/strict';
+import { installDom } from './support/fake-dom.mjs';
+
+// The log box (public/detail-parts.js syncLog) is a scroll box: it follows the newest line, and leaves a reader who scrolled up alone.
+
+let dom;
+afterEach(() => dom?.restore());
+
+const LINE = 20;
+const VIEW = 100; // five lines
+// A log box with the scroll metrics of a browser: the height is the lines, scrollTop is clamped to the end.
+function box() {
+  dom = installDom();
+  const el = dom.document.createElement('div');
+  let top = 0;
+  Object.defineProperties(el, {
+    scrollHeight: { get: () => el.children.length * LINE },
+    clientHeight: { get: () => Math.min(VIEW, el.children.length * LINE) },
+    scrollTop: { get: () => top, set: (v) => { top = Math.max(0, Math.min(v, el.scrollHeight - el.clientHeight)); } },
+  });
+  return el;
+}
+const lines = (n, from = 0) => Array.from({ length: n }, (_, i) => `line ${from + i}`);
+const { syncLog } = await import('../public/detail-parts.js');
+
+test('a new log box shows the newest line: 30 lines, the view ends at the last one', () => {
+  const el = box();
+  syncLog(el, lines(30));
+  assert.equal(el.children.length, 30);
+  assert.equal(el.scrollTop, el.scrollHeight - el.clientHeight);
+});
+
+test('a box at its end follows the new lines', () => {
+  const el = box();
+  syncLog(el, lines(12));
+  syncLog(el, lines(15));
+  assert.equal(el.children.length, 15);
+  assert.equal(el.scrollTop, 15 * LINE - VIEW, 'still at the end');
+  syncLog(el, lines(30, 10)); // the box is full: the oldest lines go, the end stays the end
+  assert.equal(el.children.length, 30);
+  assert.equal(el.children[29].textContent, 'line 39');
+  assert.equal(el.scrollTop, 30 * LINE - VIEW);
+});
+
+test('a box within a few pixels of its end counts as at the end', () => {
+  const el = box();
+  syncLog(el, lines(12));
+  el.scrollTop -= 3;
+  syncLog(el, lines(13));
+  assert.equal(el.scrollTop, 13 * LINE - VIEW);
+});
+
+test('a reader who scrolled up is left where they are', () => {
+  const el = box();
+  syncLog(el, lines(30));
+  el.scrollTop = 100;
+  syncLog(el, lines(32));
+  assert.equal(el.scrollTop, 100);
+  syncLog(el, lines(32));
+  assert.equal(el.scrollTop, 100, 'also when nothing changed');
+});
+
+test('a log of five lines or fewer has nothing to scroll and stays at the top', () => {
+  const el = box();
+  syncLog(el, lines(3));
+  assert.equal(el.scrollTop, 0);
+});
+
+test('the job view\'s log box is focusable, so the keyboard can scroll it', async () => {
+  const { readFileSync } = await import('node:fs');
+  assert.match(readFileSync(new URL('../public/view-job.js', import.meta.url), 'utf8'), /class: 'log', role: 'log', tabindex: '0'[^)]*'aria-label': 'Log'/);
+});
