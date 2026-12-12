@@ -123,6 +123,7 @@ A job is a row under the machine card. **Every collector, built-in or yours, fil
   id,                       // stable while the job lasts: the row keeps its place and stays expanded (left out: a hash of machine, kind and label)
   kind,                     // 'build' | 'test' | 'analysis' | any word: the badge of a running row
   label, project,           // the title; a second-line part (a project, a worktree, an input file)
+  projectId, worktree,      // which configured project (a project id) and worktree label the job belongs to; the page groups by these (see below)
   summary,                  // one line about what the job is doing
   detail,                   // another second-line part (older name for a second summary line)
   state,                    // 'running' (default) | 'queued' | 'done' | 'failed' | 'degraded': the badge, the dot, the colour
@@ -159,7 +160,13 @@ The page shows a row's badge as its kind while it runs and as the state word whe
 
 **The server bounds everything**, so a buggy collector cannot break the page: at most 100 jobs, 30 stats, 8 sections of at most 30 stats and 20 items, 12 log lines of 240 characters, 16 history events; text is cut (200 characters; 1500 for `code`), control characters are dropped, an unknown `kind` or a number kind with a value that is not a number is shown as text, an unknown `state` is `running`, and a `progress` without a positive `total` has no bar.
 
-**Annotations** let one collector add facts to the jobs another one found. `{ project, jobMatch?, ageSec?, progress?, stats?, sections?, log?, history? }` goes to every running job whose `project` is the same and whose "label detail" text matches `jobMatch` (a pattern); a source last written long before the job started (`ageSec` more than a minute over the job's `elapsedSec`) is ignored. The built-in `progress-log` collector uses it to put "step N of M" from a build's log on the `processes` job of the same project.
+**Projects.** `projectId` and `worktree` are what the Projects tab groups by (one card per `(projectId, worktree)` across all machines); `project` stays the text the row shows. A job without `projectId` is grouped by its `project` text, or goes to "Unassigned". The server drops a `projectId` that is not a valid id (lowercase letters, digits, `-`, `_`, at most 32 characters) and cuts `worktree` at 80 characters. Three things set them:
+
+- The built-in `processes` collector, when a project pattern that carries a `projectId` matches: `projectId` is the project's id and `worktree` is the pattern's label with the match filled in (`wt-x`; `main` when the folder has no worktree suffix). Projects in the config produce those patterns, see the README's [Projects](../README.md#projects).
+- Annotations from `progress-log` (below).
+- A config entry's `project` (a project id): `{ "id": "ghidra", "project": "app", … }`. The poller gives every job of that entry that has no `projectId` of its own the entry's project, with no `worktree`. This works for your own collectors too: a collector does not need to know about projects. A `projectId` the collector sets itself is never overwritten.
+
+**Annotations** let one collector add facts to the jobs another one found. `{ project, projectId?, jobMatch?, ageSec?, progress?, stats?, sections?, log?, history? }` goes to every running job whose `project` is the same and whose "label detail" text matches `jobMatch` (a pattern); a source last written long before the job started (`ageSec` more than a minute over the job's `elapsedSec`) is ignored. **With a `projectId`, a job must have the same `projectId` and the same `project` label; without one, the label alone decides** (as before). So two projects whose main checkouts are both labelled `main` no longer share step counts. The built-in `progress-log` collector uses it to put "step N of M" from a build's log on the `processes` job of the same project.
 
 Example: [`examples/collectors/load-average.mjs`](../examples/collectors/load-average.mjs) returns a job with progress, stats, a section, a log and a history.
 

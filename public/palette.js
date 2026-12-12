@@ -1,0 +1,168 @@
+// The command palette's data side, pure: the fuzzy matcher, the index of what can be opened, and the search over it. No DOM,
+// no clock (the time is an argument), so all of it is tested with invented data. The dialog itself is palette-ui.js.
+
+import { agoShort, duration, OS_NAME, STATUS } from './format.js';
+import { groupJobs, groupSentence, isLive } from './model.js';
+
+const MAX_RESULTS = 50;
+const FAILED_FRESH_SEC = 3600; // a failure this fresh is "attention" in the empty list
+const WORD_START = new Set([' ', '/', '-', '_', '·', '.']);
+const MAX_SKIP_PENALTY = 20;
+const TYPE_ORDER = { action: 0, view: 1, filter: 1, machine: 2, group: 3, job: 4 };
+const JOB_TONE = { running: 'blue', done: 'green', failed: 'red', degraded: 'orange' };
+const PREFIX_TYPE = { '>': 'action', '@': 'machine', '#': 'group', '!': 'job' };
+
+// One character folded for matching: lower case, accent removed ("É" -> "e"). Same length as the input, so ranges stay valid.
+const fold = (s) => s.replace(/[\s\S]/g, (c) => (c.normalize('NFD')[0] || c).toLowerCase()[0]);
+
+// Matches one token (a subsequence) starting the scan at `from`; -> { score, at: [indexes] } or null.
+function scan(token, text, from, starts) {
+  const at = [];
+  let pos = from;
+  for (const q of token.split('')) {
+    const i = text.indexOf(q, pos);
+    if (i < 0) return null;
+    at.push(i);
+    pos = i + 1;
+  }
+  let score = 0;
+  let skipped = 0;
+  at.forEach((i, n) => {
+    score += 1;
+    if (starts.has(i)) score += 8;
+    if (i === 0) score += 5;
+    if (n > 0) {
+      if (i === at[n - 1] + 1) score += 4;
+      else skipped += i - at[n - 1] - 1;
+    }
+  });
+  return { score: score - Math.min(skipped, MAX_SKIP_PENALTY), at };
+}
+
+// The best match of one token: the greedy scan from the start, and one scan from each word start; the best score wins.
+function bestOf(token, text, starts) {
+  let best = scan(token, text, 0, starts);
+  if (!best) return null;
+  for (const w of starts) {
+    if (text[w] !== token[0]) continue;
+    const m = scan(token, text, w, starts);
+    if (m && m.score > best.score) best = m;
+  }
+  return best;
+}
+
+// fuzzy(query, text) -> { score, ranges } or null. Case- and accent-insensitive. The query is split on spaces; every token must be a
+// subsequence of the text. Per matched character +1, +8 at a word start (index 0 or after one of " /-_·."), +5 at index 0, +4
+// when it continues a run, and -1 per character skipped between matches (at most -20 per token). `ranges` are half-open
+// [start, end) index pairs into `text`, merged where they touch. An empty query matches everything with score 0.
+export function fuzzy(query, text) {
+  const tokens = fold(String(query)).split(/\s+/).filter(Boolean);
+  if (!tokens.length) return { score: 0, ranges: [] };
+  const hay = fold(String(text));
+  const starts = new Set();
+  for (let i = 0; i < hay.length; i++) if (i === 0 || WORD_START.has(hay[i - 1])) starts.add(i);
+  let score = 0;
+  const hit = new Set();
+  for (const token of tokens) {
+    const m = bestOf(token, hay, starts);
+    if (!m) return null;
+    score += m.score;
+    for (const i of m.at) hit.add(i);
+  }
+  const ranges = [];
+  for (const i of [...hit].sort((a, b) => a - b)) {
+    const last = ranges[ranges.length - 1];
+    if (last && last[1] === i) last[1] = i + 1;
+    else ranges.push([i, i + 1]);
+  }
+  return { score, ranges };
+}
+
+const item = (id, type, title, sub, target, extra = {}) => ({ id, type, title, sub, target, keywords: '', ...extra });
+
+const jobState = (j, extraSec) => {
+  if (j.state === 'running' || j.state === 'degraded') return j.elapsedSec === undefined ? j.state : `${j.state} ${duration(j.elapsedSec + extraSec)}`;
+  if (j.state === 'done' || j.state === 'failed') return Number.isFinite(j.finishedAgoSec) ? `${j.state} ${agoShort(j.finishedAgoSec + extraSec)}` : j.state;
+  return j.state || 'job';
+};
+
+// What the palette can open, in index order: actions, views, filters, machines, groups, jobs. `state` is a normalized state,
+// `now` the page clock (ms). `opts`: { view, filter, keysOn, anyOpen }. Ids are stable across polls (a machine, a group key, a job key).
+// `attention` marks what the empty query lists first: a failure from the last hour, an offline or degraded machine.
+export function buildIndex(state, now, { view = '', filter = '', keysOn = true, anyOpen = false } = {}) {
+  const extra = Math.max(0, (now - state.generatedAt) / 1000);
+  const out = [];
+  if (anyOpen) out.push(item('action:close-open', 'action', 'Close all open rows', '', { kind: 'action', name: 'close-open' }));
+  out.push(item('action:keys', 'action', keysOn ? 'Turn single-key shortcuts off' : 'Turn single-key shortcuts on', '', { kind: 'action', name: 'keys' }, { keywords: 'keyboard keys 1 2 3 j k' }));
+  out.push(item('action:help', 'action', 'Keyboard shortcuts', '', { kind: 'action', name: 'help' }, { keywords: 'keys help ?' }));
+  [['projects', 'Projects', '1'], ['machines', 'Machines', '2'], ['activity', 'Activity', '3']].forEach(([id, title, key]) => {
+    out.push(item(`view:${id}`, 'view', title, 'view', { kind: 'view', view: id }, { key, current: view === id }));
+  });
+  for (const [f, title] of [['running', 'Show running only'], ['attention', 'Show attention'], ['', 'Show all']]) {
+    if (f === filter) continue;
+    out.push(item(`filter:${f || 'all'}`, 'filter', title, '', { kind: 'filter', f }));
+  }
+  for (const m of state.machines) {
+    const live = isLive(m);
+    const hl = m.health || {};
+    const running = m.jobs.filter((j) => j.state === 'running' || j.state === 'degraded').length;
+    const status = (STATUS[m.paused ? 'paused' : m.status] || STATUS.offline)[1].toLowerCase();
+    const sub = [status, running ? `${running} running` : '', live && Number.isFinite(hl.cpu?.pct) ? `CPU ${Math.round(hl.cpu.pct)}%` : ''].filter(Boolean).join(' · ');
+    const tone = (STATUS[m.paused ? 'paused' : m.status] || STATUS.offline)[0];
+    out.push(item(`machine:${m.id}`, 'machine', m.name || m.id, sub, { kind: 'machine', id: m.id }, { tone, keywords: `${OS_NAME[m.os] || m.os || ''} ${m.id}`, attention: m.status === 'offline' || m.status === 'degraded' }));
+  }
+  for (const g of groupJobs(state)) {
+    const sentence = groupSentence(g, now).map((c) => (c.more ? c.verb : `${c.verb}${c.machines.length ? ` on ${c.machines.join(', ')}` : ''}`)).join(' · ');
+    const name = g.type === 'project' ? `${g.name} / ${g.worktree}` : g.name;
+    out.push(item(`group:${g.key}`, 'group', name, g.idle ? `idle · ${g.machines.join(', ')}` : sentence || 'quiet', { kind: 'group', key: g.key }, { keywords: g.projectId }));
+    for (const r of g.rows) {
+      const j = r.job;
+      const where = g.type === 'unassigned' ? '' : name;
+      const failedNow = j.state === 'failed' && (j.finishedAgoSec || 0) + extra < FAILED_FRESH_SEC;
+      out.push(item(`job:${r.key}`, 'job', j.label || j.id, [r.machineName, where, jobState(j, extra)].filter(Boolean).join(' · '), { kind: 'job', key: r.key }, { tone: JOB_TONE[j.state] || 'gray', keywords: `${j.kind || ''} ${j.project || ''}`, attention: failedNow }));
+    }
+  }
+  return out;
+}
+
+// The prefix of a query picks one kind of item: `>` actions, `@` machines, `#` groups, `!` jobs. -> { type, text }.
+export function parseQuery(raw) {
+  const q = String(raw).trimStart();
+  const type = PREFIX_TYPE[q[0]];
+  return type ? { type, text: q.slice(1) } : { type: '', text: q };
+}
+
+const rank = (a, b) => b.score - a.score || (TYPE_ORDER[a.item.type] ?? 9) - (TYPE_ORDER[b.item.type] ?? 9) || a.order - b.order;
+
+// The results for a query: [{ item, ranges }], at most 50. `ranges` are the matched parts of the title only. Order: score, then
+// type (actions, views, machines, groups, jobs), then index order. An empty query lists attention items, then views, then filters.
+export function search(index, raw, limit = MAX_RESULTS) {
+  const { type, text } = parseQuery(raw);
+  const pool = type ? index.filter((i) => i.type === type) : index;
+  if (!text.trim()) {
+    if (type) return pool.slice(0, limit).map((i) => ({ item: i, ranges: [] }));
+    const pick = (fn) => pool.filter(fn).map((i) => ({ item: i, ranges: [] }));
+    return [...pick((i) => i.attention), ...pick((i) => i.type === 'view'), ...pick((i) => i.type === 'filter')].slice(0, limit);
+  }
+  const hits = [];
+  pool.forEach((i, order) => {
+    const m = fuzzy(text, `${i.title} ${i.sub} ${i.keywords}`);
+    if (!m) return;
+    const ranges = m.ranges.filter(([s]) => s < i.title.length).map(([s, e]) => [s, Math.min(e, i.title.length)]);
+    hits.push({ item: i, ranges, score: m.score, order });
+  });
+  return hits.sort(rank).slice(0, limit).map(({ item: i, ranges }) => ({ item: i, ranges }));
+}
+
+// The text pieces of a title around its matched ranges: [{ text, mark }]. The dialog builds <mark> elements from them.
+export function pieces(title, ranges) {
+  const out = [];
+  let at = 0;
+  for (const [s, e] of ranges) {
+    if (s > at) out.push({ text: title.slice(at, s), mark: false });
+    out.push({ text: title.slice(s, e), mark: true });
+    at = e;
+  }
+  if (at < title.length) out.push({ text: title.slice(at), mark: false });
+  return out;
+}

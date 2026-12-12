@@ -154,13 +154,17 @@ function health(h) {
   return out;
 }
 
-// Two jobs with the same id would share one row on the page: the later ones get a counter.
+// Two jobs with the same id would share one row on the page: the later ones get a counter, bumped past any id already taken
+// (['x', 'x', 'x-2'] -> x, x-2, x-2-2).
 function uniqueIds(jobs) {
   const seen = new Map();
+  const used = new Set();
   for (const j of jobs) {
-    const n = seen.get(j.id) || 0;
-    seen.set(j.id, n + 1);
-    if (n) j.id = `${j.id}-${n + 1}`;
+    const base = j.id;
+    let n = seen.get(base) || 1;
+    while (used.has(j.id)) j.id = `${base}-${++n}`;
+    seen.set(base, n);
+    used.add(j.id);
   }
   return jobs;
 }
@@ -225,6 +229,7 @@ export function mergeResults(results) {
     if (r.notes) merged.notes.push(...r.notes);
     if (r.annotations) annotations.push(...r.annotations);
   }
+  uniqueIds(merged.jobs); // ids are unique per collector only; the later of two equal ids gets a counter, in collector order
   annotate(merged.jobs, annotations);
   return merged;
 }
