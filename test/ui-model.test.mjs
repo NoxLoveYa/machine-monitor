@@ -406,6 +406,16 @@ test('feed: wentOffline holds the machines that went offline and are not back, w
   assert.equal(opened.wentOffline.size, 0, 'offline since before the page opened');
 });
 
+test('feed: a machine removed and added again (hot reload) gives events with new ids', () => {
+  const on = (ms, withLaptop) => at(snap([machine('desktop', 'Desktop'), ...(withLaptop ? [machine('laptop', 'Laptop', [job('a', 'running', { elapsedSec: 5 })])] : [])]), ms);
+  const feed = createFeed();
+  feed.step(on(0, false));
+  const all = [...feed.step(on(2000, true)), ...feed.step(on(4000, false)), ...feed.step(on(6000, true))];
+  assert.equal(all.filter((e) => e.seeded).length, 2, 'the job was seeded twice');
+  const ids = all.map((e) => e.id);
+  assert.equal(new Set(ids).size, ids.length, `unique ids, got ${ids}`);
+});
+
 test('groupJobs: rows of a machine that is not live count as stale, not as running, and do not make the group active', () => {
   const g = groupJobs(snap([machine('desktop', 'Desktop', [job('a', 'running', inApp('main')), job('b', 'queued', inApp('main')), job('f', 'failed', { finishedAgoSec: 60, ...inApp('main') })], { status: 'offline' })]))[0];
   assert.deepEqual(g.counts, { running: 0, queued: 0, degraded: 0, failed: 1, done: 0, stale: 2 });

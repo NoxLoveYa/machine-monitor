@@ -56,8 +56,8 @@ export function setData(el, name, value) {
 }
 
 // Keeps `parent`'s children in step with `items`: reuses the element of an item with the same key, moves an element only when its
-// place changed, and keeps the focus on a moved element. A key that repeats gets "#2", "#3", ... in list order, so two items never
-// share an element (and a second identical sync moves nothing).
+// place changed, and keeps the focus on a moved element. A key that repeats gets "#2", "#3", ... in list order (skipping a
+// key already taken, even a real "a#2"), so two items never share an element and a second identical sync moves nothing.
 //   fx (optional): { enter(el), exit(el) }. A new element gets enter(el) once it is in the list; a removed one is handed to exit(el)
 //   (which leaves it in the DOM for a while, marked data-exit) instead of el.remove(). Exiting elements are not part of the list.
 export function syncList(parent, items, keyOf, create, update, fx = null) {
@@ -66,11 +66,15 @@ export function syncList(parent, items, keyOf, create, update, fx = null) {
   const want = [];
   const added = [];
   const seen = new Map();
+  const used = new Set();
   for (const item of items) {
     const base = String(keyOf(item));
-    const n = (seen.get(base) || 0) + 1;
+    // Bump until free: a real key such as "a#2" next to a repeated "a" must not be handed out twice.
+    let key = base;
+    let n = seen.get(base) || 1;
+    while (used.has(key)) key = `${base}#${++n}`;
     seen.set(base, n);
-    const key = n === 1 ? base : `${base}#${n}`;
+    used.add(key);
     let el = existing.get(key);
     if (!el) {
       el = create(item);

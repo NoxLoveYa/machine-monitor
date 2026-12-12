@@ -49,7 +49,7 @@ function createColumn(m) {
   const jobs = h('div', { class: 'jobs card' });
   const queues = h('div', { class: 'queues-col' });
   root.append(card, hint, jobsTitle, jobs, queues);
-  return { root, card, name, sub, status, age, err, noData, body, cpu, mem, gpus, disks, power, notes, hint, jobs, queues, diskMeters: new Map(), gpuMeters: new Map() };
+  return { root, card, name, sub, status, age, err, noData, body, cpu, mem, gpus, disks, power, notes, hint, jobs, queues };
 }
 
 // One GPU: the load meter (named by the GPU), VRAM as a second meter or, without a total, as text, then temperature, power, encoder.
@@ -155,45 +155,38 @@ function updateColumn(c, m, ctx, filter) {
   const memPct = mem.total ? (mem.used / mem.total) * 100 : NaN;
   setMeter(c.mem, memPct, `${Math.round(memPct)}%`, mem.total ? `${bytes(mem.used)} of ${bytes(mem.total)}` : '');
 
+  // Each element keeps its own meter (el.meter): disks may share a name, and syncList gives them separate elements.
   const gpus = gpusOf(hl).map((info, i, all) => ({ key: String(i), info, i, count: all.length }));
-  prune(c.gpuMeters, gpus.map((g) => g.key));
   syncList(
     c.gpus,
     gpus,
     (g) => g.key,
-    (g) => {
+    () => {
       const gm = createGpu();
-      c.gpuMeters.set(g.key, gm);
+      gm.el.meter = gm;
       return gm.el;
     },
-    (el, g) => updateGpu(c.gpuMeters.get(g.key), g.info, g.i, g.count),
+    (el, g) => updateGpu(el.meter, g.info, g.i, g.count),
   );
 
   const disks = (hl.disks || []).filter((d) => d.total);
-  prune(c.diskMeters, disks.map((d) => d.name));
   syncList(
     c.disks,
     disks,
     (d) => d.name,
     (d) => {
       const dm = meter(`Disk ${d.name}`);
-      c.diskMeters.set(d.name, dm);
+      dm.el.meter = dm;
       return dm.el;
     },
     (el, d) => {
       const used = ((d.total - d.free) / d.total) * 100;
-      setMeter(c.diskMeters.get(d.name), used, `${Math.round(used)}%`, `${bytes(d.free)} free`);
+      setMeter(el.meter, used, `${Math.round(used)}%`, `${bytes(d.free)} free`);
     },
   );
   updatePills(c, hl.power);
-  // Notes may share an id (normalize gives an id-less note the id "note"): the key is the id and the count of that id so far.
-  const noteSeen = new Map();
-  const notes = m.notes.map((n) => {
-    const at = noteSeen.get(n.id) || 0;
-    noteSeen.set(n.id, at + 1);
-    return { n, key: `${n.id}#${at}` };
-  });
-  syncList(c.notes, notes, (x) => x.key, () => h('div', { class: 'note' }, h('div', { class: 'note-row' }, h('span', { class: 'k' }), h('span', { class: 'v' })), h('div', { class: 'note-detail' }), h('div', { class: 'items' })), (el, x) => updateNote(el, x.n));
+  // Notes may share an id (normalize gives an id-less note the id "note"): syncList numbers the repeats.
+  syncList(c.notes, m.notes, (n) => n.id, () => h('div', { class: 'note' }, h('div', { class: 'note-row' }, h('span', { class: 'k' }), h('span', { class: 'v' })), h('div', { class: 'note-detail' }), h('div', { class: 'items' })), updateNote);
 
   const since = live ? Math.max(0, ageSec || 0) : 0;
   const extraSec = (ctx.now - ctx.state.generatedAt) / 1000;

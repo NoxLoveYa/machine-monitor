@@ -506,6 +506,27 @@ test('syncList: a key that repeats gets its own element, and a second identical 
   }
 });
 
+test('syncList: a real key that looks like a numbered repeat ("a#2") does not collide with it', () => {
+  installPageDocument();
+  try {
+    const parent = new Page_('div');
+    const sync = (items) => syncList(parent, items, (i) => i.id, () => new Page_('div'), (el, i) => { el.own = i.text; });
+    const items = [{ id: 'a', text: '1' }, { id: 'a', text: '2' }, { id: 'a#2', text: '3' }];
+    sync(items);
+    const keys = parent.children.map((c) => c.dataset.key);
+    assert.equal(new Set(keys).size, 3, `unique keys, got ${keys}`);
+    assert.deepEqual(parent.children.map((c) => c.own), ['1', '2', '3']);
+    const before = [...parent.children];
+    const moves = countMoves(parent);
+    sync(items);
+    assert.equal(moves.inserts, 0);
+    assert.deepEqual(parent.children, before);
+    assert.deepEqual(parent.children.map((c) => c.dataset.key), keys, 'keys are stable');
+  } finally {
+    dropDocument();
+  }
+});
+
 test('syncList with fx: a new element is handed to enter, a removed one to exit and ignored until it is gone, order stays right', () => {
   installPageDocument();
   try {
@@ -602,13 +623,40 @@ test('machine notes with the same id are all shown, each in its own element, sta
     const ctx = { now, state, filter: '' };
     view.update({ state }, ctx);
     const notes = root.all((n) => n.classes.has('notes'))[0];
-    assert.deepEqual(notes.children.map((c) => c.dataset.key), ['note#0', 'note#1', 'x#0']);
+    assert.deepEqual(notes.children.map((c) => c.dataset.key), ['note', 'note#2', 'x']);
     assert.deepEqual(notes.children.map((c) => c.firstChild.firstChild.textContent), ['First', 'Second', 'Third']);
     const before = [...notes.children];
     const moves = countMoves(notes);
     view.update({ state }, { ...ctx, now: now + 1000 });
     assert.equal(moves.inserts, 0);
     assert.deepEqual(notes.children, before);
+  } finally {
+    dropDocument();
+  }
+});
+
+test('two disks with the same name each keep their own meter across renders', () => {
+  installPageDocument();
+  try {
+    const now = Date.now();
+    const root = new Page_('div');
+    const view = mountMachines(root);
+    const disks = (a, b) => ({ health: { cpu: { pct: 1, cores: 2 }, mem: { used: 1, total: 2 }, disks: [{ name: 'data', total: 100, free: 100 - a }, { name: 'data', total: 100, free: 100 - b }] } });
+    const render = (a, b, t) => {
+      const state = machineState(disks(a, b), t);
+      view.update({ state }, { now: t, state, filter: '' });
+      return root.all((n) => n.classes.has('disks'))[0];
+    };
+    const pcts = (list) => list.children.map((c) => c.textContent);
+    let list = render(10, 80, now);
+    assert.equal(list.children.length, 2);
+    const before = [...list.children];
+    const first = pcts(list);
+    assert.ok(first[0].includes('10%') && first[1].includes('80%'), first.join(' | '));
+    list = render(30, 60, now + 1000);
+    assert.deepEqual(list.children, before, 'the same elements');
+    const second = pcts(list);
+    assert.ok(second[0].includes('30%') && second[1].includes('60%'), second.join(' | '));
   } finally {
     dropDocument();
   }

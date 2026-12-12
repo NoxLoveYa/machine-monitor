@@ -85,6 +85,15 @@ test('a bad collector cannot break the page: wrong types, unknown kinds, huge li
   assert.equal(JSON.stringify(normalizeResult({ jobs: [{ label: 'x', stats: 'nope', sections: 5, log: 'text', history: {}, progress: 7 }] })).includes('nope'), false);
 });
 
+test('job ids stay unique even when a repeat gets the id of a real job', () => {
+  const ids = (list) => normalizeResult({ jobs: list.map((id) => ({ id, label: id })) }).jobs.map((j) => j.id);
+  const out = ids(['x', 'x', 'x-2']);
+  assert.equal(new Set(out).size, 3, `unique, got ${out}`);
+  assert.deepEqual(out.slice(0, 2), ['x', 'x-2']);
+  assert.deepEqual(ids(['x', 'x', 'x']), ['x', 'x-2', 'x-3']);
+  assert.deepEqual(ids(['a', 'b']), ['a', 'b']);
+});
+
 test('job projectId must follow the id rule (else dropped); worktree is cut at 80 characters; annotation projectId is cleaned the same way', () => {
   const jobs = normalizeResult({ jobs: [
     { label: 'a', projectId: 'app', worktree: 'wt-x' },

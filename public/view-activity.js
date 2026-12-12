@@ -80,7 +80,6 @@ export function mount(root, { rail = false } = {}) {
   let filter = 'all';
   let filterChanged = false;
   let ctx = null;
-  const items = new Map();
   filters.addEventListener('click', (e) => {
     const b = e.target.closest?.('[data-filter]');
     if (!b) return;
@@ -128,14 +127,14 @@ export function mount(root, { rail = false } = {}) {
         (r) => {
           if (r.day || r.opened) return h('div', { class: r.day ? 'day' : 'sep' });
           const ev = createEvent(r, () => ctx);
-          items.set(r.id, ev);
+          ev.el.ev = ev;
           ev.el.fresh = !r.seeded; // only an event that happened while the page was open slides in
           return ev.el;
         },
         (el, r) => {
           if (r.day) return setText(el, r.day);
           if (r.opened) return setText(el, `page opened ${hm(model.openedAt)}`);
-          const ev = items.get(r.id);
+          const ev = el.ev;
           setText(ev.time, `${r.seeded ? '≈' : ''}${hm(r.at)}`);
           setData(ev.dot, 'tone', eventTone(r));
           el.classList.toggle('new', !r.seeded && r.type === 'failed');
@@ -149,8 +148,6 @@ export function mount(root, { rail = false } = {}) {
         animate ? { exit: c.fx.exit, enter: (el) => el.fresh && c.fx.enter(el) } : null,
       );
       filterChanged = false;
-      const ids = new Set(rows.map((r) => r.id));
-      for (const id of [...items.keys()]) if (!ids.has(id)) items.delete(id);
     },
   };
   return api;

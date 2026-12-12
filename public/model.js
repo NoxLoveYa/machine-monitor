@@ -256,7 +256,8 @@ export function createFeed() {
   const seed = (next, m) => {
     const events = seedMachine(next, m).filter((e) => !(FINISHED.has(e.type) && reported.has(e.jobKey)));
     for (const e of events) if (FINISHED.has(e.type)) reported.add(e.jobKey);
-    return events;
+    // A machine removed and added again seeds the same jobs again: the poll time keeps the ids unique.
+    return events.map((e) => ({ ...e, id: `${next.generatedAt}:${e.id}` }));
   };
 
   function jobEvents(next, m, rec) {
