@@ -7,6 +7,8 @@ export const ENTRY_NAME = /^[a-z0-9][a-z0-9_@.-]{0,63}$/;
 // The longest `worktree` template or value.
 export const WORKTREE_MAX = 80;
 
+export const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+
 // The optional `projectId` and `worktree` of a project pattern ({ match, label, projectId?, worktree? }); throws a TypeError naming `what`.
 export function checkProjectFields(p, what) {
   if (p.projectId !== undefined && !(typeof p.projectId === 'string' && ID.test(p.projectId))) {

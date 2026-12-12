@@ -33,7 +33,7 @@ per project keeps estimates apart; annotations reach jobs by `project` label; ss
 
 | Field | Meaning |
 |---|---|
-| `version` | `2`. Absent: v1 (section 3). Other values: error. |
+| `version` | `2`. Absent or `1`: v1 (section 3). Other values: error. |
 | `port`, `sshPath`, `collectorPaths` | As v1. |
 | `defaults.collectors` | Entries every machine starts from. Default `["health", "processes"]` (as v1). |
 | `defaults.roots` | `{ windows?, macos?, linux? }`: folder holding project checkouts, per OS. |
@@ -46,7 +46,7 @@ per project keeps estimates apart; annotations reach jobs by `project` label; ss
 |---|---|
 | `id` | Machine id rule (`^[a-z0-9][a-z0-9_-]{0,31}$`), unique. |
 | `name` | Display name, ≤ 40 chars (default: id). |
-| `folder` | Folder of the main checkout, `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`. Worktrees are `folder` + suffix. |
+| `folder` | Folder of the main checkout, `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`. Worktrees are `folder` + suffix. Two projects without `match` may not share a folder (error). |
 | `worktree` | Optional suffix pattern with a `wt` group: `"-wt-(?<wt>[\\w-]+)"`. |
 | `label` | Worktree label template (default `"{wt\|main}"`). |
 | `match` | Optional: replaces the derived pattern (2.2). |
@@ -152,10 +152,13 @@ Order: defaults, preset entries, then the machine's new entries; an override kee
   `intervalMs`, `enabled`, `project` replace.
 - The same name twice in one list: error.
 - Preset entries are named `<collector>@<project>` (`progress-log@app`), so a machine can override or disable them.
+  An own entry with the name of a preset entry that was not made (no root, preset set to `false` on the machine, project
+  excluded) is dropped with a warning: `a: entry "progress-log@app" overrides nothing: no root for project app`.
+- An own entry bound (`project`) to a project the machine excludes (`projects: { app: false }`) is kept, with a warning.
 
 ### 2.5 Presets (`src/presets.mjs`)
 
-| Preset | Options | Adds |
+| Preset | Allowed options (any other key is an error, reported with the preset's own checks) | Adds |
 |---|---|---|
 | `rust-cargo` | `targetDir` (default `"target"`) | `processes.targetDirs += <glob>/<targetDir>` |
 | `step-log` | `log` (required), `jobMatch`, `step`, `stepDone`, `total`, `activeMinutes` | entry `progress-log@<id>` with `path: <glob>/<log>`, `project: { match, label, projectId, worktree }`, the other options, and `project` binding |
@@ -203,7 +206,7 @@ quoting stays in the collector scripts. User-defined presets are out of scope.
 
 ## 3. v1 compatibility and `migrate`
 
-**Loading.** No `version`: v1 rules exactly (a listed `collectors` replaces `[health, processes]`; `machines` non-empty).
+**Loading.** No `version` (or `"version": 1`; `migrate` treats `1` like absent): v1 rules exactly (a listed `collectors` replaces `[health, processes]`; `machines` non-empty).
 `projects` and `defaults` in a v1 file are ignored with a warning ("needs \"version\": 2"). The additive shorthands
 (string `ssh`, inferred `transport`, local `os`) work in both, so `add` writes the same entry into either.
 

@@ -5,6 +5,10 @@ export const OSES = ['windows', 'macos', 'linux'];
 
 export const sepOf = (os) => (os === 'windows' ? '\\' : '/');
 
+// The checkout's folder name: a plain token, so the glob holds exactly the one `*` the project adds.
+const FOLDER = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+export const folderProblem = (value) => (typeof value === 'string' && FOLDER.test(value) ? null : "the checkout's folder name (letters, digits, . _ -; no path, no *)");
+
 // A root holds the project checkouts. Absolute (`X:\`, `\\server\share`, `/...`) or `~`-prefixed: over ssh a relative path would
 // resolve against the home folder, which nobody means. No wildcard: the glob must hold exactly the one `*` the project adds.
 export function rootProblem(value) {

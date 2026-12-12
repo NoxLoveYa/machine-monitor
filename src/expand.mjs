@@ -11,14 +11,15 @@
 // `errors` lists every problem with its source ("projects[0].presets.step-log.log: ..."), `warnings` what was left out.
 
 import { compile } from './template.mjs';
-import { ID, ENTRY_NAME, WORKTREE_MAX } from './ids.mjs';
-import { OSES, rootProblem } from './projectpaths.mjs';
-import { PRESETS, applyPreset, checkPreset, presetNames } from './presets.mjs';
+import { ID, ENTRY_NAME, WORKTREE_MAX, isObj } from './ids.mjs';
+import { OSES, rootProblem, folderProblem } from './projectpaths.mjs';
+import { PRESETS, applyPreset, checkPreset, isPreset, presetEntryNames, presetNames } from './presets.mjs';
+import { detectOs } from './hostos.mjs';
 
-const FOLDER = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const DEFAULT_COLLECTORS = ['health', 'processes'];
-const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const escapeRegExp = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+// A root of `os` in a `{ windows?, macos?, linux? }` object; own keys only ("constructor" is no OS).
+const rootOf = (roots, os) => (isObj(roots) && Object.hasOwn(roots, os) ? roots[os] : undefined);
 
 // "[user@]host" -> { host, user? }, split at the last "@" (a user name may hold one); transport and os are inferred when absent.
 // `strict` (version 2): a transport that contradicts the ssh fields is an error. Version 1 files keep loading as they always did.
@@ -73,6 +74,7 @@ function readProjects(list, errors) {
     return [];
   }
   const seen = new Set();
+  const folders = new Map();
   return list.map((p, i) => {
     const at = `projects[${i}]`;
     if (!isObj(p)) {
@@ -83,8 +85,15 @@ function readProjects(list, errors) {
     if (typeof p.id !== 'string' || !ID.test(p.id)) errors.push(`${at}.id: use lowercase letters, digits, "-" or "_" (max 32)`);
     else if (seen.has(p.id)) errors.push(`${at}.id: "${p.id}" is used twice`);
     else seen.add(p.id);
-    const folderOk = typeof p.folder === 'string' && FOLDER.test(p.folder);
-    if (!folderOk) errors.push(`${at}.folder: the checkout's folder name (letters, digits, . _ -; no path, no *)`);
+    const folderBad = folderProblem(p.folder);
+    const folderOk = !folderBad;
+    if (folderBad) errors.push(`${at}.folder: ${folderBad}`);
+    else if (p.match === undefined) {
+      // two projects on one folder and no own `match` would claim the same processes
+      const other = folders.get(p.folder.toLowerCase());
+      if (other) errors.push(`${at}.folder: "${p.folder}" is also the folder of ${other} (give one of them a "match")`);
+      else folders.set(p.folder.toLowerCase(), typeof p.id === 'string' && p.id ? `project "${p.id}"` : at);
+    }
     if (p.name !== undefined && (typeof p.name !== 'string' || !p.name)) errors.push(`${at}.name: a non-empty text`);
     if (p.label !== undefined && !(typeof p.label === 'string' && p.label && p.label.length <= WORKTREE_MAX)) errors.push(`${at}.label: a template of at most ${WORKTREE_MAX} characters`);
     let match = p.match;
@@ -184,7 +193,7 @@ function readMachineProjects(m, where, projectIds, errors) {
       else {
         ov.presets = {};
         for (const [name, options] of Object.entries(v.presets || {})) {
-          if (!PRESETS[name]) errors.push(`${at}.presets.${name}: unknown preset (known: ${presetNames().join(', ')})`);
+          if (!isPreset(name)) errors.push(`${at}.presets.${name}: unknown preset (known: ${presetNames().join(', ')})`);
           else if (options !== false && !isObj(options)) errors.push(`${at}.presets.${name}: use false or an object of options`);
           else ov.presets[name] = options;
         }
@@ -216,17 +225,26 @@ function expandMachine(raw, i, ctx) {
   const patterns = [];
   const dirs = [];
   const applied = [];
+  // Entries a preset would have made but did not (name -> why), so an override of one is reported instead of becoming a new entry.
+  const missing = new Map();
+  const knownOs = OSES.includes(os); // an unknown OS is reported by the machine's own validation; no project is applied to it
   for (const p of projects) {
-    if (p.broken) continue;
+    if (p.broken || !knownOs) continue;
     const ov = mp.get(p.id);
-    if (ov === false) continue;
+    if (ov === false) {
+      for (const name of Object.keys(p.presets)) for (const n of presetEntryNames(name, p)) missing.set(n, `project ${p.id} is excluded on this machine`);
+      continue;
+    }
     applied.push(p.id);
-    const root = ov?.root ?? (typeof m.root === 'string' && !rootProblem(m.root) ? m.root : undefined) ?? p.roots?.[os] ?? defaults.roots?.[os];
+    const root = ov?.root ?? (typeof m.root === 'string' && !rootProblem(m.root) ? m.root : undefined) ?? rootOf(p.roots, os) ?? rootOf(defaults.roots, os);
     patterns.push({ match: p.match, label: p.label, projectId: p.id, worktree: p.label });
     let skippedForRoot = false;
     for (const name of new Set([...Object.keys(p.presets), ...Object.keys(ov?.presets || {})])) {
       const override = ov?.presets?.[name];
-      if (override === false) continue;
+      if (override === false) {
+        for (const n of presetEntryNames(name, p)) missing.set(n, `preset ${name} is off for project ${p.id} on this machine`);
+        continue;
+      }
       let options = p.presets[name];
       if (override !== undefined) {
         options = { ...(options || {}), ...override };
@@ -234,6 +252,7 @@ function expandMachine(raw, i, ctx) {
       }
       if (PRESETS[name].needsRoot && !root) {
         skippedForRoot = true;
+        for (const n of presetEntryNames(name, p)) missing.set(n, `no root for project ${p.id}`);
         continue;
       }
       const made = applyPreset(name, p, os, root, options);
@@ -253,7 +272,10 @@ function expandMachine(raw, i, ctx) {
   const byName = new Map(entries.map((e) => [e.name, e]));
   for (const e of readEntries(m.collectors === undefined ? [] : m.collectors, `${where}.collectors`, projectIds, errors)) {
     const known = byName.get(e.name);
-    if (!known) {
+    if (!known && missing.has(e.name)) {
+      warnings.push(`${m.id}: entry "${e.name}" overrides nothing: ${missing.get(e.name)}`);
+    } else if (!known) {
+      if (e.project !== undefined && mp.get(e.project) === false) warnings.push(`${m.id}: entry "${e.name}" is bound to project ${e.project}, which is excluded on this machine`);
       const added = { ...e, origin: 'own' };
       entries.push(added);
       byName.set(e.name, added);
@@ -262,6 +284,7 @@ function expandMachine(raw, i, ctx) {
     } else {
       if (e.options !== undefined) known.options = mergeOptions(known.options, e.options);
       for (const key of ['intervalMs', 'enabled', 'project']) if (e[key] !== undefined) known[key] = e[key];
+      if (e.project !== undefined && mp.get(e.project) === false) warnings.push(`${m.id}: entry "${e.name}" is bound to project ${e.project}, which is excluded on this machine`);
       known.origin = 'own';
     }
   }
@@ -296,7 +319,7 @@ function expandMachine(raw, i, ctx) {
   return { ...rest, projects: applied, collectors: kept, skipped };
 }
 
-export function expand(raw, registry, hostOs = 'linux') {
+export function expand(raw, registry, hostOs = detectOs()) {
   const errors = [];
   const warnings = [];
   if (raw.defaults !== undefined && !isObj(raw.defaults)) errors.push('defaults: must be an object');

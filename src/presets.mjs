@@ -3,12 +3,12 @@
 //
 //   check(options)            -> [{ key, message }]
 //   apply(project, os, root, options) -> { processes?: { targetDirs }, entries?: [{ name, id, project, options }] }
+//   entryNames(project)       -> names of the entries apply() makes (so a machine's override of a missing one can be told)
 // `project` is { id, folder, match, label }; `root` is the machine's folder for the project checkouts.
 
 import { compile } from './template.mjs';
+import { isObj } from './ids.mjs';
 import { projectGlob, joinRelative, relativeProblem } from './projectpaths.mjs';
-
-const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 
 const problem = (key, message) => ({ key, message });
 
@@ -36,6 +36,7 @@ export const PRESETS = {
   'rust-cargo': {
     needsRoot: true,
     keys: ['targetDir'],
+    entryNames: () => [],
     check(options) {
       const found = [];
       relativeOption(options, 'targetDir', found);
@@ -49,6 +50,7 @@ export const PRESETS = {
   'step-log': {
     needsRoot: true,
     keys: ['log', 'jobMatch', 'step', 'stepDone', 'total', 'activeMinutes'],
+    entryNames: (project) => [`progress-log@${project.id}`],
     check(options) {
       const found = [];
       relativeOption(options, 'log', found, { required: true });
@@ -64,22 +66,27 @@ export const PRESETS = {
         project: { match: project.match, label: project.label, projectId: project.id, worktree: project.label },
       };
       for (const key of ['jobMatch', 'step', 'stepDone', 'total', 'activeMinutes']) if (options[key] !== undefined) entryOptions[key] = options[key];
-      return { entries: [{ name: `progress-log@${project.id}`, id: 'progress-log', project: project.id, options: entryOptions }] };
+      return { entries: [{ name: PRESETS['step-log'].entryNames(project)[0], id: 'progress-log', project: project.id, options: entryOptions }] };
     },
   },
 };
 
 export const presetNames = () => Object.keys(PRESETS);
+// Own keys only: a config key such as "toString" or "__proto__" is no preset.
+export const isPreset = (name) => Object.hasOwn(PRESETS, name);
 
 // -> [{ key, message }]; key '' is the options object itself.
 export function checkPreset(name, options) {
+  if (!isPreset(name)) return [problem('', `unknown preset (known: ${presetNames().join(', ')})`)];
   const preset = PRESETS[name];
-  if (!preset) return [problem('', `unknown preset (known: ${presetNames().join(', ')})`)];
   if (!isObj(options)) return [problem('', 'must be an object')];
-  const found = Object.keys(options).filter((k) => !preset.keys.includes(k)).map((k) => problem(k, `unknown option (known: ${preset.keys.join(', ')})`));
-  return found.length ? found : preset.check(options);
+  const unknown = Object.keys(options).filter((k) => !preset.keys.includes(k)).map((k) => problem(k, `unknown option (known: ${preset.keys.join(', ')})`));
+  const known = Object.fromEntries(Object.entries(options).filter(([k]) => preset.keys.includes(k)));
+  return [...unknown, ...preset.check(known)];
 }
 
 export function applyPreset(name, project, os, root, options) {
   return PRESETS[name].apply(project, os, root, options);
 }
+
+export const presetEntryNames = (name, project) => PRESETS[name].entryNames(project);

@@ -3,7 +3,8 @@
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { ID } from './ids.mjs';
+import { ID, isObj } from './ids.mjs';
+import { detectOs } from './hostos.mjs';
 import { expand, resolveMachine } from './expand.mjs';
 
 export const DEFAULT_PORT = 8787;
@@ -21,10 +22,6 @@ export function expandHome(p, home = os.homedir()) {
   if (typeof p !== 'string') return p;
   if (p === '~') return home;
   return /^~[\\/]/.test(p) ? path.join(home, p.slice(2)) : p;
-}
-
-export function detectOs(platform = process.platform) {
-  return platform === 'win32' ? 'windows' : platform === 'darwin' ? 'macos' : 'linux';
 }
 
 // Version 2: the machine starts from defaults.collectors (health, processes) and adds top.
@@ -73,7 +70,6 @@ export class ConfigError extends Error {
 
 export const HOST = /^[A-Za-z0-9_][A-Za-z0-9._:-]{0,252}$/;
 export const USER = /^[A-Za-z0-9_][A-Za-z0-9._ @\\-]{0,63}$/;
-const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 
 // v2: `m.collectors` is the expanded list of entries ({ name, id, options?, intervalMs?, project? }); v1: the list as written.
 function validateMachine(m, i, registry, errors, seen, v2 = false) {
@@ -103,7 +99,8 @@ function validateMachine(m, i, registry, errors, seen, v2 = false) {
   if (!Number.isFinite(out.timeoutMs) || out.timeoutMs < 1000 || out.timeoutMs > 60000) errors.push(`${at}.timeoutMs: between 1000 and 60000`);
   if (m.transport === 'ssh') {
     const s = m.ssh;
-    if (!isObj(s)) errors.push(`${at}.ssh: required for ssh machines ({ host, user, identityFile, port })`);
+    if (typeof s === 'string') { /* a malformed "[user@]host": resolveMachine already said so */ }
+    else if (!isObj(s)) errors.push(`${at}.ssh: required for ssh machines ({ host, user, identityFile, port })`);
     else {
       if (typeof s.host !== 'string' || !HOST.test(s.host)) errors.push(`${at}.ssh.host: a host name or address (letters, digits, . : _ -)`);
       if (s.user !== undefined && (typeof s.user !== 'string' || !USER.test(s.user))) errors.push(`${at}.ssh.user: letters, digits, . _ - @ space and \\ only`);
@@ -116,7 +113,8 @@ function validateMachine(m, i, registry, errors, seen, v2 = false) {
     out.projects = m.projects;
     out.skipped = m.skipped;
   }
-  const list = m.collectors === undefined ? [{ id: 'health' }, { id: 'processes' }] : m.collectors;
+  // v1 only: in v2 expand() always hands over the finished list.
+  const list = m.collectors === undefined && !v2 ? [{ id: 'health' }, { id: 'processes' }] : m.collectors;
   out.collectors = [];
   if (!Array.isArray(list)) errors.push(`${at}.collectors: must be a list`);
   else {
@@ -135,7 +133,7 @@ function validateMachine(m, i, registry, errors, seen, v2 = false) {
         return errors.push(`${cat}${v2 ? ', ' : '.'}intervalMs: a whole number of at least ${lim.minInterval} (ms) for ${m.transport} machines`);
       }
       const every = entry.intervalMs ?? found.mod.intervalMs ?? 0;
-      if (entry.enabled === false) return;
+      if (!v2 && entry.enabled === false) return; // v1 only: expand() already dropped the disabled entries of v2
       out.collectors.push(v2
         ? { name: entry.name, id: entry.id, ...(entry.project ? { project: entry.project } : {}), options, intervalMs: Math.max(0, every) }
         : { id: entry.id, options, intervalMs: Math.max(0, every) });
@@ -150,7 +148,7 @@ function validateMachine(m, i, registry, errors, seen, v2 = false) {
 export function validateConfig(raw, registry, { hostOs = detectOs() } = {}) {
   const errors = [];
   if (!isObj(raw)) throw new ConfigError(['the config must be a JSON object']);
-  if (raw.version !== undefined && raw.version !== 2) errors.push('version: use 2, or leave it out for a version 1 file');
+  if (raw.version !== undefined && raw.version !== 1 && raw.version !== 2) errors.push('version: use 2, or leave it out (or write 1) for a version 1 file');
   const v2 = raw.version === 2;
   const config = { version: v2 ? 2 : 1, port: raw.port ?? DEFAULT_PORT, collectorPaths: [], machines: [], projects: [], warnings: [] };
   if (!(Number.isInteger(config.port) && config.port >= 0 && config.port < 65536)) errors.push('port: 0-65535');
@@ -170,11 +168,18 @@ export function validateConfig(raw, registry, { hostOs = detectOs() } = {}) {
   if (v2) {
     if (raw.machines !== undefined && !Array.isArray(raw.machines)) errors.push('machines: must be a list');
     else {
-      const x = expand(raw, registry, hostOs);
-      errors.push(...x.errors);
-      config.warnings.push(...x.warnings);
-      config.projects = x.projects;
-      x.machines.forEach((m, i) => add(validateMachine(m, i, registry, errors, seen, true)));
+      let x;
+      try {
+        x = expand(raw, registry, hostOs);
+      } catch (err) {
+        errors.push(`the config cannot be expanded: ${err.message}`);
+      }
+      if (x) {
+        errors.push(...x.errors);
+        config.warnings.push(...x.warnings);
+        config.projects = x.projects;
+        x.machines.forEach((m, i) => add(validateMachine(m, i, registry, errors, seen, true)));
+      }
     }
   } else {
     for (const key of ['projects', 'defaults']) if (raw[key] !== undefined) config.warnings.push(`"${key}" is ignored: it needs "version": 2`);

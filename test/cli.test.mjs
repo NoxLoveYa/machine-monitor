@@ -4,7 +4,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, exist
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { reportCheck, main } from '../src/cli.mjs';
-import { detectOs } from '../src/config.mjs';
+import { detectOs } from '../src/hostos.mjs';
 
 const machine = (id, status, error = null) => ({ id, status, error, collectorErrors: {}, jobs: [], queues: [], notes: [] });
 

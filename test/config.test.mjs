@@ -164,9 +164,12 @@ test('the shipped version 2 example loads: projects, expanded collectors, no war
 });
 
 test('"version": a file without it is version 1, 2 turns on the new rules, anything else is an error', () => {
-  for (const bad of [3, 1, '2', null, 2.5]) assert.match(errorsOf({ version: bad, machines: [machine()] }), /version: use 2/, String(bad));
+  for (const bad of [3, 0, '2', '1', null, 2.5]) assert.match(errorsOf({ version: bad, machines: [machine()] }), /version: use 2/, String(bad));
   assert.equal(validateConfig({ version: 2, machines: [machine()] }, registry).version, 2);
   assert.equal(validateConfig({ machines: [machine()] }, registry).version, 1);
+  // an explicit 1 is the same file as one without "version": v1 rules, projects ignored with the warning
+  const one = validateConfig({ version: 1, projects: [{ id: 'app', folder: 'app' }], machines: [machine({ collectors: ['health'] })] }, registry);
+  assert.deepEqual([one.version, one.machines[0].collectors.map((e) => e.id), one.warnings], [1, ['health'], ['"projects" is ignored: it needs "version": 2']]);
 });
 
 test('version 1 ignores projects and defaults with a warning that names the missing version', () => {
@@ -186,6 +189,10 @@ test('shorthand (both versions): string ssh, inferred transport, local os', () =
     assert.deepEqual(bare.collectors.map((e) => e.id), ['health', 'processes']);
   }
   assert.match(errorsOf({ machines: [{ id: 'a', os: 'linux', ssh: '@host' }] }), /machines\[0\]\.ssh: use "\[user@\]host"/);
+  for (const version of [undefined, 2]) {
+    const errors = (() => { try { validateConfig({ version, machines: [{ id: 'a', os: 'linux', ssh: '@mac' }] }, registry); } catch (err) { return err.errors; } })();
+    assert.equal(errors.filter((e) => /ssh/.test(e)).length, 1, `a bad ssh string is reported once (version ${version}): ${errors}`);
+  }
   assert.match(errorsOf({ machines: [{ id: 'a', os: 'linux', ssh: 'alice@-oProxyCommand=x' }] }), /ssh\.host/);
   assert.match(errorsOf({ machines: [{ id: 'a', ssh: 'alice@mac' }] }), /machines\[0\]\.os/, 'an ssh machine must say its os');
   assert.match(errorsOf({ machines: [{ id: 'a', os: 'linux', transport: 'ssh' }] }), /machines\[0\]\.ssh: required/);

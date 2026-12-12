@@ -4,6 +4,9 @@ import { readFileSync } from 'node:fs';
 import { expand, resolveMachine } from '../src/expand.mjs';
 import { checkPreset, presetNames } from '../src/presets.mjs';
 import { loadCollectors } from '../src/collectors.mjs';
+import { validateConfig, ConfigError } from '../src/config.mjs';
+import { detectOs } from '../src/hostos.mjs';
+import { helpers } from '../src/quote.mjs';
 
 const { registry } = await loadCollectors();
 const example = JSON.parse(readFileSync(new URL('../examples/config.example.json', import.meta.url), 'utf8'));
@@ -250,4 +253,100 @@ test('shorthand: "[user@]host" splits at the last "@"; transport and os are infe
   assert.match(at({ id: 'a', transport: 'local', ssh: 'mac' }, true).errors[0], /transport: "local" contradicts/);
   assert.deepEqual(at({ id: 'a', transport: 'local', ssh: 'mac' }, false).errors, []);
   assert.equal(at({ id: 'a', ssh: 'mac' }).machine.os, undefined, 'an ssh machine must say its os');
+});
+
+test('prototype names are no preset, no OS and no root: an error or nothing, never a TypeError', () => {
+  for (const name of ['toString', 'constructor', 'hasOwnProperty']) {
+    assert.match(problems(doc({ projects: [project({ presets: { [name]: {} } })] })), new RegExp(`projects\\[0\\]\\.presets\\.${name}: unknown preset`), name);
+    assert.match(problems(withMachine({ projects: { app: { presets: { [name]: {} } } } })), new RegExp(`presets\\.${name}: unknown preset`), name);
+    assert.deepEqual(checkPreset(name, {}).map((p) => p.message.replace(/ \(known.*/, '')), ['unknown preset']);
+  }
+  // JSON.parse makes "__proto__" an own key, which Object.entries lists
+  const proto = JSON.parse('{ "id": "app", "folder": "app", "presets": { "__proto__": {} } }');
+  assert.match(problems(doc({ projects: [proto] })), /projects\[0\]\.presets\.__proto__: unknown preset/);
+  const onMachine = JSON.parse('{ "id": "box", "os": "linux", "projects": { "app": { "presets": { "__proto__": {} } } } }');
+  assert.match(problems(doc({ machines: [onMachine] })), /presets\.__proto__: unknown preset/);
+  // an OS called "constructor" must not find Object.prototype.constructor as a root
+  const odd = doc({ defaults: { roots: { linux: '/work' } }, machines: [{ id: 'box', os: 'constructor', ssh: 'alice@mac' }] });
+  assert.doesNotThrow(() => expand(odd, registry, 'linux'));
+  assert.deepEqual(byId(expand(odd, registry, 'linux'), 'box').projects, [], 'no project is applied to an unknown OS');
+  const oddProject = doc({ projects: [project({ roots: {} })], machines: [{ id: 'box', os: 'constructor', ssh: 'alice@mac' }] });
+  assert.doesNotThrow(() => expand(oddProject, registry, 'linux'));
+  assert.throws(() => validateConfig(odd, registry, { hostOs: 'linux' }), (err) => err instanceof ConfigError && /machines\[0\]\.os: must be/.test(err.message));
+});
+
+test('validateConfig turns anything expand throws into a ConfigError', () => {
+  const broken = { get() { throw new TypeError('boom'); } };
+  assert.throws(() => validateConfig(doc(), broken, { hostOs: 'linux' }), (err) => err instanceof ConfigError && /cannot be expanded: boom/.test(err.message));
+});
+
+test('an own entry that overrides a preset entry which was not made is dropped with a warning', () => {
+  const stepLog = project({ presets: { 'step-log': { log: 'checks.log' } } });
+  const override = { id: 'progress-log', name: 'progress-log@app', intervalMs: 9000 };
+  const run = (machine, extra) => expand(withMachine({ collectors: [override], ...machine }, { projects: [stepLog], ...extra }), registry, 'linux');
+  const cases = [
+    [{}, { defaults: {} }, 'no root for project app'],
+    [{ projects: { app: { presets: { 'step-log': false } } } }, {}, 'preset step-log is off for project app on this machine'],
+    [{ projects: { app: false } }, {}, 'project app is excluded on this machine'],
+  ];
+  for (const [machine, extra, why] of cases) {
+    const r = run(machine, extra);
+    assert.deepEqual(r.errors, [], why);
+    assert.equal(entry(byId(r, 'box'), 'progress-log@app'), undefined, why);
+    assert.ok(r.warnings.includes(`box: entry "progress-log@app" overrides nothing: ${why}`), `${why}: ${r.warnings}`);
+  }
+  // with a root the same override merges into the preset entry and warns about nothing
+  const ok = run({}, {});
+  assert.deepEqual([ok.errors, ok.warnings.filter((w) => /overrides nothing/.test(w)), entry(byId(ok, 'box'), 'progress-log@app').intervalMs], [[], [], 9000]);
+});
+
+test('an own entry bound to a project the machine excludes warns', () => {
+  const r = expand(withMachine({ projects: { app: false }, collectors: [{ id: 'top', project: 'app' }] }), registry, 'linux');
+  assert.deepEqual(r.errors, []);
+  assert.deepEqual(r.warnings, ['box: entry "top" is bound to project app, which is excluded on this machine']);
+  assert.equal(entry(byId(r, 'box'), 'top').project, 'app', 'the entry itself is kept');
+  assert.deepEqual(expand(withMachine({ collectors: [{ id: 'top', project: 'app' }] }), registry, 'linux').warnings, []);
+});
+
+test('two projects on one folder need an own match; the error names the other project', () => {
+  const clash = doc({ projects: [project(), project({ id: 'other', presets: {} })] });
+  assert.match(problems(clash), /projects\[1\]\.folder: "app" is also the folder of project "app" \(give one of them a "match"\)/);
+  assert.match(problems(doc({ projects: [project(), project({ id: 'other', folder: 'APP', presets: {} })] })), /projects\[1\]\.folder: "APP" is also the folder of project "app"/, 'folders compare without case');
+  assert.equal(problems(doc({ projects: [project(), project({ id: 'other', match: 'x-other', presets: {} })] })), '', 'an own match tells them apart');
+});
+
+test('expand defaults its host OS to the local one, like validateConfig', () => {
+  const raw = doc({ machines: [{ id: 'here' }] });
+  assert.equal(byId(expand(raw, registry), 'here').os, detectOs());
+  assert.equal(validateConfig(raw, registry).machines[0].os, detectOs());
+});
+
+test('a preset with an unknown key still reports its own problems', () => {
+  const found = checkPreset('step-log', { nope: 1 });
+  assert.deepEqual(found.map((p) => p.key), ['nope', 'log']);
+  assert.match(found[1].message, /required/);
+});
+
+test('hostile root and log reach the scripts only quoted, on linux and windows', () => {
+  const root = "/w/a'b $(id) `x`";
+  const log = "t/x';id;'.log";
+  for (const os of ['linux', 'windows']) {
+    const raw = { version: 2, defaults: { roots: { [os]: root } }, projects: [{ id: 'app', folder: 'app', presets: { 'rust-cargo': {}, 'step-log': { log } } }], machines: [{ id: 'a', os, ssh: 'alice@mac' }] };
+    const r = expand(raw, registry, 'linux');
+    assert.deepEqual(r.errors, [], os);
+    const scripts = byIdScripts(r, os);
+    assert.equal(scripts.length, 2, os);
+    const [q, rootQ, logQ] = os === 'linux' ? ["'\\''", "a'\\''b $(id) `x`", "x'\\'';id;'\\''"] : ["''", "a''b $(id) `x`", "x'';id;''"];
+    for (const s of scripts) {
+      assert.ok(s.includes(rootQ), `${os}: root quoted (${q})`);
+      assert.ok(!s.includes("a'b"), `${os}: root never raw`);
+    }
+    assert.ok(scripts[1].includes(logQ), `${os}: log quoted`);
+    assert.ok(!scripts[1].includes("x';id;'"), `${os}: log never raw`);
+  }
+});
+
+const byIdScripts = (result, os) => ['processes', 'progress-log'].map((id) => {
+  const e = byId(result, 'a').collectors.find((c) => c.id === id);
+  return registry.get(id).mod.script(os, e.options, helpers);
 });

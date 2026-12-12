@@ -1,13 +1,13 @@
 // The commands that edit or show the machines of the config file: add, remove, list, expand. They work on the raw JSON, change
 // only what the command asks for, validate the whole result, and write only when it is valid (src/configfile.mjs).
 
-import { ID } from './ids.mjs';
+import { ID, isObj } from './ids.mjs';
 import { rootProblem, OSES } from './projectpaths.mjs';
-import { HOST, USER, ConfigError, collectorPathsOf, detectOs, validateConfig } from './config.mjs';
+import { detectOs } from './hostos.mjs';
+import { HOST, USER, ConfigError, collectorPathsOf, validateConfig } from './config.mjs';
 import { loadCollectors } from './collectors.mjs';
 import { ConfigFileError, UsageError, readRaw, writeConfig } from './configfile.mjs';
 
-const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 
 // Step 7 replaces this with the ssh OS probe (src/probe.mjs). It receives { ssh: { host, user?, port?, identityFile? }, os } where os
 // is what --os asked for ("auto" when absent), and returns the detected OS or throws (exit 3 for a failed probe, 1 for a mismatch).
