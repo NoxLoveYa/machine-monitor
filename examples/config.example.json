@@ -1,62 +1,47 @@
 {
+  "version": 2,
   "port": 8787,
+  "defaults": {
+    "collectors": ["health", "gpu", "processes", { "id": "top", "options": { "count": 3 } }],
+    "roots": { "windows": "C:\\work", "macos": "~/work", "linux": "~/work" }
+  },
+  "projects": [
+    {
+      "id": "app",
+      "name": "App",
+      "folder": "app",
+      "worktree": "-wt-(?<wt>[\\w-]+)",
+      "presets": {
+        "rust-cargo": { "targetDir": "target/dev" },
+        "step-log": { "log": "target/dev/checks.log", "jobMatch": "checks\\.(ps1|sh)", "step": "^=== ", "stepDone": "^(PASS|FAIL):" }
+      }
+    }
+  ],
   "machines": [
     {
-      "id": "workstation",
-      "name": "Workstation",
-      "transport": "local",
+      "id": "desktop",
+      "name": "Desktop",
       "os": "windows",
+      "root": "D:\\work",
       "collectors": [
-        { "id": "health" },
-        { "id": "gpu" },
-        {
-          "id": "processes",
-          "options": {
-            "projectPatterns": [{ "match": "work[\\\\/](?<project>[^\\\\/]+)", "label": "{project}" }],
-            "targetDirs": ["C:\\work\\*\\target"]
-          }
-        },
-        {
-          "id": "progress-log",
-          "options": {
-            "path": "C:\\work\\*\\target\\checks.log",
-            "project": { "match": "work[\\\\/](?<project>[^\\\\/]+)", "label": "{project}" },
-            "jobMatch": "checks\\.ps1",
-            "step": "^=== ",
-            "stepDone": "^(PASS|FAIL):"
-          }
-        },
-        { "id": "ghidra", "options": { "projectsDir": "C:\\work\\ghidra\\projects", "keepFinishedHours": 24 } },
-        {
-          "id": "openchamber-heavy",
-          "options": { "node": "C:\\Apps\\OpenChamber\\Server.exe", "script": "C:\\Apps\\OpenChamber\\heavy.cjs" }
-        }
+        { "id": "ghidra", "project": "app", "options": { "projectsDir": "D:\\ghidra\\projects", "keepFinishedHours": 24 } },
+        { "id": "openchamber-heavy", "options": { "node": "C:\\Apps\\OpenChamber\\Server.exe", "script": "C:\\Apps\\OpenChamber\\heavy.cjs" } }
       ]
+    },
+    {
+      "id": "mac",
+      "name": "Mac mini",
+      "os": "macos",
+      "ssh": "alice@mac",
+      "collectors": [{ "id": "ghidra", "project": "app", "options": { "projectsDir": "~/ghidra/projects" } }]
     },
     {
       "id": "laptop",
       "name": "Laptop",
-      "transport": "ssh",
       "os": "windows",
       "ssh": { "host": "laptop.example", "user": "alice", "identityFile": "~/.ssh/monitor_key" },
-      "collectors": [
-        { "id": "health" },
-        { "id": "processes" },
-        { "id": "flag-file", "options": { "path": "C:\\work\\busy", "label": "Busy flag", "presentText": "busy", "absentText": "free" } },
-        { "id": "top", "options": { "count": 3 } }
-      ]
-    },
-    {
-      "id": "mac-mini",
-      "name": "Mac mini",
-      "transport": "ssh",
-      "os": "macos",
-      "ssh": { "host": "mac.example", "user": "alice", "identityFile": "~/.ssh/monitor_key" },
-      "collectors": [
-        { "id": "health" },
-        { "id": "processes" },
-        { "id": "ghidra", "options": { "projectsDir": "~/ghidra/projects" } }
-      ]
+      "projects": { "app": { "presets": { "step-log": false } } },
+      "collectors": [{ "id": "flag-file", "name": "busy", "options": { "path": "C:\\work\\busy", "label": "Busy flag" } }]
     }
   ]
 }

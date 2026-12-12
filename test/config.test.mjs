@@ -130,8 +130,111 @@ test('reading: a missing file and bad JSON give readable errors; a BOM is accept
   }
 });
 
-test('the shipped example config is valid and its project pattern compiles', () => {
-  const raw = JSON.parse(readFileSync(new URL('../examples/config.example.json', import.meta.url), 'utf8'));
-  const c = validateConfig(raw, registry);
+const example = (name) => JSON.parse(readFileSync(new URL(`../examples/${name}`, import.meta.url), 'utf8'));
+
+test('the shipped version 1 example config is valid and its project pattern compiles', () => {
+  const c = validateConfig(example('config.v1.example.json'), registry);
   assert.deepEqual(c.machines.map((m) => m.id), ['workstation', 'laptop', 'mac-mini']);
+});
+
+test('a version 1 file normalises as before: same machine and entry fields, version 1, no projects, no warnings', () => {
+  const c = validateConfig(example('config.v1.example.json'), registry);
+  assert.deepEqual([c.version, c.projects, c.warnings, c.port, c.collectorPaths], [1, [], [], 8787, []]);
+  const [workstation, laptop] = c.machines;
+  assert.deepEqual(Object.keys(workstation), ['id', 'name', 'transport', 'os', 'paused', 'intervalMs', 'timeoutMs', 'collectors']);
+  assert.deepEqual(workstation.collectors.map((e) => Object.keys(e)), Array(5).fill(['id', 'options', 'intervalMs']));
+  assert.deepEqual(workstation.collectors.map((e) => [e.id, e.intervalMs]), [['health', 0], ['processes', 0], ['progress-log', 4000], ['ghidra', workstation.collectors[3].intervalMs], ['openchamber-heavy', workstation.collectors[4].intervalMs]]);
+  assert.deepEqual(workstation.collectors[1].options.targetDirs, ['C:\\work\\*\\target'], 'options are passed on untouched');
+  assert.deepEqual(laptop.ssh, { host: 'laptop.example', user: 'alice', identityFile: path.join(os.homedir(), '.ssh', 'monitor_key'), port: undefined });
+  assert.deepEqual(laptop.collectors.map((e) => e.id), ['health', 'processes', 'flag-file', 'top']);
+});
+
+test('the shipped version 2 example loads: projects, expanded collectors, no warnings', () => {
+  const c = validateConfig(example('config.example.json'), registry, { hostOs: 'windows' });
+  assert.deepEqual([c.version, c.warnings], [2, []]);
+  assert.deepEqual(c.projects, [{ id: 'app', name: 'App', machines: ['desktop', 'mac', 'laptop'] }]);
+  assert.deepEqual(c.machines.map((m) => [m.id, m.transport, m.os]), [['desktop', 'local', 'windows'], ['mac', 'ssh', 'macos'], ['laptop', 'ssh', 'windows']]);
+  const desktop = c.machines[0];
+  assert.deepEqual(desktop.collectors.map((e) => e.name), ['health', 'processes', 'top', 'progress-log@app', 'ghidra', 'openchamber-heavy']);
+  assert.deepEqual(desktop.collectors.find((e) => e.name === 'progress-log@app'), { name: 'progress-log@app', id: 'progress-log', project: 'app', options: desktop.collectors[3].options, intervalMs: 4000 });
+  assert.equal(desktop.collectors.find((e) => e.id === 'ghidra').project, 'app');
+  assert.deepEqual(desktop.projects, ['app']);
+  assert.deepEqual(c.machines[2].collectors.map((e) => e.name), ['health', 'processes', 'top', 'busy']);
+  assert.equal(c.machines[1].ssh.host, 'mac');
+});
+
+test('"version": a file without it is version 1, 2 turns on the new rules, anything else is an error', () => {
+  for (const bad of [3, 0, '2', '1', null, 2.5]) assert.match(errorsOf({ version: bad, machines: [machine()] }), /version must be the number 1 or 2/, String(bad));
+  assert.equal(validateConfig({ version: 2, machines: [machine()] }, registry).version, 2);
+  assert.equal(validateConfig({ machines: [machine()] }, registry).version, 1);
+  // an explicit 1 is the same file as one without "version": v1 rules, projects ignored with the warning
+  const one = validateConfig({ version: 1, projects: [{ id: 'app', folder: 'app' }], machines: [machine({ collectors: ['health'] })] }, registry);
+  assert.deepEqual([one.version, one.machines[0].collectors.map((e) => e.id), one.warnings], [1, ['health'], ['"projects" is ignored: it needs "version": 2']]);
+});
+
+test('version 1 ignores projects and defaults with a warning that names the missing version', () => {
+  const c = validateConfig({ projects: [{ id: 'app', folder: 'app' }], defaults: { roots: {} }, machines: [machine({ collectors: ['health'] })] }, registry);
+  assert.deepEqual(c.warnings, ['"projects" is ignored: it needs "version": 2', '"defaults" is ignored: it needs "version": 2']);
+  assert.deepEqual(c.projects, []);
+  assert.deepEqual(c.machines[0].collectors.map((e) => e.id), ['health'], 'a listed collectors still replaces [health, processes] in version 1');
+});
+
+test('shorthand (both versions): string ssh, inferred transport, local os', () => {
+  for (const version of [undefined, 2]) {
+    const c = validateConfig({ version, machines: [{ id: 'mac', os: 'macos', ssh: 'alice@mac' }, { id: 'here' }, { id: 'bare', os: 'linux', ssh: 'host.example' }] }, registry, { hostOs: 'macos' });
+    const [mac, here, bare] = c.machines;
+    assert.deepEqual([mac.transport, mac.ssh], ['ssh', { host: 'mac', user: 'alice', identityFile: undefined, port: undefined }], String(version));
+    assert.deepEqual([here.transport, here.os, here.intervalMs], ['local', 'macos', 3000]);
+    assert.deepEqual([bare.transport, bare.ssh.user], ['ssh', undefined]);
+    assert.deepEqual(bare.collectors.map((e) => e.id), ['health', 'processes']);
+  }
+  assert.match(errorsOf({ machines: [{ id: 'a', os: 'linux', ssh: '@host' }] }), /machines\[0\]\.ssh: use "\[user@\]host"/);
+  for (const version of [undefined, 2]) {
+    const errors = (() => { try { validateConfig({ version, machines: [{ id: 'a', os: 'linux', ssh: '@mac' }] }, registry); } catch (err) { return err.errors; } })();
+    assert.equal(errors.filter((e) => /ssh/.test(e)).length, 1, `a bad ssh string is reported once (version ${version}): ${errors}`);
+  }
+  assert.match(errorsOf({ machines: [{ id: 'a', os: 'linux', ssh: 'alice@-oProxyCommand=x' }] }), /ssh\.host/);
+  assert.match(errorsOf({ machines: [{ id: 'a', ssh: 'alice@mac' }] }), /machines\[0\]\.os/, 'an ssh machine must say its os');
+  assert.match(errorsOf({ machines: [{ id: 'a', os: 'linux', transport: 'ssh' }] }), /machines\[0\]\.ssh: required/);
+});
+
+test('a transport that contradicts the ssh fields is an error in version 2; version 1 keeps loading such a file', () => {
+  const m = { id: 'a', os: 'linux', transport: 'local', ssh: 'alice@mac' };
+  assert.match(errorsOf({ version: 2, machines: [m] }), /machines\[0\]\.transport: "local" contradicts the ssh field/);
+  assert.equal(errorsOf({ machines: [m] }), '');
+});
+
+test('machines: a non-empty list in version 1, any list (also empty or missing) in version 2', () => {
+  assert.match(errorsOf({ machines: [] }), /machines: a non-empty list/);
+  assert.match(errorsOf({}), /machines: a non-empty list/);
+  assert.deepEqual(validateConfig({ version: 2, machines: [] }, registry).machines, []);
+  assert.deepEqual(validateConfig({ version: 2 }, registry).machines, []);
+  assert.match(errorsOf({ version: 2, machines: 'x' }), /machines: must be a list/);
+});
+
+test('version 2 errors name their source: project, machine and entry', () => {
+  const raw = (step) => ({ version: 2, defaults: { roots: { linux: '/work' } }, projects: [{ id: 'app', folder: 'app', presets: { 'step-log': { log: 'c.log', step } } }], machines: [{ id: 'a', os: 'linux' }, { id: 'b', os: 'linux', collectors: [{ id: 'top', options: { count: 99 } }] }] });
+  assert.equal(errorsOf(raw('^=== ')).includes('top'), true, 'b: count 99');
+  assert.match(errorsOf(raw('^=== ')), /machines\[1\] \(b\), entry "top", options: count must be/);
+  assert.match(errorsOf(raw('^\\d')), /machines\[0\] \(a\), entry "progress-log@app", options: .*\[0-9\]/);
+  assert.match(errorsOf({ version: 2, projects: [{ id: 'app', folder: 'a*' }], machines: [] }), /projects\[0\]\.folder/);
+  assert.match(errorsOf({ version: 2, machines: [{ id: 'a', os: 'linux', collectors: ['nope'] }] }), /machines\[0\] \(a\), entry "nope": unknown collector "nope"/);
+  assert.match(errorsOf({ version: 2, machines: [{ id: 'a', os: 'linux', collectors: [{ id: 'health', intervalMs: 10 }] }] }), /entry "health", intervalMs: a whole number of at least 1000/);
+  assert.match(errorsOf({ version: 2, machines: [{ id: 'a', os: 'linux' }, { id: 'a', os: 'linux' }] }), /"a" is used twice/);
+  assert.match(errorsOf({ version: 2, machines: [5] }), /machines\[0\]: must be an object/);
+});
+
+test('version 2: a machine\'s own entry the OS cannot run is an error; a default entry it cannot run is skipped', () => {
+  const only = new Map([...registry, ['winonly', { mod: { id: 'winonly', os: ['windows'], parse: () => ({}) } }]]);
+  const skipped = validateConfig({ version: 2, defaults: { collectors: ['health', 'winonly'] }, machines: [{ id: 'a', os: 'linux' }] }, only);
+  assert.deepEqual([skipped.machines[0].collectors.map((e) => e.id), skipped.machines[0].skipped], [['health'], ['winonly']]);
+  assert.throws(() => validateConfig({ version: 2, machines: [{ id: 'a', os: 'linux', collectors: ['winonly'] }] }, only), /does not support linux/);
+});
+
+test('the starter config is version 2 and loads: defaults plus top', () => {
+  const starter = starterConfig('linux');
+  assert.equal(starter.version, 2);
+  const c = validateConfig(starter, registry);
+  assert.deepEqual(c.machines[0].collectors.map((e) => e.name), ['health', 'processes', 'top']);
+  assert.equal(c.machines[0].collectors[2].options.count, 3);
 });

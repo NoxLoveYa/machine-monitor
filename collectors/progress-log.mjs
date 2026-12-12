@@ -7,8 +7,9 @@
 // Options:
 //   path        (required) the log file; `*` matches within a folder or file name, so one entry covers every worktree:
 //               "E:\\work\\app*\\target\\dev\\checks.log". `~` is the home folder.
-//   project     { match, label }: a pattern for the file's path (named groups) and the project label made from it, the same
-//               shape as the `processes` option `projectPatterns`. Default: the folder above a `target` folder in the path
+//   project     { match, label, projectId?, worktree? }: a pattern for the file's path (named groups) and the project label made from
+//               it, the same shape as the `processes` option `projectPatterns`. With `projectId` the annotation only reaches jobs
+//               of that project (same `projectId` and same label). Default: the folder above a `target` folder in the path
 //               (`E:\\work\\app\\target\\dev\\checks.log` -> `app`), else the name of the file's folder. With `*` in `path` every
 //               matching file should get its own project label: of the files that share one, only the newest is shown.
 //   jobMatch    a pattern for the job's "label detail" text: only matching jobs get the progress (default: every running
@@ -24,6 +25,7 @@
 // only counted (one grep), not read for steps and tail.
 
 import { compile, test, fill } from '../src/template.mjs';
+import { checkProjectFields } from '../src/ids.mjs';
 
 export const id = 'progress-log';
 export const title = 'Step progress from logs';
@@ -69,6 +71,7 @@ export function validate(options) {
     if (options.project) {
       compile(options.project.match, 'project.match');
       if (typeof options.project.label !== 'string') errors.push('project.label is required');
+      checkProjectFields(options.project, 'project');
     }
   } catch (err) {
     errors.push(err.message);
@@ -180,6 +183,7 @@ export function parse(stdout, options, ctx) {
   const stepRe = compile(options.step || '^=== ', 'step');
   const totalRe = compile(options.total, 'total');
   const projects = (options.project ? [options.project] : DEFAULT_PROJECTS).map((p) => ({ re: compile(p.match, 'project.match'), label: p.label }));
+  const projectId = options.project?.projectId;
   const activeSec = (options.activeMinutes ?? 60) * 60;
   const projectOf = (path) => {
     for (const p of projects) {
@@ -216,6 +220,7 @@ export function parse(stdout, options, ctx) {
     const done = f.doneCount ?? Math.max(0, f.count - 1);
     annotations.push({
       project: f.project,
+      projectId,
       jobMatch: options.jobMatch,
       ageSec: f.ageSec,
       progress: {

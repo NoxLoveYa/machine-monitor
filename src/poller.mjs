@@ -8,15 +8,31 @@ import { run as defaultRun } from './runner.mjs';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// JSON with sorted keys: equal machines give equal text however their keys were ordered.
+function stableJson(v) {
+  if (Array.isArray(v)) return `[${v.map(stableJson).join(',')}]`;
+  if (v && typeof v === 'object') return `{${Object.keys(v).sort().filter((k) => v[k] !== undefined).map((k) => `${JSON.stringify(k)}:${stableJson(v[k])}`).join(',')}}`;
+  return JSON.stringify(v) ?? 'null';
+}
+
 export class Poller {
   // machines: validated config machines. registry: collector registry. runner(machine, script) -> Promise<{ok, stdout, error}>.
   constructor(machines, registry, { runner = defaultRun, now = Date.now, sleep: wait = sleep } = {}) {
+    this.registry = registry;
     this.runner = runner;
     this.now = now;
     this.sleep = wait;
     this.stopped = false;
-    this.machines = machines.map((m) => ({
+    this.started = false;
+    this.machines = machines.map((m) => this.makeState(m));
+  }
+
+  makeState(m) {
+    return {
       cfg: m,
+      fingerprint: stableJson(m),
+      stopped: false, // set when the machine is removed or replaced by apply(): its loop ends and an in-flight poll is dropped
+      abort: new AbortController(), // aborted with `stopped`: the runner kills the poll process of this state
       status: m.paused ? 'paused' : 'connecting',
       error: null,
       updatedAt: null,
@@ -24,21 +40,62 @@ export class Poller {
       collectorErrors: {},
       memory: {},
       // `key` is the section id: the same collector may appear twice on a machine (two flag files), so the id alone is not unique.
-      collectors: m.collectors.map((c, i) => ({ ...c, key: `${c.id}.${i}`, mod: registry.get(c.id).mod, lastRun: 0, result: null, memory: {} })),
+      collectors: m.collectors.map((c, i) => ({ ...c, key: `${c.id}.${i}`, mod: this.registry.get(c.id).mod, lastRun: 0, result: null, memory: {} })),
       view: { health: {}, jobs: [], queues: [], notes: [] },
-    }));
+    };
   }
 
   start() {
+    this.started = true;
     for (const m of this.machines) if (!m.cfg.paused) this.loop(m);
   }
 
   stop() {
     this.stopped = true;
+    for (const m of this.machines) m.abort.abort();
+  }
+
+  // Ends a state: its loop stops and the poll in flight is killed and dropped.
+  retire(m) {
+    m.stopped = true;
+    m.abort.abort();
+  }
+
+  // Applies a new machine list without a restart, diffing by machine id (see docs/design-config-v2.md section 5):
+  // same: untouched; changed: new state and loop, memory of equal entries carried over; removed: stopped; added: started.
+  // Every new state is built first, then the list is swapped and the old states are aborted, and only then do the new loops start.
+  apply(next) {
+    const before = new Map(this.machines.map((m) => [m.cfg.id, m]));
+    const kept = new Set();
+    const started = [];
+    const machines = next.map((cfg) => {
+      const old = before.get(cfg.id);
+      const fresh = this.makeState(cfg);
+      if (old && old.fingerprint === fresh.fingerprint) {
+        kept.add(old);
+        return old;
+      }
+      if (old) {
+        fresh.memory = old.memory;
+        fresh.view = old.view;
+        fresh.updatedAt = old.updatedAt;
+        // An entry keeps its memory (cargo and step estimates) when name, collector and options are all equal.
+        const spare = [...old.collectors];
+        for (const c of fresh.collectors) {
+          const i = spare.findIndex((o) => o.id === c.id && (o.name ?? o.id) === (c.name ?? c.id) && stableJson(o.options) === stableJson(c.options));
+          if (i >= 0) c.memory = spare.splice(i, 1)[0].memory;
+        }
+      }
+      started.push(fresh);
+      return fresh;
+    });
+    this.machines = machines;
+    for (const old of before.values()) if (!kept.has(old)) this.retire(old);
+    if (this.started && !this.stopped) for (const m of started) if (!m.cfg.paused) this.loop(m);
   }
 
   async loop(m) {
-    while (!this.stopped) {
+    while (!this.stopped && !m.stopped) {
       const started = this.now();
       try {
         await this.pollOnce(m);
@@ -82,10 +139,11 @@ export class Poller {
     if (sections.length) {
       let res;
       try {
-        res = await this.runner(m.cfg, combine(os, sections, nonce));
+        res = await this.runner(m.cfg, combine(os, sections, nonce), { signal: m.abort.signal });
       } catch (err) {
         res = { ok: false, stdout: '', error: String(err?.message || err) };
       }
+      if (m.stopped || this.stopped) return; // removed or replaced while the poll ran: the result is dropped
       out = splitSections(res.stdout || '', nonce);
       if (res.ok === false) partial = (res.error || 'the poll failed').slice(0, 160);
       if (!Object.keys(out).length) {
@@ -112,7 +170,10 @@ export class Poller {
       }
       try {
         const r = await c.mod.parse(s ? s.text : '', c.options, { os, machine: m.cfg.id, memory: c.memory, shared, now: finished });
-        c.result = { data: normalizeResult(r, m.cfg.id) };
+        const data = normalizeResult(r, m.cfg.id);
+        // An entry bound to a project gives its jobs that project; a projectId the collector set is never overwritten.
+        if (c.project && data.jobs) data.jobs = data.jobs.map((j) => (j.projectId ? j : { ...j, projectId: c.project }));
+        c.result = { data };
       } catch (err) {
         c.result = { error: String(err.message || err).slice(0, 160) };
       }
@@ -137,6 +198,8 @@ export class Poller {
       name: m.cfg.name,
       os: m.cfg.os,
       transport: m.cfg.transport,
+      paused: m.cfg.paused === true,
+      projects: m.cfg.projects || [],
       status: m.status,
       error: m.error,
       updatedAt: m.updatedAt,
