@@ -38,48 +38,55 @@ Get-ChildItem -LiteralPath $d -Filter '*.ghidra.log' | Sort-Object LastWriteTime
 $name = $_.Name -replace '\\.ghidra\\.log$', ''
 $age = [int]($now - $_.LastWriteTime).TotalSeconds
 "##project$([char]9)$name$([char]9)$age"
-Get-Content -LiteralPath $_.FullName -Tail 30
+Get-Content -LiteralPath $_.FullName -Tail 30 | ForEach-Object { ">$_" }
 $pl = Join-Path $d "$name.progress.log"
-if (Test-Path -LiteralPath $pl) { '##progress'; Get-Content -LiteralPath $pl -Tail 1 }
+if (Test-Path -LiteralPath $pl) { '##progress'; Get-Content -LiteralPath $pl -Tail 1 | ForEach-Object { ">$_" } }
 }
 `;
   }
   const mtime = osName === 'macos' ? 'stat -f %m' : 'stat -c %Y';
+  // Content lines of the logs carry a ">" prefix: a log line that looks like "##project" or "##progress" is then plain data.
+  // A log that disappears between ls and stat is skipped.
   return `
 d=${dir}
 now=$(date +%s)
 ls -t "$d"/*.ghidra.log 2>/dev/null | head -n 4 | while IFS= read -r f; do
 name=$(basename "$f" .ghidra.log)
-mt=$(${mtime} "$f")
+mt=$(${mtime} "$f" 2>/dev/null)
+[ -n "$mt" ] || continue
 printf '##project\\t%s\\t%s\\n' "$name" $((now - mt))
-tail -n 30 "$f"
-if [ -f "$d/$name.progress.log" ]; then echo '##progress'; tail -n 1 "$d/$name.progress.log"; fi
+tail -n 30 "$f" 2>/dev/null | sed 's/^/>/'
+if [ -f "$d/$name.progress.log" ]; then echo '##progress'; tail -n 1 "$d/$name.progress.log" 2>/dev/null | sed 's/^/>/'; fi
 done
 `;
 }
 
-// Splits the script output into [{ name, ageSec, lines, progress }]
+// Splits the script output into [{ name, ageSec, lines, progress }]. Only lines without the ">" prefix are markers.
 export function parseProjects(text) {
   const projects = [];
   let cur = null;
   let inProgress = false;
   for (const raw of String(text).split('\n')) {
     const line = raw.replace(/\r$/, '');
+    if (line.startsWith('>')) {
+      const data = line.slice(1);
+      if (cur && data.trim()) {
+        if (inProgress) cur.progress = data.trim();
+        else cur.lines.push(data);
+      }
+      continue;
+    }
     const m = /^##project\t(.+)\t(-?\d+)$/.exec(line);
     if (m) {
       cur = { name: m[1], ageSec: Math.max(0, Number(m[2])), lines: [], progress: '' };
       projects.push(cur);
       inProgress = false;
     } else if (line === '##progress') inProgress = true;
-    else if (cur && line.trim()) {
-      if (inProgress) cur.progress = line.trim();
-      else cur.lines.push(line);
-    }
   }
   return projects;
 }
 
-// "2026-12-12 07:59:36 INFO  (TLSDirectory) TLS callbacks at 140053558" -> { analyzer, message }
+// "2026-01-02 03:04:05 INFO  (ExampleAnalyzer) Found 12 items at 00401000" -> { analyzer, message }
 export function lastInfo(lines) {
   for (let i = lines.length - 1; i >= 0; i--) {
     const m = /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d (?:INFO|WARN|ERROR)\s+\((\w+)\)\s+(.*?)\s*$/.exec(lines[i]);

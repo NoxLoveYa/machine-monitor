@@ -32,6 +32,7 @@ node bin/machine-monitor.mjs          # starts the page and opens it
 | `--lan` | Listen on all interfaces; every request needs the token printed at start. |
 | `--no-browser` | Do not open the page. |
 | `--demo` | Serve three invented machines (no config needed). |
+| `leakcheck [--history]` | Scan the repository files (with `--history`: every stored file version and commit too) for private values, see [Development](#development). Exit code 1 on a hit. Run it before you publish. |
 
 ## Config
 
@@ -60,29 +61,31 @@ The config is a JSON file **outside the repository**. It is data only; it is nev
 | Field | Meaning |
 |---|---|
 | `port` | Web port (default 8787). |
+| `sshPath` | Path of the `ssh` program (optional). Default: on Windows the built-in OpenSSH (`System32\OpenSSH\ssh.exe`, else `ssh` from `PATH`); elsewhere `ssh` from `PATH`. |
 | `collectorPaths` | Folders with extra collector modules (`*.mjs`). `~` is your home folder. |
 | `machines[].id` | Short name: lowercase letters, digits, `-`, `_`. Unique. |
 | `machines[].name` | Shown in the card (default: the id). |
 | `machines[].transport` | `local` (this machine) or `ssh`. |
 | `machines[].os` | `windows`, `macos` or `linux`: decides the shell (PowerShell or sh) and which collectors apply. |
-| `machines[].ssh` | `host`, `user` (optional), `identityFile` (optional), `port` (optional). Needs key login: ssh runs in batch mode and never asks for a password. |
-| `machines[].intervalMs` | Poll interval. Default 3000 (local) or 5000 (ssh). The minimum is 1000 (local) and **5000 (ssh)**. |
+| `machines[].ssh` | `host`, `user` (optional), `identityFile` (optional), `port` (optional). Needs key login: ssh runs in batch mode and never asks for a password. The host must already be in your `known_hosts`: run `ssh <user>@<host>` once by hand and accept its key (see [Security notes](#security-notes)). |
+| `machines[].intervalMs` | Poll interval. Default 3000 (local), **5000 for a local Windows machine** (every poll starts PowerShell, about half a second of CPU: at 3 s that is roughly 15 % of a core) and 5000 (ssh). The minimum is 1000 (local) and **5000 (ssh)**. |
 | `machines[].timeoutMs` | Hard timeout of one poll (default 10000 local, 8000 ssh). The process is killed after that. |
 | `machines[].paused` | `true`: not polled, shown as "Paused". |
-| `machines[].collectors` | List of `"id"` or `{ "id", "options", "intervalMs", "enabled" }`. Default: `health` and `processes`. |
+| `machines[].collectors` | List of `"id"` or `{ "id", "options", "intervalMs", "enabled" }`. Default: `health` and `processes`. A collector may be listed twice (two `flag-file` entries with different paths). A per-entry `intervalMs` is a whole number of at least the machine's minimum. |
 
 ### Polling
 
 Every poll of a machine is **one** call: the scripts of all enabled collectors are combined into one command
 (sections with random markers), run once, and each collector parses its own section. Over SSH that is one connection per
 poll. A machine that does not answer shows "Offline" with its last good data greyed out; it never delays the others.
+A poll that hits its timeout but still returned some data shows "Degraded" with the timeout as the reason, not a plain "Online". When ssh cannot connect, the card shows ssh's own message ("Connection timed out", "Permission denied", "host key not trusted").
 A collector can also ask to run less often (the heavy-queue and Ghidra collectors run at most every 4 s).
 
 ### Built-in collectors
 
 | Collector | OS | Reads | Options |
 |---|---|---|---|
-| `health` | all | CPU load, memory, disks, power source, battery, power mode, sleep prevention | `disks`: drives (Windows, e.g. `"C:"`) or folders (macOS/Linux) to show |
+| `health` | all | CPU load, memory, disks, power source, battery, power mode, sleep prevention. macOS CPU is the second sample of `top -l 2` (the first is not a reading of the last second), which adds about 1 s to each poll of a Mac | `disks`: drives (Windows, e.g. `"C:"`) or folders (macOS/Linux) to show |
 | `processes` | all | Build and test processes as job rows: one row per process tree (cargo → rustc → linker …) with child count, CPU, memory, elapsed time, project, and the script that started it | `rules`, `projectPatterns`, `viaPatterns`, `ignoreChildren`, `groupChildren` |
 | `top` | all | The top N processes by CPU | `count` (3), `exclude`, `minCpu` |
 | `ghidra` | all | Headless Ghidra analyses: running ones with the latest log line (the current analyzer), recently finished ones | `projectsDir` (required), `recentMinutes`, `processMatch` |
@@ -107,6 +110,13 @@ command line; all case-insensitive regular expressions). The first matching rule
 default list, so copy the defaults you still want. A project pattern turns a path into the project column, for example
 `"match": "work[\\\\/](?<project>[^\\\\/]+)"`.
 
+**Patterns run inside the monitor, so a bad one can freeze it (ReDoS).** A regular expression such as `(a+)+$` takes
+exponential time on some inputs, and the config's patterns run on every process of every poll. The monitor refuses a
+pattern that repeats a group which itself repeats (`(a+)+`, `(\w+\s?)*`, `(a+){2,}`) when the config is loaded. That check is
+best effort: it does not see overlapping alternations such as `(a|a)+`. Keep patterns simple and anchored, and only put
+patterns you wrote yourself in the config. Per rule the patterns are tried name first, then path, then the command line,
+and the rest is skipped at the first miss.
+
 ## Collectors (plug-ins)
 
 A collector is one `.mjs` file that exports `id`, `title`, `os`, `script(os, options, helpers)` and
@@ -116,11 +126,11 @@ minimal example and the rules for safe scripts are in [docs/collectors.md](docs/
 ## Security notes
 
 - **Read-only by design.** The built-in scripts only read. A collector is code you choose to load, so read third-party ones before you add them to `collectorPaths`.
-- **Loopback by default.** The server binds `127.0.0.1` and rejects requests whose `Host` header is not the loopback address (DNS-rebinding guard).
-- **`--lan` needs the token.** A random token is generated at every start and printed in the URL. Requests without it get `403`. Opening the URL once sets a `HttpOnly; SameSite=Strict` cookie. The traffic is plain HTTP: use it on a network you trust, or put it behind your own TLS proxy.
+- **Loopback by default, but not private on a shared machine.** The server binds `127.0.0.1` and rejects requests whose `Host` header is not the loopback address (DNS-rebinding guard). There is no login in this mode: **any other user account on the same computer can read `/api/state`** (machine names, process names, project names, paths in labels). On a shared or multi-user machine use a firewall rule, or do not run it there.
+- **`--lan` needs the token.** A random token is generated at every start. Requests without it get `403`. Opening the URL once sets a `HttpOnly; SameSite=Strict` cookie and redirects to the same address without the token. The traffic is plain HTTP: use it on a network you trust, or put it behind your own TLS proxy. **The token is printed on stdout and, unless you pass `--no-browser`, is on the command line of the program that opens the browser** (`rundll32`, `open` or `xdg-open`), where other local users can see it in the process list. Treat it as a password for the session: it changes at every start.
 - **GET only.** Other methods get `405`. The page is served with a strict Content-Security-Policy (no inline script, no remote content). Machine data is only ever set as text, never as HTML.
-- **No injection.** Config values and machine output never become shell syntax. Values that go into a script (paths, names) are validated and passed as single-quoted literals; the script itself is sent as base64 (`-EncodedCommand` or `base64 --decode`). Local processes are started without a shell. SSH gets the user and host as separate arguments; the host and user are checked against a strict pattern.
-- **SSH hardening.** Batch mode (no prompts), 3 s connect timeout, a hard kill after `timeoutMs`. The monitor never changes `known_hosts`: connect once by hand to trust a new host.
+- **No injection.** Config values and machine output never become shell syntax. Values that go into a script (paths, names) are validated and passed as single-quoted literals; the script itself is sent as base64 (`-EncodedCommand` or `base64 -d`). Local processes are started without a shell. SSH gets the user and host as separate arguments; the host and user are checked against a strict pattern. Windows helper programs (`powershell`, `taskkill`, `rundll32`, the built-in `ssh`) are started by their full System32 path, not found through `PATH` or the current folder.
+- **SSH hardening.** ssh runs with `-a -x -T` and `BatchMode=yes` (no prompts, no agent or X11 forwarding), `ClearAllForwardings=yes`, `PermitLocalCommand=no`, `ControlMaster=no` and `ControlPath=none` (so a `~/.ssh/config` cannot add tunnels, a local command or a shared master connection), `UpdateHostKeys=no` and `StrictHostKeyChecking=yes`, a 3 s connect timeout and a hard kill of the whole process tree after `timeoutMs`. **The monitor never writes `known_hosts`, and it refuses a host that is not in it.** Before the first poll of a new machine run `ssh <user>@<host>` once by hand (with the same key and port as the config), check the fingerprint and accept it. The card then shows "host key not trusted" until you do. Your `~/.ssh/config` is still read (host aliases, `ProxyJump`, `IdentityFile`), so keep it free of anything you would not want a read-only monitor to use.
 - **Secrets stay out of the repo.** Host names, users, key paths and project names belong in your config only. `.gitignore` covers `config.json`, logs and screenshots; `npm test` includes a leak scan (see below).
 
 ## Development
@@ -133,9 +143,16 @@ node bin/machine-monitor.mjs serve --demo
 Tests use invented values (`host.example`, `alice`, `C:\work\demo`). Real command output used as a fixture must be scrubbed.
 
 **Leak scan.** `test/leakcheck.test.mjs` scans every tracked and not-ignored file (names and content) for IPv4
-addresses, e-mail addresses and home-folder paths (the Windows and macOS user-profile roots), plus every word in an untracked `.leakcheck.local`
-(one case-insensitive word or phrase per line; `#` starts a comment). A failure prints file and line, never the word.
+addresses, e-mail addresses and home-folder paths (the Windows, macOS and Linux user-profile roots; only the invented names `alice`, `demo`
+and `a` are allowed), plus every word in an untracked `.leakcheck.local`
+(one case-insensitive word or phrase per line; `#` starts a comment). The text chunks of PNG files (`tEXt`, `zTXt`, `iTXt`, `eXIf`)
+are scanned too; what a screenshot shows is not, so look at it yourself. A failure prints file and line, never the word.
 Keep your own private names there so they can never be committed by accident.
+
+`node bin/machine-monitor.mjs leakcheck --history` runs the same scan over **every file version and commit message in the git
+history** (a value that was committed and deleted again is still published with the history), and reports a commit author or
+committer e-mail address that is not a GitHub `noreply` address. Run it before the first push; it is not part of `node --test`
+because history cannot be rewritten by a test.
 
 Layout:
 

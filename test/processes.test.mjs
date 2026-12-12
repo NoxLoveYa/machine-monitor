@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { parseProcs, addCpu, parseClock, buildTree, PROCS_ID } from '../src/procs.mjs';
 import * as processes from '../collectors/processes.mjs';
 import * as top from '../collectors/top.mjs';
+import { compile, hasNestedQuantifier } from '../src/template.mjs';
 
 const row = (...f) => f.join('\t');
 // pid, ppid, name, cpuSec, rss, elapsed, exe, cmd
@@ -26,7 +27,7 @@ test('windows snapshot parses to typed rows', () => {
 
 const UNIX = `  PID  PPID    RSS      TIME     ELAPSED ARGS
     1     0   1000   0:01.00 10-02:03:04 /sbin/init
-  500     1   2000   0:00.50       12:30 bash /home/demo/run.sh
+  500     1   2000   0:00.50       12:30 bash /home/alice/run.sh
   501   500 900000   3:20.25       12:20 /usr/bin/cargo build --release
   502   501 800000   2:00.00       12:00 rustc --crate-name demo --out-dir /work/demo/target/release/deps
   700     1  50000   0:00.10       00:05 [kworker/0:1]`;
@@ -112,6 +113,35 @@ test('custom rules and templates; a bad pattern is reported by validate()', () =
   assert.equal(jobs[0].label, 'bench 300');
   assert.equal(processes.validate({ rules: [{ name: '(' }] }).length, 1);
   assert.equal(processes.validate({ rules: 'x' }).length >= 1, true);
+});
+
+test('a pattern that repeats a repeated group (catastrophic backtracking) is refused; the defaults and normal patterns are not', () => {
+  for (const bad of ['(a+)+$', '(a*)*', '(\\w+\\s?)+x', '(?:a|b+)+', '((a+)b)*', '(a+){2,}', '(a+)+']) {
+    for (const key of ['name', 'path', 'cmd']) assert.match(processes.validate({ rules: [{ [key]: bad }] })[0] || '', /freeze the monitor/, `${key}: ${bad}`);
+  }
+  assert.throws(() => compile('(x+)*y', 'p'), /freeze the monitor/);
+  for (const ok of ['a+b+', '(a|b)c+', '(?:\\+\\S+\\s+)?x', '[(a+)+]', '\\(a+\\)+', '(?<project>[^\\\\/\\s"=]+)[\\\\/]target', '(ab){2}', 'a(b)?c+']) assert.doesNotThrow(() => compile(ok, 'p'), ok);
+  assert.deepEqual(processes.validate({}), []);
+  assert.equal(hasNestedQuantifier('(a+)+$'), true);
+  assert.equal(hasNestedQuantifier('^(?:foo|bar)\\d+$'), false);
+});
+
+test('a rule tries name, then path, then the command line, and stops at the first miss', () => {
+  const calls = [];
+  const spy = (label, hit) => ({ exec: () => (calls.push(label), hit ? [''] : null) });
+  const proc = { pid: 1, base: 'x', exe: '/a/x', cmd: 'x --long' };
+  const rule = (name, path, cmd) => [{ name: spy('name', name), path: spy('path', path), cmd: spy('cmd', cmd), kind: 'k', label: 'L' }];
+  assert.equal(processes.matchRule(rule(false, true, true), proc), null);
+  assert.deepEqual(calls.splice(0), ['name']);
+  assert.equal(processes.matchRule(rule(true, false, true), proc), null);
+  assert.deepEqual(calls.splice(0), ['name', 'path']);
+  assert.deepEqual(processes.matchRule(rule(true, true, true), proc), { kind: 'k', label: 'L' });
+  assert.deepEqual(calls.splice(0), ['name', 'path', 'cmd']);
+});
+
+test('the default ignore list has no duplicates once ".exe" is dropped', () => {
+  const names = processes.defaults.ignoreChildren.map((n) => n.toLowerCase().replace(/\.exe$/, ''));
+  assert.deepEqual(names, [...new Set(names)]);
 });
 
 test('top: the busiest processes by CPU, with exclusions and the idle process left out', () => {

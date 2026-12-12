@@ -1,14 +1,21 @@
 // Cleans what a collector's parse() returns, so a buggy collector cannot break the page or the API.
 
+import { createHash } from 'node:crypto';
+
 const TONES = new Set(['blue', 'green', 'orange', 'red', 'gray']);
 const str = (v, max = 200) => (v === undefined || v === null || v === '' ? undefined : String(v).slice(0, max));
 const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
 
-function job(j) {
+// A job without an id gets one from its content, so the page keeps the same row from poll to poll.
+const stableId = (machine, kind, label) => `job-${createHash('sha1').update([machine, kind, label].join('\0')).digest('hex').slice(0, 10)}`;
+
+function job(j, machine) {
+  const kind = str(j.kind, 20) || 'process';
+  const label = str(j.label) || 'job';
   return {
-    id: str(j.id, 80) || `job-${Math.random().toString(36).slice(2, 8)}`,
-    kind: str(j.kind, 20) || 'process',
-    label: str(j.label) || 'job',
+    id: str(j.id, 80) || stableId(machine, kind, label),
+    kind,
+    label,
     project: str(j.project, 80),
     detail: str(j.detail, 200),
     state: j.state === 'done' ? 'done' : 'running',
@@ -54,11 +61,22 @@ function health(h) {
   return out;
 }
 
-export function normalizeResult(r) {
+// Two jobs with the same id would share one row on the page: the later ones get a counter.
+function uniqueIds(jobs) {
+  const seen = new Map();
+  for (const j of jobs) {
+    const n = seen.get(j.id) || 0;
+    seen.set(j.id, n + 1);
+    if (n) j.id = `${j.id}-${n + 1}`;
+  }
+  return jobs;
+}
+
+export function normalizeResult(r, machine = '') {
   const out = {};
   if (!r || typeof r !== 'object') return out;
   if (r.health && typeof r.health === 'object') out.health = health(r.health);
-  if (Array.isArray(r.jobs)) out.jobs = r.jobs.slice(0, 100).map(job);
+  if (Array.isArray(r.jobs)) out.jobs = uniqueIds(r.jobs.slice(0, 100).map((j) => job(j, machine)));
   if (r.queue && typeof r.queue === 'object') out.queue = { title: str(r.queue.title, 60) || 'Queue', items: (Array.isArray(r.queue.items) ? r.queue.items : []).slice(0, 100).map(queueItem) };
   if (Array.isArray(r.notes)) out.notes = r.notes.slice(0, 30).map(note);
   return out;

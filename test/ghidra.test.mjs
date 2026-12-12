@@ -25,21 +25,33 @@ test('the latest INFO/WARN/ERROR log line names the analyzer; DEBUG lines are sk
   assert.equal(ghidra.lastInfo(['nothing']), null);
 });
 
+// The script prefixes every log line with ">": only lines without it are markers.
 const SECTION = `##project\tdemo-app\t30
-2026-01-02 03:04:01 INFO  (DWARFAnalyzer) Unable to find DWARF information, skipping DWARF analysis
-2026-01-02 03:04:03 DEBUG (PackedDatabase) Unpacking
+>2026-01-02 03:04:01 INFO  (DWARFAnalyzer) Unable to find DWARF information, skipping DWARF analysis
+>2026-01-02 03:04:03 DEBUG (PackedDatabase) Unpacking
 ##progress
-2026-01-02 03:04:05Z running 0.1 min, java 0.5 GB RAM
+>2026-01-02 03:04:05Z running 0.1 min, java 0.5 GB RAM
 ##project\told-tool\t600
-2026-01-02 02:00:01 INFO  (HeadlessAnalyzer) REPORT: Import succeeded
+>2026-01-02 02:00:01 INFO  (HeadlessAnalyzer) REPORT: Import succeeded
 ##progress
-2026-01-02 02:00:20Z done in 0.3 min: 12 functions, 340 instructions
+>2026-01-02 02:00:20Z done in 0.3 min: 12 functions, 340 instructions
 ##project\tstale-tool\t99999
-2026-01-01 01:00:01 INFO  (HeadlessAnalyzer) REPORT: Import succeeded
+>2026-01-01 01:00:01 INFO  (HeadlessAnalyzer) REPORT: Import succeeded
 ##project\tno-progress\t90
-2026-01-02 03:00:00 INFO  (HeadlessAnalyzer) REPORT: Import succeeded
+>2026-01-02 03:00:00 INFO  (HeadlessAnalyzer) REPORT: Import succeeded
 ##project\tcrashed\t60
-2026-01-02 03:00:00 INFO  (SomeAnalyzer) working`;
+>2026-01-02 03:00:00 INFO  (SomeAnalyzer) working`;
+
+test('log lines that look like markers are data, not new projects or a progress line', () => {
+  const text = ['##project\tgood\t10', '>##project\tfake\t5', '>##progress', '>2026-01-02 03:04:01 INFO  (HeadlessAnalyzer) REPORT: Import succeeded', '>', '##progress', '>2026-01-02 03:04:05Z done in 0.1 min: 1 functions, 2 instructions'].join('\n');
+  const p = ghidra.parseProjects(text);
+  assert.deepEqual(p.map((x) => x.name), ['good']);
+  assert.deepEqual(p[0].lines.slice(0, 2), ['##project\tfake\t5', '##progress'], 'kept as log lines, without the prefix');
+  assert.equal(p[0].lines.length, 3, 'the empty log line is dropped');
+  assert.equal(p[0].progress, '2026-01-02 03:04:05Z done in 0.1 min: 1 functions, 2 instructions');
+  // Unprefixed text that is not a marker (noise before the first project, an error message) is ignored.
+  assert.deepEqual(ghidra.parseProjects('tail: cannot open\n2026-01-02 INFO x\n'), []);
+});
 
 test('project sections split with their progress line', () => {
   const p = ghidra.parseProjects(SECTION.replace(/\n/g, '\r\n'));
@@ -89,6 +101,11 @@ test('scripts read only, quote the folder, and fit each OS', () => {
   assert.match(ghidra.script('macos', { projectsDir: '~/ghidra/projects' }, helpers), /d="\$HOME"'\/ghidra\/projects'/);
   assert.match(ghidra.script('macos', { projectsDir: '/p' }, helpers), /stat -f %m/);
   assert.match(ghidra.script('linux', { projectsDir: '/p' }, helpers), /stat -c %Y/);
+  // Every log line is prefixed; a log that vanishes between ls and stat is skipped instead of breaking the arithmetic.
+  assert.match(ps, /Get-Content -LiteralPath \$_\.FullName -Tail 30 \| ForEach-Object \{ ">\$_" \}/);
+  const sh = ghidra.script('linux', { projectsDir: '/p' }, helpers);
+  assert.match(sh, /tail -n 30 "\$f" 2>\/dev\/null \| sed 's\/\^\/>\/'/);
+  assert.match(sh, /mt=\$\(stat -c %Y "\$f" 2>\/dev\/null\)\n\[ -n "\$mt" \] \|\| continue\nprintf '##project/);
   for (const os of ghidra.os) assert.doesNotMatch(ghidra.script(os, { projectsDir: '/p' }, helpers), /\b(rm|Remove-Item|Set-Content|Out-File|mv|kill|Stop-Process)\b/);
   assert.equal(ghidra.validate({}).length, 1);
 });

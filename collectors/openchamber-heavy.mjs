@@ -12,6 +12,7 @@ export function validate(options) {
   const errors = [];
   if (typeof options.node !== 'string' || !options.node) errors.push('node is required (path of the executable)');
   if (typeof options.script !== 'string' || !options.script) errors.push('script is required (path of heavy.cjs)');
+  else if (!/\.c?js$/i.test(options.script)) errors.push('script must be a .cjs or .js file');
   return errors;
 }
 
@@ -19,9 +20,10 @@ export function script(osName, options, h) {
   const node = h.pathArg(osName, options.node);
   const file = h.pathArg(osName, options.script);
   if (osName === 'windows') {
+    // The variable is set for this call only: later sections of the same PowerShell process must not inherit it.
     return `
 $env:ELECTRON_RUN_AS_NODE = '1'
-& ${node} ${file} status 2>&1 | ForEach-Object { "$_" }
+try { & ${node} ${file} status 2>&1 | ForEach-Object { "$_" } } finally { Remove-Item Env:ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue }
 `;
   }
   return `ELECTRON_RUN_AS_NODE=1 ${node} ${file} status 2>&1`;

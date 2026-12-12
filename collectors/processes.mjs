@@ -28,7 +28,7 @@ export const defaults = {
   ],
   projectPatterns: [{ match: '(?<project>[^\\\\/\\s"=]+)[\\\\/]target[\\\\/]', label: '{project}' }],
   viaPatterns: ['(?<via>[\\w.-]+\\.(?:ps1|sh|cmd|bat))'],
-  ignoreChildren: ['conhost', 'cmd', 'conhost.exe'],
+  ignoreChildren: ['conhost', 'cmd'], // names are compared without ".exe"
 };
 
 const RUNNERS = /^(?:pwsh|powershell|bash|sh|zsh|cmd|node)$/;
@@ -64,14 +64,17 @@ export function script() {
   return '';
 }
 
-function matchRule(rules, p) {
+// Exported for tests. The patterns run cheapest first (name, then path, then the long command line) and stop at the first miss.
+export function matchRule(rules, p) {
   const exeName = p.exe ? p.exe.split(/[\\/]/).pop().replace(/\.[^.]+$/, '') : p.base;
   for (const r of rules) {
     if (!r.name && !r.path && !r.cmd) continue;
     const a = test(r.name, p.base);
+    if (!a.ok) continue;
     const b = test(r.path, p.exe);
+    if (!b.ok) continue;
     const c = test(r.cmd, p.cmd);
-    if (!(a.ok && b.ok && c.ok)) continue;
+    if (!c.ok) continue;
     const vars = { name: p.base, exe: exeName, pid: p.pid, ...a.groups, ...b.groups, ...c.groups };
     return { kind: r.kind, label: fill(r.label, vars) };
   }

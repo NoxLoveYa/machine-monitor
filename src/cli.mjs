@@ -3,19 +3,25 @@
 import { parseArgs } from 'node:util';
 import { spawn } from 'node:child_process';
 import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { defaultConfigPath, initConfig, readConfigFile, validateConfig, collectorPathsOf, ConfigError } from './config.mjs';
 import { loadCollectors } from './collectors.mjs';
 import { Poller } from './poller.mjs';
 import { createServer, newToken } from './server.mjs';
 import { demoState } from './demo.mjs';
+import { systemExecutable } from './executables.mjs';
+import { scan, scanHistory, formatHits } from './leakcheck.mjs';
 
 const HELP = `machine-monitor: a read-only live monitor for your machines
 
-Usage: machine-monitor [serve|init|check] [options]
+Usage: machine-monitor [serve|init|check|leakcheck] [options]
 
   serve      start the web page (default)
   init       write a starter config with only this machine (never overwrites)
   check      validate the config, load the collectors and poll every machine once
+  leakcheck  scan the repository files for private values (IP and e-mail addresses, home folders, your deny-list);
+             with --history also every file version and commit message in the git history. Exit code 1 on a hit.
 
 Options:
   --config <file>   config file (default: ${defaultConfigPath()})
@@ -23,11 +29,12 @@ Options:
   --lan             listen on all interfaces; every request then needs the token printed at start
   --no-browser      do not open the page
   --demo            serve with three invented machines (no config needed)
+  --history         with leakcheck: scan the whole git history too
   -h, --help        this text
 `;
 
 function openBrowser(url) {
-  const [file, args] = process.platform === 'win32' ? ['rundll32', ['url.dll,FileProtocolHandler', url]] : process.platform === 'darwin' ? ['open', [url]] : ['xdg-open', [url]];
+  const [file, args] = process.platform === 'win32' ? [systemExecutable('rundll32'), ['url.dll,FileProtocolHandler', url]] : process.platform === 'darwin' ? ['open', [url]] : ['xdg-open', [url]];
   try {
     const child = spawn(file, args, { stdio: 'ignore', detached: true, windowsHide: true });
     child.on('error', () => {});
@@ -83,6 +90,7 @@ async function serve(values) {
   if (lan) {
     for (const u of lanUrls(actual, token)) console.log(`  lan:  ${u}`);
     console.log('  Anyone with the token can read this page. Plain HTTP: use it on a network you trust.');
+    console.log('  The token is in the lines above and in the command line of the browser opener (use --no-browser to avoid that).');
   }
   console.log('  stop: Ctrl+C');
   if (!values['no-browser']) openBrowser(local);
@@ -111,13 +119,21 @@ async function check(values) {
   return bad ? 1 : 0;
 }
 
+// Scans the working tree (and with --history every stored version) of the repository the monitor runs from.
+function leakcheck(values) {
+  const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const hits = [...scan(root), ...(values.history ? scanHistory(root) : [])];
+  console.log(hits.length ? `private values found:\n${formatHits(hits)}` : `no private values found${values.history ? ' (files and git history)' : ''}`);
+  return hits.length ? 1 : 0;
+}
+
 export async function main(argv) {
   let parsed;
   try {
     parsed = parseArgs({
       args: argv,
       allowPositionals: true,
-      options: { config: { type: 'string' }, port: { type: 'string' }, lan: { type: 'boolean' }, 'no-browser': { type: 'boolean' }, demo: { type: 'boolean' }, help: { type: 'boolean', short: 'h' } },
+      options: { config: { type: 'string' }, port: { type: 'string' }, lan: { type: 'boolean' }, 'no-browser': { type: 'boolean' }, demo: { type: 'boolean' }, history: { type: 'boolean' }, help: { type: 'boolean', short: 'h' } },
     });
   } catch (err) {
     console.error(`${err.message}\n\n${HELP}`);
@@ -140,6 +156,7 @@ export async function main(argv) {
       return 0;
     }
     if (command === 'check') return await check(values);
+    if (command === 'leakcheck') return leakcheck(values);
     console.error(`unknown command "${command}"\n\n${HELP}`);
     return 2;
   } catch (err) {

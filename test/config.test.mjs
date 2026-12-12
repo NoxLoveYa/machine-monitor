@@ -22,8 +22,8 @@ const errorsOf = (raw) => {
 test('default config path: APPDATA on Windows, XDG_CONFIG_HOME or ~/.config elsewhere', () => {
   assert.equal(defaultConfigPath({ APPDATA: 'C:\\Roaming' }, 'win32', 'C:\\home'), 'C:\\Roaming\\machine-monitor\\config.json');
   assert.equal(defaultConfigPath({}, 'win32', 'C:\\home'), 'C:\\home\\AppData\\Roaming\\machine-monitor\\config.json');
-  assert.equal(defaultConfigPath({ XDG_CONFIG_HOME: '/xdg' }, 'linux', '/home/a'), '/xdg/machine-monitor/config.json');
-  assert.equal(defaultConfigPath({}, 'darwin', '/home/a'), '/home/a/.config/machine-monitor/config.json');
+  assert.equal(defaultConfigPath({ XDG_CONFIG_HOME: '/xdg' }, 'linux', '/home/alice'), '/xdg/machine-monitor/config.json');
+  assert.equal(defaultConfigPath({}, 'darwin', '/home/alice'), '/home/alice/.config/machine-monitor/config.json');
 });
 
 test('~ expands to the home folder only at the start', () => {
@@ -40,7 +40,7 @@ test('a valid config is normalised: defaults, limits, expanded key path, disable
   assert.equal(m.timeoutMs, 8000);
   assert.equal(m.ssh.identityFile, path.join(os.homedir(), '.ssh', 'id_demo'));
   assert.deepEqual(m.collectors.map((x) => x.id), ['health', 'top']);
-  assert.equal(local.intervalMs, 3000);
+  assert.equal(local.intervalMs, 5000);
   assert.deepEqual(local.collectors.map((x) => x.id), ['health', 'processes']);
   assert.equal(local.name, 'here');
 });
@@ -62,6 +62,30 @@ test('ssh fields are validated: host, user, port, interval floor, timeout', () =
   assert.match(errorsOf({ machines: [machine({ intervalMs: 1000 })] }), /at least 5000/);
   assert.match(errorsOf({ machines: [machine({ timeoutMs: 10 })] }), /timeoutMs/);
   assert.equal(errorsOf({ machines: [machine({ ssh: { host: 'h.example', user: 'alice smith' } })] }), '');
+});
+
+test('local Windows machines poll every 5 s by default (a poll costs about half a second of CPU); other local ones every 3 s', () => {
+  const c = validateConfig({ machines: [{ id: 'w', transport: 'local', os: 'windows' }, { id: 'l', transport: 'local', os: 'linux' }, { id: 'f', transport: 'local', os: 'windows', intervalMs: 1000 }] }, registry);
+  assert.deepEqual(c.machines.map((m) => m.intervalMs), [5000, 3000, 1000]);
+});
+
+test('per-collector intervalMs: a whole number of at least the machine floor', () => {
+  const at = (intervalMs, extra = {}) => errorsOf({ machines: [machine({ ...extra, collectors: [{ id: 'health', intervalMs }] })] });
+  for (const bad of [0, -5, 1.5, 'fast', null, 4999, NaN]) assert.match(at(bad), /collectors\[0\]\.intervalMs/, String(bad));
+  assert.equal(at(5000), '');
+  assert.equal(at(60000), '');
+  assert.match(at(999, { transport: 'local', ssh: undefined }), /at least 1000/);
+  assert.equal(at(1000, { transport: 'local', ssh: undefined }), '');
+  const c = validateConfig({ machines: [machine({ collectors: [{ id: 'health', intervalMs: 9000 }, 'top'] })] }, registry);
+  assert.deepEqual(c.machines[0].collectors.map((x) => x.intervalMs), [9000, 0]);
+});
+
+test('sshPath is checked and given to ssh machines only', () => {
+  const c = validateConfig({ sshPath: '~/bin/ssh', machines: [machine(), { id: 'here', transport: 'local', os: 'linux' }] }, registry);
+  assert.equal(c.machines[0].sshPath, path.join(os.homedir(), 'bin', 'ssh'));
+  assert.equal(c.machines[1].sshPath, undefined);
+  assert.match(errorsOf({ sshPath: '', machines: [machine()] }), /sshPath/);
+  assert.match(errorsOf({ sshPath: 5, machines: [machine()] }), /sshPath/);
 });
 
 test('collector problems: unknown id, wrong os, bad options', () => {

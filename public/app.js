@@ -3,7 +3,7 @@
 const POLL_MS = 2000;
 const $ = (id) => document.getElementById(id);
 const KIND_TONE = { build: 'blue', test: 'green', analysis: 'orange' };
-const STATUS = { online: ['green', 'Online'], offline: ['gray', 'Offline'], paused: ['gray', 'Paused'], connecting: ['blue', 'Connecting'] };
+const STATUS = { online: ['green', 'Online'], degraded: ['orange', 'Degraded'], offline: ['gray', 'Offline'], paused: ['gray', 'Paused'], connecting: ['blue', 'Connecting'] };
 const OS_NAME = { windows: 'Windows', macos: 'macOS', linux: 'Linux' };
 
 function h(tag, props = {}, ...kids) {
@@ -44,6 +44,13 @@ export function bytes(n) {
   return `${n >= 100 || i === 0 ? Math.round(n) : n.toFixed(1)} ${u[i]}`;
 }
 
+// Removes the entries of `map` whose key is not in `keep`: a machine or disk that went away must not stay in memory.
+export function prune(map, keep) {
+  const keys = new Set(keep);
+  for (const key of [...map.keys()]) if (!keys.has(key)) map.delete(key);
+}
+
+const LIVE = new Set(['online', 'degraded']);
 const pctTone = (p) => (p >= 90 ? 'red' : p >= 70 ? 'orange' : 'blue');
 
 // Keeps `parent`'s children in step with `items`: reuses the element of an item with the same key.
@@ -115,7 +122,7 @@ function updateColumn(c, m, now) {
   c.age.replaceChildren(
     document.createTextNode(m.updatedAt ? `Updated ${duration(Math.max(0, ageSec))} ago` : m.status === 'paused' ? 'Not polled' : 'Waiting for the first data'),
     ...(m.error ? [h('span', { class: 'err', text: ` · ${m.error}` })] : []),
-    ...(m.status === 'online' && Object.keys(m.collectorErrors || {}).length ? [h('span', { class: 'err', text: ` · no data: ${Object.keys(m.collectorErrors).join(', ')}` })] : []),
+    ...(LIVE.has(m.status) && Object.keys(m.collectorErrors || {}).length ? [h('span', { class: 'err', text: ` · no data: ${Object.keys(m.collectorErrors).join(', ')}` })] : []),
   );
 
   const hl = m.health || {};
@@ -124,9 +131,11 @@ function updateColumn(c, m, now) {
   const mem = hl.mem || {};
   const memPct = mem.total ? (mem.used / mem.total) * 100 : NaN;
   setMeter(c.mem, memPct, `${Math.round(memPct)}%`, mem.total ? `${bytes(mem.used)} of ${bytes(mem.total)}` : '');
+  const disks = (hl.disks || []).filter((d) => d.total);
+  prune(c.diskMeters, disks.map((d) => d.name));
   syncList(
     c.disks,
-    (hl.disks || []).filter((d) => d.total),
+    disks,
     (d) => d.name,
     (d) => {
       const dm = meter(`Disk ${d.name}`);
@@ -162,7 +171,7 @@ function updateColumn(c, m, now) {
     el.children[2].replaceChildren(...(n.items || []).map((i) => h('div', { class: 'item' }, h('span', { class: 'l', text: i.label }), h('span', { class: 'r' }, h('b', { text: i.value || '' }), i.sub || ''))));
   });
 
-  const live = m.status === 'online' ? Math.max(0, ageSec || 0) : 0;
+  const live = LIVE.has(m.status) ? Math.max(0, ageSec || 0) : 0;
   syncList(
     c.jobs,
     m.jobs || [],
@@ -240,6 +249,7 @@ function render() {
   $('empty').hidden = machines.length > 0 || !last;
   const root = $('machines');
   const cols = (render.cols ||= new Map());
+  prune(cols, machines.map((m) => m.id));
   syncList(
     root,
     machines,

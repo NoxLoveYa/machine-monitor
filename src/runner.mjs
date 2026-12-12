@@ -1,15 +1,27 @@
 // Runs one script on one machine (locally, or through ssh) with a hard timeout. Never uses a shell.
 
 import { spawn, execFile } from 'node:child_process';
+import path from 'node:path';
 import { localCommand, remoteCommand } from './script.mjs';
+import { systemExecutable } from './executables.mjs';
 
 const MAX_OUTPUT = 4 * 1024 * 1024;
 
+// ssh must not do anything the user's ~/.ssh/config would add: no forwarding, no tunnels, no local command, no shared master
+// connection, no known_hosts writes. A host has to be in known_hosts already (connect once by hand).
+// LogLevel=ERROR (not -q) keeps ssh's own error lines on stderr so the card can show why a connection failed.
 export function sshArgs(machine, remote) {
   const s = machine.ssh;
   const args = [
-    '-T', '-q',
+    '-T', '-a', '-x',
+    '-o', 'LogLevel=ERROR',
     '-o', 'BatchMode=yes',
+    '-o', 'ClearAllForwardings=yes',
+    '-o', 'PermitLocalCommand=no',
+    '-o', 'UpdateHostKeys=no',
+    '-o', 'StrictHostKeyChecking=yes',
+    '-o', 'ControlMaster=no',
+    '-o', 'ControlPath=none',
     '-o', 'ConnectTimeout=3',
     '-o', 'ServerAliveInterval=3',
     '-o', 'ServerAliveCountMax=2',
@@ -23,32 +35,38 @@ export function sshArgs(machine, remote) {
 
 export function commandFor(machine, script) {
   if (machine.transport === 'local') return localCommand(machine.os, script);
-  return { file: 'ssh', args: sshArgs(machine, remoteCommand(machine.os, script)) };
+  return { file: systemExecutable('ssh', { sshPath: machine.sshPath }), args: sshArgs(machine, remoteCommand(machine.os, script)) };
 }
 
-// Resolves { ok, stdout, stderr, error }. Never rejects.
+// Resolves { ok, stdout, stderr, error }. Never rejects and never throws.
 export function run(machine, script) {
-  const { file, args } = commandFor(machine, script);
   return new Promise((resolve) => {
     let stdout = '';
     let stderr = '';
     let settled = false;
-    let timedOut = false;
+    let timer;
     const done = (r) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
       resolve(r);
     };
+    let file = '';
     let child;
     try {
-      child = spawn(file, args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, shell: false });
+      const command = commandFor(machine, script);
+      file = command.file;
+      // POSIX: its own process group, so the timeout can kill the shell and everything it started.
+      child = spawn(file, command.args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, shell: false, detached: process.platform !== 'win32' });
     } catch (err) {
-      return done({ ok: false, stdout, stderr, error: `cannot start ${file}: ${err.message}` });
+      return done({ ok: false, stdout, stderr, error: `cannot start ${file ? path.basename(file) : 'the command'}: ${err.message}`.slice(0, 160) });
     }
-    const timer = setTimeout(() => {
-      timedOut = true;
+    timer = setTimeout(() => {
+      // Do not wait for 'close': a grandchild that keeps the pipes open would hold it back for ever.
       killTree(child);
+      child.stdout.destroy();
+      child.stderr.destroy();
+      done({ ok: false, stdout, stderr, error: `timed out after ${machine.timeoutMs / 1000} s` });
     }, machine.timeoutMs);
     child.stdout.setEncoding('utf8');
     child.stderr.setEncoding('utf8');
@@ -58,26 +76,42 @@ export function run(machine, script) {
     child.stderr.on('data', (d) => {
       if (stderr.length < 8192) stderr += d;
     });
-    child.on('error', (err) => done({ ok: false, stdout, stderr, error: err.code === 'ENOENT' ? `${file} not found` : err.message }));
-    child.on('close', (code) => {
-      if (timedOut) return done({ ok: false, stdout, stderr, error: `timed out after ${machine.timeoutMs / 1000} s` });
-      done({ ok: true, code, stdout, stderr, error: code === 0 ? undefined : sshReason(machine, code, stderr) });
-    });
+    child.on('error', (err) => done({ ok: false, stdout, stderr, error: err.code === 'ENOENT' ? `${path.basename(file)} not found` : err.message }));
+    child.on('close', (code) => done({ ok: true, code, stdout, stderr, error: code === 0 ? undefined : sshReason(machine, code, stderr) }));
   });
 }
 
-// ssh exits with 255 when it cannot connect; the first stderr line says why.
-function sshReason(machine, code, stderr) {
-  const line = String(stderr).split('\n').map((l) => l.trim()).find(Boolean);
-  if (machine.transport === 'ssh' && code === 255) return line ? line.slice(0, 160) : 'ssh connection failed';
-  return line ? line.slice(0, 160) : `exit code ${code}`;
+// The reason shown in the card for a non-zero exit. ssh exits with 255 when it cannot connect or log in: its last stderr line says why.
+export function sshReason(machine, code, stderr) {
+  const lines = String(stderr).split('\n').map((l) => l.trim()).filter(Boolean);
+  if (machine.transport === 'ssh' && code === 255) {
+    if (/host key verification failed/i.test(stderr)) return `host key not trusted: run "ssh ${machine.ssh?.host ?? '<host>'}" once by hand`.slice(0, 160);
+    const line = lines.filter((l) => /[A-Za-z]/.test(l) && !/^[@#\s]+$/.test(l)).pop();
+    return line ? line.slice(0, 160) : 'ssh connection failed';
+  }
+  return lines[0] ? lines[0].slice(0, 160) : `exit code ${code}`;
 }
 
-function killTree(child) {
+// Kills the process and everything it started.
+export function killTree(child, platform = process.platform) {
+  if (!child.pid) return;
   try {
-    if (process.platform === 'win32' && child.pid) execFile('taskkill', ['/pid', String(child.pid), '/t', '/f'], { windowsHide: true }, () => {});
-    else child.kill('SIGKILL');
+    if (platform === 'win32') {
+      execFile(systemExecutable('taskkill'), ['/pid', String(child.pid), '/t', '/f'], { windowsHide: true }, (err) => {
+        if (err) {
+          try {
+            child.kill();
+          } catch {
+            /* already gone */
+          }
+        }
+      });
+    } else process.kill(-child.pid, 'SIGKILL');
   } catch {
-    /* already gone */
+    try {
+      child.kill('SIGKILL');
+    } catch {
+      /* already gone */
+    }
   }
 }

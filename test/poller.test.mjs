@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { loadCollectors } from '../src/collectors.mjs';
 import { validateConfig } from '../src/config.mjs';
 import { Poller } from '../src/poller.mjs';
+import { normalizeResult } from '../src/normalize.mjs';
 
 const { registry } = await loadCollectors();
 const WINDOWS_HEALTH = '{"cpu":10,"cores":4,"memTotal":8000,"memFree":2000,"disks":[],"battery":null,"plan":"Balanced","uptimeSec":5}';
@@ -15,9 +16,11 @@ function fakeRunner(answers, calls = []) {
     if (answers.fail) return { ok: false, stdout: '', error: answers.fail };
     const nonce = /@@mm:(\w+):begin/.exec(script)[1];
     let out = '';
-    for (const [, id] of script.matchAll(/@@mm:\w+:begin:([\w-]+)@@/g)) {
-      if (answers.skip?.includes(id)) continue;
-      out += `@@mm:${nonce}:begin:${id}@@\n${answers.sections[id] ?? ''}\n@@mm:${nonce}:end:${id}@@\n`;
+    // A section id is "<collector id>.<position>" (or "_procs"); answers are given by the full id or by the collector id.
+    for (const [, id] of script.matchAll(/@@mm:\w+:begin:([\w.-]+)@@/g)) {
+      const collector = id.replace(/\.\d+$/, '');
+      if (answers.skip?.includes(id) || answers.skip?.includes(collector)) continue;
+      out += `@@mm:${nonce}:begin:${id}@@\n${answers.sections[id] ?? answers.sections[collector] ?? ''}\n@@mm:${nonce}:end:${id}@@\n`;
     }
     return { ok: true, stdout: out };
   };
@@ -122,6 +125,91 @@ test('a paused machine is never polled; collectors with an interval are not re-r
   clock += 4000;
   await p2.pollOnce(p2.machines[0]);
   assert.match(heavyCalls[2], /begin:openchamber-heavy/);
+});
+
+test('two entries of the same collector on one machine keep their own sections and values', async () => {
+  const machines = validateConfig({
+    machines: [{ id: 'box', transport: 'local', os: 'windows', collectors: [{ id: 'flag-file', options: { path: 'C:\\flag-a', label: 'A' } }, { id: 'flag-file', options: { path: 'C:\\flag-b', label: 'B' } }] }],
+  }, registry).machines;
+  const calls = [];
+  const sections = { 'flag-file.0': 'present\nnightly run', 'flag-file.1': 'absent' };
+  const poller = new Poller(machines, registry, { runner: fakeRunner({ sections }, calls) });
+  await poller.pollOnce(poller.machines[0]);
+  assert.match(calls[0], /begin:flag-file\.0@@/);
+  assert.match(calls[0], /begin:flag-file\.1@@/);
+  const [s] = poller.snapshot();
+  assert.deepEqual(s.notes.map((n) => [n.label, n.value, n.detail]), [['A', 'present', 'nightly run'], ['B', 'absent', undefined]]);
+  // A missing section is reported for the right entry.
+  const p2 = new Poller(machines, registry, { runner: fakeRunner({ sections, skip: ['flag-file.1'] }) });
+  await p2.pollOnce(p2.machines[0]);
+  assert.deepEqual(p2.snapshot()[0].collectorErrors, { 'flag-file.1': 'no data' });
+  assert.deepEqual(p2.snapshot()[0].notes.map((n) => n.label), ['A']);
+});
+
+test('a runner that throws, or a loop body that fails, does not stop the machine: it shows offline and polls again', async () => {
+  const answers = { sections: { _procs: PROCS, health: WINDOWS_HEALTH, 'flag-file': 'absent' } };
+  const nextTick = () => new Promise((r) => setImmediate(r));
+  // The runner throws or rejects: pollOnce turns that into an offline machine.
+  let mode = 'throw';
+  const runner = (m, s) => {
+    if (mode === 'throw') throw new TypeError('spawn exploded');
+    if (mode === 'reject') return Promise.reject(new Error('and rejected'));
+    return fakeRunner(answers)(m, s);
+  };
+  const poller = new Poller(config(), registry, { runner, sleep: nextTick });
+  const m = poller.machines[0];
+  await poller.pollOnce(m);
+  assert.deepEqual([poller.snapshot()[0].status, poller.snapshot()[0].error], ['offline', 'spawn exploded']);
+  mode = 'reject';
+  await poller.pollOnce(m);
+  assert.equal(poller.snapshot()[0].error, 'and rejected');
+  mode = 'ok';
+  await poller.pollOnce(m);
+  assert.equal(poller.snapshot()[0].status, 'online');
+
+  // Something unexpected inside pollOnce is caught by the loop, which goes on polling.
+  const looped = new Poller(config(), registry, { runner, sleep: nextTick });
+  let polls = 0;
+  let second;
+  const reached = new Promise((r) => (second = r));
+  looped.pollOnce = async () => {
+    if (++polls === 1) throw new ReferenceError('Cannot access timer before initialization');
+    second();
+  };
+  looped.start();
+  await reached;
+  looped.stop();
+  assert.deepEqual([looped.snapshot()[0].status, looped.snapshot()[0].error], ['offline', 'Cannot access timer before initialization']);
+});
+
+test('a timeout that still produced sections shows "degraded" with the reason, not a silent "online"; the next good poll clears it', async () => {
+  const good = { sections: { _procs: PROCS, health: WINDOWS_HEALTH, 'flag-file': 'absent' } };
+  let timedOut = true;
+  const poller = new Poller(config(), registry, {
+    runner: async (m, s) => {
+      const r = await fakeRunner(good)(m, s);
+      return timedOut ? { ...r, ok: false, error: 'timed out after 8 s' } : r;
+    },
+  });
+  await poller.pollOnce(poller.machines[0]);
+  const [s] = poller.snapshot();
+  assert.equal(s.status, 'degraded');
+  assert.equal(s.error, 'timed out after 8 s');
+  assert.equal(s.health.cpu.pct, 10, 'the partial data is still shown');
+  timedOut = false;
+  await poller.pollOnce(poller.machines[0]);
+  assert.equal(poller.snapshot()[0].status, 'online');
+  assert.equal(poller.snapshot()[0].error, null);
+});
+
+test('a job without an id keeps the same id from poll to poll', async () => {
+  const noId = { jobs: [{ kind: 'build', label: 'make' }, { kind: 'build', label: 'make' }, { kind: 'test', label: 'make' }] };
+  const a = normalizeResult(noId, 'box').jobs.map((j) => j.id);
+  const b = normalizeResult(noId, 'box').jobs.map((j) => j.id);
+  assert.deepEqual(a, b);
+  assert.equal(new Set(a).size, 3, 'two equal jobs still get two rows');
+  assert.notEqual(normalizeResult(noId, 'other').jobs[0].id, a[0], 'the machine is part of the id');
+  assert.equal(normalizeResult({ jobs: [{ id: 'mine', label: 'x' }] }).jobs[0].id, 'mine');
 });
 
 test('a collector that throws while parsing is isolated', async () => {

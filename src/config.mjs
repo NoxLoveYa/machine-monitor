@@ -6,7 +6,7 @@ import path from 'node:path';
 
 export const DEFAULT_PORT = 8787;
 export const LIMITS = {
-  local: { interval: 3000, minInterval: 1000, timeout: 10000 },
+  local: { interval: 3000, windowsInterval: 5000, minInterval: 1000, timeout: 10000 },
   ssh: { interval: 5000, minInterval: 5000, timeout: 8000 },
 };
 
@@ -91,7 +91,9 @@ function validateMachine(m, i, registry, errors, seen) {
     paused: m.paused === true,
   };
   const lim = LIMITS[m.transport] || LIMITS.local;
-  out.intervalMs = m.intervalMs === undefined ? lim.interval : m.intervalMs;
+  // A local Windows poll starts PowerShell and takes about half a second of CPU: poll that machine less often by default.
+  const defaultInterval = m.transport === 'local' && m.os === 'windows' ? LIMITS.local.windowsInterval : lim.interval;
+  out.intervalMs = m.intervalMs === undefined ? defaultInterval : m.intervalMs;
   out.timeoutMs = m.timeoutMs === undefined ? lim.timeout : m.timeoutMs;
   if (!Number.isFinite(out.intervalMs) || out.intervalMs < lim.minInterval) errors.push(`${at}.intervalMs: at least ${lim.minInterval} for ${m.transport} machines`);
   if (!Number.isFinite(out.timeoutMs) || out.timeoutMs < 1000 || out.timeoutMs > 60000) errors.push(`${at}.timeoutMs: between 1000 and 60000`);
@@ -121,6 +123,9 @@ function validateMachine(m, i, registry, errors, seen) {
       if (!isObj(options)) return errors.push(`${cat}.options: must be an object`);
       const problems = found.mod.validate ? found.mod.validate(options, m.os) : [];
       for (const p of problems) errors.push(`${cat}.options: ${p}`);
+      if (entry.intervalMs !== undefined && !(Number.isInteger(entry.intervalMs) && entry.intervalMs >= lim.minInterval)) {
+        return errors.push(`${cat}.intervalMs: a whole number of at least ${lim.minInterval} (ms) for ${m.transport} machines`);
+      }
       const every = entry.intervalMs ?? found.mod.intervalMs ?? 0;
       if (entry.enabled === false) return;
       out.collectors.push({ id: entry.id, options, intervalMs: Math.max(0, every) });
@@ -135,6 +140,11 @@ export function validateConfig(raw, registry) {
   if (!isObj(raw)) throw new ConfigError(['the config must be a JSON object']);
   const config = { port: raw.port ?? DEFAULT_PORT, collectorPaths: [], machines: [] };
   if (!(Number.isInteger(config.port) && config.port >= 0 && config.port < 65536)) errors.push('port: 0-65535');
+  let sshPath;
+  if (raw.sshPath !== undefined) {
+    if (typeof raw.sshPath !== 'string' || !raw.sshPath || /[\0\r\n]/.test(raw.sshPath)) errors.push('sshPath: the path of the ssh program');
+    else sshPath = expandHome(raw.sshPath);
+  }
   if (raw.collectorPaths !== undefined) {
     if (!Array.isArray(raw.collectorPaths) || !raw.collectorPaths.every((p) => typeof p === 'string' && p)) errors.push('collectorPaths: a list of folder paths');
     else config.collectorPaths = raw.collectorPaths.map((p) => expandHome(p));
@@ -144,7 +154,7 @@ export function validateConfig(raw, registry) {
     const seen = new Set();
     raw.machines.forEach((m, i) => {
       const v = validateMachine(m, i, registry, errors, seen);
-      if (v) config.machines.push(v);
+      if (v) config.machines.push(sshPath && v.transport === 'ssh' ? { ...v, sshPath } : v);
     });
   }
   if (errors.length) throw new ConfigError(errors);

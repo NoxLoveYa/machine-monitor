@@ -2,6 +2,7 @@
 
 import { gzipSync } from 'node:zlib';
 import { randomBytes } from 'node:crypto';
+import { systemExecutable } from './executables.mjs';
 
 export function newNonce() {
   return randomBytes(6).toString('hex');
@@ -10,6 +11,8 @@ export function newNonce() {
 const marker = (nonce, kind, id) => `@@mm:${nonce}:${kind}:${id}@@`;
 
 // Drops blank lines, indentation and whole-line comments: keeps the command line short.
+// It is line-based and knows nothing of quoting: inside a multi-line string or here-doc the indentation is trimmed and a line
+// that starts with "#" is dropped too (see docs/collectors.md).
 export function minify(script) {
   return String(script)
     .split(/\r?\n/)
@@ -37,11 +40,12 @@ export function combine(os, sections, nonce) {
   return parts.join('\n') + '\n';
 }
 
-// PowerShell -EncodedCommand argument. Long scripts travel gzip-compressed inside a small stub (the command line has a 32 KB limit).
-export function encodePowerShell(script) {
+// PowerShell -EncodedCommand argument. Scripts whose plain encoding is longer than `maxPlain` travel gzip-compressed inside a small stub.
+// Local: CreateProcess allows 32 KB. Over ssh to Windows the remote cmd.exe allows 8191 characters (see remoteCommand).
+export function encodePowerShell(script, maxPlain = 12000) {
   const utf16 = (s) => Buffer.from(s, 'utf16le').toString('base64');
   const direct = utf16(script);
-  if (direct.length <= 12000) return direct;
+  if (direct.length <= maxPlain) return direct;
   const b64 = gzipSync(Buffer.from(script, 'utf8')).toString('base64');
   const stub =
     `$b=[Convert]::FromBase64String('${b64}');` +
@@ -53,20 +57,28 @@ export function encodePowerShell(script) {
 }
 
 // The local process to start, as { file, args } (no shell involved).
-export function localCommand(os, script) {
+export function localCommand(os, script, resolve = systemExecutable) {
   if (os === 'windows') {
-    return { file: 'powershell.exe', args: ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encodePowerShell(script)] };
+    return { file: resolve('powershell'), args: ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encodePowerShell(script)] };
   }
   return { file: '/bin/sh', args: ['-c', script] };
 }
 
+// Windows OpenSSH runs the remote command through `cmd.exe /c`, which refuses more than 8191 characters.
+export const WINDOWS_PLAIN_MAX = 7000;
+export const WINDOWS_COMMAND_MAX = 8000;
+
 // The one command string ssh sends to the remote account. It holds only base64 characters and fixed words.
 export function remoteCommand(os, script) {
   if (os === 'windows') {
-    return `powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ${encodePowerShell(script)}`;
+    const command = `powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ${encodePowerShell(script, WINDOWS_PLAIN_MAX)}`;
+    if (command.length > WINDOWS_COMMAND_MAX) {
+      throw new Error(`the combined script is too long for a Windows ssh command (${command.length} characters after compression, limit ${WINDOWS_COMMAND_MAX}): disable a collector on this machine`);
+    }
+    return command;
   }
   const b64 = Buffer.from(script, 'utf8').toString('base64');
-  return `sh -c "$(printf %s ${b64} | base64 --decode)"`;
+  return `sh -c "$(printf %s ${b64} | base64 -d)"`;
 }
 
 // Splits combined output into { id: { text, complete } }.

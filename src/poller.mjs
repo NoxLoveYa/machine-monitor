@@ -10,9 +10,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export class Poller {
   // machines: validated config machines. registry: collector registry. runner(machine, script) -> Promise<{ok, stdout, error}>.
-  constructor(machines, registry, { runner = defaultRun, now = Date.now } = {}) {
+  constructor(machines, registry, { runner = defaultRun, now = Date.now, sleep: wait = sleep } = {}) {
     this.runner = runner;
     this.now = now;
+    this.sleep = wait;
     this.stopped = false;
     this.machines = machines.map((m) => ({
       cfg: m,
@@ -22,7 +23,8 @@ export class Poller {
       polledAt: null,
       collectorErrors: {},
       memory: {},
-      collectors: m.collectors.map((c) => ({ ...c, mod: registry.get(c.id).mod, lastRun: 0, result: null, memory: {} })),
+      // `key` is the section id: the same collector may appear twice on a machine (two flag files), so the id alone is not unique.
+      collectors: m.collectors.map((c, i) => ({ ...c, key: `${c.id}.${i}`, mod: registry.get(c.id).mod, lastRun: 0, result: null, memory: {} })),
       view: { health: {}, jobs: [], queues: [], notes: [] },
     }));
   }
@@ -38,8 +40,14 @@ export class Poller {
   async loop(m) {
     while (!this.stopped) {
       const started = this.now();
-      await this.pollOnce(m);
-      await sleep(Math.max(200, m.cfg.intervalMs - (this.now() - started)));
+      try {
+        await this.pollOnce(m);
+      } catch (err) {
+        // A bug or an unexpected error must not end this machine's loop (or the server): show it and poll again.
+        m.status = 'offline';
+        m.error = String(err?.message || err).slice(0, 160);
+      }
+      await this.sleep(Math.max(200, m.cfg.intervalMs - (this.now() - started)));
     }
   }
 
@@ -61,18 +69,25 @@ export class Poller {
         text = c.mod.script ? c.mod.script(os, c.options, helpers) || '' : '';
       } catch (err) {
         c.result = { error: `script: ${err.message}` };
-        broken.add(c.id);
+        broken.add(c.key);
         continue;
       }
       if (text) {
-        sections.push({ id: c.id, script: text });
-        asked.add(c.id);
+        sections.push({ id: c.key, script: text });
+        asked.add(c.key);
       }
     }
     let out = {};
+    let partial = null; // the run failed (timeout) but produced sections: shown as "degraded", not as a silent "online"
     if (sections.length) {
-      const res = await this.runner(m.cfg, combine(os, sections, nonce));
+      let res;
+      try {
+        res = await this.runner(m.cfg, combine(os, sections, nonce));
+      } catch (err) {
+        res = { ok: false, stdout: '', error: String(err?.message || err) };
+      }
       out = splitSections(res.stdout || '', nonce);
+      if (res.ok === false) partial = (res.error || 'the poll failed').slice(0, 160);
       if (!Object.keys(out).length) {
         m.status = 'offline';
         m.error = (res.error || 'no data').slice(0, 160);
@@ -86,16 +101,16 @@ export class Poller {
       if (s && s.complete) shared[PROCS_ID] = addCpu(parseProcs(s.text, os), m.memory, finished);
     }
     for (const c of due) {
-      if (broken.has(c.id)) continue;
+      if (broken.has(c.key)) continue;
       c.lastRun = at;
-      const s = out[c.id];
-      if (asked.has(c.id) && !(s && s.complete)) {
+      const s = out[c.key];
+      if (asked.has(c.key) && !(s && s.complete)) {
         c.result = { error: 'no data' };
         continue;
       }
       try {
         const r = await c.mod.parse(s ? s.text : '', c.options, { os, machine: m.cfg.id, memory: c.memory, shared, now: finished });
-        c.result = { data: normalizeResult(r) };
+        c.result = { data: normalizeResult(r, m.cfg.id) };
       } catch (err) {
         c.result = { error: String(err.message || err).slice(0, 160) };
       }
@@ -103,12 +118,13 @@ export class Poller {
     m.collectorErrors = {};
     const parts = [];
     for (const c of m.collectors) {
-      if (c.result?.error) m.collectorErrors[c.id] = c.result.error;
+      const twice = m.collectors.filter((o) => o.id === c.id).length > 1;
+      if (c.result?.error) m.collectorErrors[twice ? c.key : c.id] = c.result.error;
       else if (c.result?.data) parts.push(c.result.data);
     }
     m.view = mergeResults(parts);
-    m.status = 'online';
-    m.error = null;
+    m.status = partial ? 'degraded' : 'online';
+    m.error = partial;
     m.updatedAt = finished;
   }
 

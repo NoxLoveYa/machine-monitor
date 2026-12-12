@@ -45,9 +45,24 @@ Rules for a safe script:
 
 3. Do not write, delete, start, stop or claim anything.
 4. Keep the output small. Text only.
+5. Keep the script short. All scripts of a machine travel in one command line. Over ssh to a **Windows** machine the remote
+   `cmd.exe` accepts 8191 characters: the monitor compresses the combined script when needed and stops with an error
+   ("too long for a Windows ssh command") if it still does not fit. With every built-in collector it needs about 3 KB.
+6. The script is **minified** before it is sent: each line is trimmed, and blank lines and lines that start with `#` are
+   dropped. The minifier does not know about quoting, so inside a multi-line string or a here-doc the indentation is lost
+   and a line that starts with `#` disappears. Put such text on one line (`\n`, `printf`, `"`a`n"`) instead.
+7. A section must not end the whole script. On **POSIX** each section runs in a subshell, so `exit` only ends your
+   section. On **Windows** all sections run in one PowerShell process: `exit` there ends every later section too (they
+   then show "no data"). Use `return`, or let the script run to its end. Setting an environment variable
+   (`$env:NAME = ...`) also stays set for the later sections: remove it again (see `openchamber-heavy`).
+8. A path starting with `-` is passed as `./-name` to POSIX tools, so it cannot be read as an option; use `helpers.pathArg`
+   for every path.
 
 The monitor wraps your script in a section with a random marker, so you do not print markers yourself. Output that
-looks like a marker but does not carry the poll's random value is ignored.
+looks like a marker but does not carry the poll's random value is ignored. The section is named after the collector and its
+position in the machine's `collectors` list (`flag-file.0`, `flag-file.1`), so a collector may be used twice on one machine.
+If your script prints text from files that could look like your own markers (a log line starting with `##`), prefix every
+such line (the `ghidra` collector prefixes them with `>`) and strip the prefix in `parse`.
 
 ### `parse(stdout, options, ctx)`
 
@@ -78,7 +93,7 @@ Return any of these (all optional). The server cleans every field and bounds siz
     uptimeSec,
   },
   jobs: [{                                         // rows under the machine card
-    id,                                            // stable while the job runs
+    id,                                            // stable while the job runs (left out: a hash of machine, kind and label)
     kind,                                          // 'build' | 'test' | 'analysis' | any word
     label, project, detail,                        // title, second line parts
     state,                                         // 'running' (default) | 'done'

@@ -1,5 +1,7 @@
 // Machine health: CPU load, memory, disks, power source / battery / power mode.
 // Windows sends one JSON line. macOS and Linux send the raw output of a few standard tools; this file parses them.
+// macOS CPU: `top -l 2 -s 1`, second sample (about 1 s longer per poll). `top -l 1` reports a first sample that is not a
+// reading of the last second, and `ps -A -o %cpu` is a lifetime average per process, so neither shows the current load.
 
 export const id = 'health';
 export const title = 'Machine health';
@@ -41,7 +43,7 @@ sysctl -n hw.memsize hw.ncpu
 echo '#vm'
 vm_stat
 echo '#cpu'
-top -l 1 -n 0 | grep 'CPU usage'
+top -l 2 -s 1 -n 0 | grep 'CPU usage'
 echo '#df'
 ${dfLines}
 echo '#batt'
@@ -145,7 +147,8 @@ export function parseMac(text) {
     if (m) vm[m[1].trim()] = Number(m[2]);
   }
   const usedPages = (vm['Pages active'] || 0) + (vm['Pages wired down'] || 0) + (vm['Pages occupied by compressor'] || 0);
-  const idle = /([\d.]+)% idle/.exec((b.cpu || [])[0] || '');
+  // `top -l 2` prints two samples. The first one is not a measurement of the last second, so the last line is the one to read.
+  const idle = /([\d.]+)% idle/.exec((b.cpu || []).at(-1) || '');
   const health = {
     cpu: { pct: idle ? Math.max(0, 100 - Number(idle[1])) : null, cores: ncpu || null },
     mem: { total: memsize || null, used: usedPages * pageSize },

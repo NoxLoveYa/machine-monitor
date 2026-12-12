@@ -8,6 +8,7 @@ export function demoState(startedAt, now = Date.now()) {
   const base = (id, name, os, transport) => ({ id, name, os, transport, status: 'online', error: null, updatedAt: now - 1200, ageMs: 1200, intervalMs: 3000, collectorErrors: {} });
   const workstation = {
     ...base('workstation', 'Workstation', 'windows', 'local'),
+    intervalMs: 5000,
     health: {
       cpu: { pct: wave(t, 23, 28, 74), cores: 16 },
       mem: { total: 64 * GB, used: wave(t, 41, 31, 38) * GB },
@@ -30,20 +31,20 @@ export function demoState(startedAt, now = Date.now()) {
     }],
     notes: [],
   };
-  const laptop = {
-    ...base('laptop', 'Laptop', 'windows', 'ssh'),
+  const linuxBox = {
+    ...base('build-box', 'Build Box', 'linux', 'ssh'),
     intervalMs: 5000,
     health: {
       cpu: { pct: wave(t, 29, 82, 97, 1), cores: 8 },
-      mem: { total: 16 * GB, used: wave(t, 37, 11.2, 12.4) * GB },
-      disks: [{ name: 'C:', total: 476 * GB, free: 188 * GB }],
-      power: { source: 'ac', percent: 100, charging: false, mode: 'Balanced', sleepDisabled: false },
+      mem: { total: 32 * GB, used: wave(t, 37, 21.2, 23.4) * GB },
+      disks: [{ name: '/', total: 512 * GB, free: 233 * GB }, { name: '/srv/cache', total: 1000 * GB, free: 640 * GB }],
+      power: { source: 'ac', percent: null, charging: false, mode: 'performance', sleepDisabled: false },
     },
     jobs: [],
     queues: [],
     notes: [
       { id: 'flag', label: 'Busy flag', value: 'busy', detail: 'nightly benchmark run', tone: 'orange' },
-      { id: 'top', label: 'Top processes', value: '', items: [{ label: 'bench-runner', value: `${Math.round(wave(t, 11, 640, 720))}%`, sub: '2.1 GB' }, { label: 'compress', value: '88%', sub: '310 MB' }, { label: 'msedge', value: '6%', sub: '640 MB' }] },
+      { id: 'top', label: 'Top processes', value: '', items: [{ label: 'bench-runner', value: `${Math.round(wave(t, 11, 640, 720))}%`, sub: '2.1 GB' }, { label: 'compress', value: '88%', sub: '310 MB' }, { label: 'sshd', value: '6%', sub: '40 MB' }] },
     ],
   };
   const mac = {
@@ -53,7 +54,7 @@ export function demoState(startedAt, now = Date.now()) {
       cpu: { pct: wave(t, 31, 24, 41), cores: 12 },
       mem: { total: 24 * GB, used: wave(t, 47, 14.6, 15.4) * GB },
       disks: [{ name: '/System/Volumes/Data', total: 460 * GB, free: 286 * GB }],
-      power: { source: 'ac', percent: 49, charging: true, mode: 'High Power', sleepDisabled: true },
+      power: { source: 'ac', percent: 83, charging: false, mode: 'Automatic', sleepDisabled: true },
     },
     jobs: [
       { id: 'g', kind: 'analysis', label: 'Ghidra · app-bundle', project: 'app-bundle.exe', detail: 'PEFunctionsThatDoNotReturn · no-return names loaded', state: 'running', elapsedSec: 507 + t, cpu: wave(t, 21, 98, 112), rssBytes: 6.7 * GB, quietSec: 12 },
@@ -61,5 +62,5 @@ export function demoState(startedAt, now = Date.now()) {
     queues: [],
     notes: [],
   };
-  return [workstation, laptop, mac];
+  return [workstation, linuxBox, mac];
 }

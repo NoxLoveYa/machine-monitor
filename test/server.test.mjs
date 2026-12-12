@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createServer, authorize, newToken } from '../src/server.mjs';
+import { createServer, authorize, newToken, withoutToken } from '../src/server.mjs';
 import { demoState } from '../src/demo.mjs';
 
 function listen(opts) {
@@ -50,6 +50,41 @@ test('local mode rejects a foreign Host header (DNS rebinding)', () => {
   assert.equal(authorize(req(undefined), url, { token: null }).ok, false);
 });
 
+test('lan mode: ?token= is redirected away on every path, with the cookie set and the other query parameters kept', async () => {
+  const token = newToken();
+  const { server, base } = await listen({ token });
+  try {
+    for (const [asked, expected] of [
+      [`/api/state?token=${token}`, '/api/state'],
+      [`/app.js?token=${token}`, '/app.js'],
+      [`/?x=1&token=${token}&y=2`, '/?x=1&y=2'],
+      [`/nope?token=${token}`, '/nope'],
+      [`//evil.example/?token=${token}`, '/'],
+    ]) {
+      const res = await fetch(base + asked, { redirect: 'manual' });
+      assert.equal(res.status, 302, asked);
+      assert.equal(res.headers.get('location'), expected, asked);
+      assert.match(res.headers.get('set-cookie'), /^mm_token=.+; Path=\/; HttpOnly; SameSite=Strict$/);
+      assert.equal(res.headers.get('location').includes(token), false);
+    }
+    // A wrong token is not redirected, and does not set a cookie.
+    const bad = await fetch(`${base}/api/state?token=wrong`, { redirect: 'manual' });
+    assert.equal(bad.status, 403);
+    assert.equal(bad.headers.get('set-cookie'), null);
+    // The cookie from the redirect opens the page and the state.
+    const cookie = (await fetch(`${base}/api/state?token=${token}`, { redirect: 'manual' })).headers.get('set-cookie').split(';')[0];
+    assert.equal((await fetch(`${base}/api/state`, { headers: { cookie } })).status, 200);
+  } finally {
+    server.close();
+  }
+});
+
+test('the redirect address never starts with two slashes (no redirect to another host)', () => {
+  assert.equal(withoutToken(new URL('http://h/.//evil.example/p?token=1&a=b')), '/evil.example/p?a=b');
+  assert.equal(withoutToken(new URL('http://h/?token=1')), '/');
+  assert.equal(withoutToken(new URL('http://h/a?token=1&token=2')), '/a');
+});
+
 test('lan mode: every request without the token gets 403; the token in the URL sets a cookie; a header works too', async () => {
   const token = newToken();
   assert.ok(token.length >= 24);
@@ -58,7 +93,6 @@ test('lan mode: every request without the token gets 403; the token in the URL s
     for (const p of ['/', '/api/state', '/app.js', '/style.css']) assert.equal((await fetch(base + p)).status, 403, p);
     assert.equal((await fetch(`${base}/api/state?token=wrong`)).status, 403);
     assert.equal((await fetch(`${base}/api/state`, { headers: { 'x-monitor-token': 'wrong' } })).status, 403);
-    assert.equal((await fetch(`${base}/api/state?token=${token}`)).status, 200);
     assert.equal((await fetch(`${base}/api/state`, { headers: { 'x-monitor-token': token } })).status, 200);
     const first = await fetch(`${base}/?token=${token}`, { redirect: 'manual' });
     assert.equal(first.status, 302);

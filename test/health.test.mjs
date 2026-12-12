@@ -62,14 +62,14 @@ CPU usage: 18.85% user, 9.1% sys, 72.13% idle
 #df
 /dev/disk3s5   482797652 157787520 300395272    35% 1205186 3003952720    0%   /System/Volumes/Data
 #batt
-Now drawing from 'AC Power'
- -InternalBattery-0 (id=1234567)	49%; charging; 1:45 remaining present: true
+Now drawing from 'Battery Power'
+ -InternalBattery-0 (id=1234567)	67%; discharging; 4:05 remaining present: true
 #pm
 System-wide power settings:
 Currently in use:
  standbydelaylow      10800
- powermode            2
- SleepDisabled		1
+ powermode            1
+ SleepDisabled		0
 #boot
 { sec = 1797000000, usec = 123456 } Fri Dec 11 10:00:00 2026
 `;
@@ -81,7 +81,7 @@ test('macOS: vm_stat, top, df, pmset sections', () => {
   assert.equal(h.mem.total, 17179869184);
   assert.equal(h.mem.used, (400000 + 100000 + 100000) * 16384);
   assert.deepEqual(h.disks, [{ name: '/System/Volumes/Data', total: 482797652 * 1024, free: 300395272 * 1024 }]);
-  assert.deepEqual({ ...h.power }, { source: 'ac', percent: 49, charging: true, mode: 'High Power', sleepDisabled: true });
+  assert.deepEqual({ ...h.power }, { source: 'battery', percent: 67, charging: false, mode: 'Low Power', sleepDisabled: false });
 });
 
 test('pmset: battery power, discharging, power mode 0 and low-power fallback', () => {
@@ -90,6 +90,8 @@ test('pmset: battery power, discharging, power mode 0 and low-power fallback', (
   assert.deepEqual({ ...p }, { source: 'battery', percent: 80, charging: false, mode: 'Automatic', sleepDisabled: false });
   assert.equal(health.parsePmset([], [' lowpowermode         1']).mode, 'Low Power');
   assert.equal(health.parsePmset(["Now drawing from 'AC Power'"], []).percent, null);
+  const high = health.parsePmset(["Now drawing from 'AC Power'", ' -InternalBattery-0 (id=2)\t90%; charging; 0:30 remaining'], [' powermode            2', ' SleepDisabled\t\t1']);
+  assert.deepEqual({ ...high }, { source: 'ac', percent: 90, charging: true, mode: 'High Power', sleepDisabled: true });
 });
 
 const LINUX = (idle, busy) => `#stat
@@ -126,4 +128,14 @@ test('scripts: every OS produces a non-empty script and quotes the disks option'
   for (const os of health.os) assert.ok(health.script(os, {}, helpers).length > 50);
   assert.match(health.script('macos', { disks: ["/data/it's"] }, helpers), /df -kP '\/data\/it'\\''s'/);
   assert.deepEqual(health.validate({ disks: 'C:' }).length, 1);
+});
+
+test('scripts: a folder that starts with "-" is not an option of df; the mac CPU is a second top sample', () => {
+  assert.match(health.script('linux', { disks: ['-x'] }, helpers), /df -kP '\.\/-x'/);
+  assert.match(health.script('macos', {}, helpers), /top -l 2 -s 1 -n 0/);
+});
+
+test('macOS: with two top samples the CPU is read from the last one', () => {
+  const two = MAC.replace('CPU usage: 18.85% user, 9.1% sys, 72.13% idle', 'CPU usage: 90.0% user, 5.0% sys, 5.0% idle\nCPU usage: 6.0% user, 4.0% sys, 90.0% idle');
+  assert.ok(Math.abs(health.parse(two, {}, { os: 'macos' }).health.cpu.pct - 10) < 0.01);
 });

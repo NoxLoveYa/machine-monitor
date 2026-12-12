@@ -34,7 +34,8 @@ export function pathArg(os, value) {
     if (!home) return quotePs(value);
     return rest ? `(Join-Path $HOME ${quotePs(rest)})` : '$HOME';
   }
-  if (!home) return quoteSh(value);
+  // A relative path that starts with "-" would be read as an option by df, head, node ...: "./" makes it a file name.
+  if (!home) return quoteSh(value.startsWith('-') ? `./${value}` : value);
   return rest ? `"$HOME"${quoteSh('/' + rest)}` : '"$HOME"';
 }
 

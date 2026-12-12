@@ -54,6 +54,14 @@ export function authorize(req, url, { token }) {
   return { ok: Boolean(supplied) && sameToken(supplied, token) };
 }
 
+// The address to redirect to: same path and query, without the token. Leading slashes are collapsed so it can never be a "//host" address.
+export function withoutToken(url) {
+  const rest = new URLSearchParams(url.searchParams);
+  rest.delete('token');
+  const query = rest.toString();
+  return `/${url.pathname.replace(/^\/+/, '')}${query ? `?${query}` : ''}`;
+}
+
 // Returns an http.Server (not yet listening). getState() -> object served at /api/state.
 export function createServer({ getState, token = null }) {
   const files = Object.fromEntries(Object.entries(FILES).map(([url, [name, type]]) => [url, { body: readFileSync(path.join(PUBLIC_DIR, name)), type }]));
@@ -72,9 +80,9 @@ export function createServer({ getState, token = null }) {
     const auth = authorize(req, url, { token });
     if (!auth.ok) return send(403, 'Forbidden');
     if (auth.setCookie) {
+      // Any path: take the token out of the address (history, Referer-less logs, screen shares) and keep it in the cookie.
       const cookie = `${COOKIE}=${token}; Path=/; HttpOnly; SameSite=Strict`;
-      if (url.pathname === '/') return send(302, '', undefined, { 'Set-Cookie': cookie, Location: '/' });
-      res.setHeader('Set-Cookie', cookie);
+      return send(302, '', undefined, { 'Set-Cookie': cookie, Location: withoutToken(url) });
     }
     if (url.pathname === '/api/state') {
       return send(200, JSON.stringify({ generatedAt: Date.now(), machines: getState() }), 'application/json; charset=utf-8');
