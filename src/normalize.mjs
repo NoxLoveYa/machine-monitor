@@ -108,6 +108,27 @@ function note(n) {
   };
 }
 
+const GPU_VENDORS = new Set(['nvidia', 'amd', 'intel', 'apple']);
+// A number inside [lo, hi]; anything else is left out, so a bad reading does not show as a value.
+const within = (v, lo, hi) => (num(v) !== undefined && v >= lo && v <= hi ? v : undefined);
+
+// { name, vendor, util, memUsed, memTotal, temp, powerW, powerLimitW, encUtil, decUtil }: only the name is always there.
+function gpu(g) {
+  if (!g || typeof g !== 'object') return undefined;
+  return {
+    name: str(g.name, 80) || 'GPU',
+    vendor: GPU_VENDORS.has(g.vendor) ? g.vendor : 'other',
+    util: within(g.util, 0, 100),
+    memUsed: within(g.memUsed, 0, 1e15),
+    memTotal: within(g.memTotal, 0, 1e15),
+    temp: within(g.temp, -50, 250),
+    powerW: within(g.powerW, 0, 5000),
+    powerLimitW: within(g.powerLimitW, 0, 5000),
+    encUtil: within(g.encUtil, 0, 100),
+    decUtil: within(g.decUtil, 0, 100),
+  };
+}
+
 function health(h) {
   const out = {};
   if (h.cpu) out.cpu = { pct: num(h.cpu.pct) ?? null, cores: num(h.cpu.cores) ?? null };
@@ -123,6 +144,8 @@ function health(h) {
     };
   }
   if (num(h.uptimeSec) !== undefined) out.uptimeSec = h.uptimeSec;
+  const gpus = list(h.gpus, 8, gpu);
+  if (gpus?.length) out.gpus = gpus;
   return out;
 }
 

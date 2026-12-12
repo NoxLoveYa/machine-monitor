@@ -79,13 +79,14 @@ Every poll of a machine is **one** call: the scripts of all enabled collectors a
 (sections with random markers), run once, and each collector parses its own section. Over SSH that is one connection per
 poll. A machine that does not answer shows "Offline" with its last good data greyed out; it never delays the others.
 A poll that hits its timeout but still returned some data shows "Degraded" with the timeout as the reason, not a plain "Online". When ssh cannot connect, the card shows ssh's own message ("Connection timed out", "Permission denied", "host key not trusted").
-A collector can also ask to run less often (the heavy-queue, Ghidra and progress-log collectors run at most every 4 s).
+A collector can also ask to run less often (the heavy-queue, Ghidra and progress-log collectors run at most every 4 s, `gpu` every 5 s).
 
 ### Built-in collectors
 
 | Collector | OS | Reads | Options |
 |---|---|---|---|
 | `health` | all | CPU load, memory, disks, power source, battery, power mode, sleep prevention. macOS CPU is the second sample of `top -l 2` (the first is not a reading of the last second), which adds about 1 s to each poll of a Mac | `disks`: drives (Windows, e.g. `"C:"`) or folders (macOS/Linux) to show |
+| `gpu` | all | GPU name, vendor, load, memory, temperature, power and encoder/decoder load (`health.gpus`), at most every 5 s. NVIDIA through `nvidia-smi` (on Windows also found in the folder of the loaded driver; about 60 ms), limited to 3 s and not started while another `nvidia-smi` runs, so a hung driver cannot hold the other collectors; PCI adapters of other vendors (an iGPU) are listed by name. Windows without it: the PCI adapter names (virtual adapters are left out), plus the 3D engine load and dedicated memory when there is one adapter (about 0.4 s, so only the `3D` engines are read; the first query after boot can take 5 s, each is cut at 3 s). macOS: `ioreg` (Apple Silicon has unified memory: memory is what the GPU has allocated, no total; Intel and AMD Macs are untested). Linux: `nvidia-smi` or AMD sysfs; `nvidia-smi` is skipped while every NVIDIA card is runtime-suspended (it would wake it), BMC and virtual display adapters are not listed. No GPU or tool: nothing shown | none |
 | `processes` | all | Build and test processes as job rows: one row per process tree (cargo → rustc → linker …) with child count, CPU, memory, peak memory, elapsed time, project, and the script that started it. A **cargo** row also shows the cargo command and profile, the crates the running `rustc` processes build (longest first), the linker, build scripts and test binaries running, and, with `targetDirs`, the units rebuilt so far and a bar | `rules`, `projectPatterns`, `viaPatterns`, `ignoreChildren`, `groupChildren`, `targetDirs` |
 | `top` | all | The top N processes by CPU | `count` (3), `exclude`, `minCpu` |
 | `ghidra` | all | Headless Ghidra analyses, one row per project: **running** (with the current phase and log line), **done** or **failed** (with the reason), see [Ghidra rows](#ghidra-rows) | `projectsDir` (required; a folder or a list), `keepFinishedHours` (24), `processMatch` |
