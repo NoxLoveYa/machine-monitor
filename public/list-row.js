@@ -45,6 +45,7 @@ export function updateRow(el, row, animate = false) {
   setText(p.title, row.title);
   setText(p.sub, row.sub);
   if (p.sub.title !== row.sub) p.sub.title = row.sub;
+  if (p.title.title !== row.title) p.title.title = row.title; // both lines are clipped to one line; the tooltip has the whole text
   const bar = row.type === 'job' && (row.state === 'running' || row.state === 'degraded') && row.ratio !== null;
   const cpu = row.type === 'machine' && row.cpu !== null && row.cpu !== undefined;
   setHidden(p.bar, !bar);

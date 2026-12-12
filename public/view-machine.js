@@ -3,7 +3,7 @@
 
 import { h, setData, setHidden, setText, syncList } from './dom.js';
 import { agoShort, bytes, degrees, duration, OS_NAME, STATUS, watts } from './format.js';
-import { block, banner, iconBox, setTile, syncItems, syncKv, tile } from './detail-parts.js';
+import { block, banner, setTile, syncItems, syncKv, tile } from './detail-parts.js';
 import { machineJobRows } from './list-model.js';
 import { createRow, updateRow } from './list-row.js';
 import { gpusOf, isLive } from './model.js';
@@ -21,7 +21,6 @@ const powerLine = (p) => {
 
 // host: { select(row) } for a click on one of its jobs.
 export function mountMachine(host) {
-  const icoBox = iconBox('desktop', 'green', true);
   const title = h('h2');
   const crumbs = h('p', { class: 'crumbs' });
   const pill = h('span', { class: 'pill' });
@@ -34,7 +33,7 @@ export function mountMachine(host) {
   const queues = h('div', { class: 'queues' });
   const jobs = h('div', { class: 'jl', role: 'list', 'aria-label': 'Jobs on this machine' });
   const jobsBlock = block('Jobs on this machine', jobs);
-  const el = h('div', { class: 'dv' }, h('div', { class: 'd-head' }, icoBox.el, h('div', { class: 'hx' }, title, crumbs), pill), note.el, tiles, hardwareBlock.el, notes, queues, jobsBlock.el);
+  const el = h('div', { class: 'dv' }, h('div', { class: 'd-head' }, h('div', { class: 'hx' }, title, crumbs), pill), note.el, tiles, hardwareBlock.el, notes, queues, jobsBlock.el);
 
   function updateNotes(m) {
     syncList(
@@ -88,7 +87,6 @@ export function mountMachine(host) {
     const disks = (hl.disks || []).filter((d) => d.total).map((d) => ({ ...d, used: ((d.total - d.free) / d.total) * 100 }));
     const disk = disks.reduce((a, d) => (a === null || d.used > a.used ? d : a), null);
 
-    icoBox.set(hl.power?.source === 'battery' ? 'laptop' : m.os === 'macos' ? 'mac' : m.os === 'linux' ? 'server' : 'desktop', tone);
     setText(title, m.name || m.id);
     setText(crumbs, [OS_NAME[m.os] || m.os || '', m.transport === 'ssh' ? 'remote' : 'this machine', m.paused ? 'paused in the config' : ageSec === null ? 'waiting for the first data' : `updated ${duration(ageSec)} ago`].filter(Boolean).join(' · '));
     setData(pill, 'tone', tone);

@@ -2,13 +2,12 @@
 // across all machines and the last results.
 
 import { h, setHidden, setText, syncList } from './dom.js';
-import { block, iconBox, setTile, tile } from './detail-parts.js';
+import { block, setTile, tile } from './detail-parts.js';
 import { groupFailures, groupJobRows, groupText, groupTitle } from './list-model.js';
 import { createRow, updateRow } from './list-row.js';
 
 // host: { select(row) } for a click on one of its jobs.
 export function mountGroup(host) {
-  const icoBox = iconBox('branch', 'accent', true);
   const title = h('h2');
   const crumbs = h('p', { class: 'crumbs' });
   const pill = h('span', { class: 'pill', 'data-tone': 'accent' }, 'Project');
@@ -18,14 +17,13 @@ export function mountGroup(host) {
   const results = h('div', { class: 'jl', role: 'list', 'aria-label': 'Last results' });
   const resultsBlock = block('Last results', results);
   const empty = h('p', { class: 'muted', text: 'No jobs yet.' });
-  const el = h('div', { class: 'dv' }, h('div', { class: 'd-head' }, icoBox.el, h('div', { class: 'hx' }, title, crumbs), pill), h('div', { class: 'tiles' }, ...tiles.map((t) => t.el)), jobsBlock.el, resultsBlock.el, empty);
+  const el = h('div', { class: 'dv' }, h('div', { class: 'd-head' }, h('div', { class: 'hx' }, title, crumbs), pill), h('div', { class: 'tiles' }, ...tiles.map((t) => t.el)), jobsBlock.el, resultsBlock.el, empty);
   const create = () => createRow(host, { inPane: true });
   const refresh = (rowEl, r) => updateRow(rowEl, r, false);
 
   function update(data, ctx) {
     const g = data.group;
     const c = g.counts;
-    icoBox.set('branch', 'accent');
     setText(title, groupTitle(g));
     setText(pill, g.type === 'project' ? 'Project' : g.type === 'label' ? 'Group' : 'Other');
     setText(crumbs, groupText(g, ctx.now) || (g.idle ? `idle · ${g.machines.join(', ')}` : 'idle'));

@@ -1,11 +1,11 @@
-// The detail pane of a job: the big percentage and bar, four metric tiles, the log tail, the facts the collector listed, its
+// The detail pane of a job: the title, where it runs, the percentage and bar (only when the collector knows a total; otherwise one
+// calm sentence, because the elapsed time is in its tile), four metric cells, the log tail, the facts the collector listed, its
 // sections and history. Built once per selected job, then updated in place every second: only text and values that changed are
 // written, so a selection inside the log or a fact survives. The job id and machine id never change for one view.
 
 import { h, setData, setText, setVar, setHidden, syncList } from './dom.js';
 import { agoShort, bytes, clockShort, duration, formatCores, formatStat, jobTone, OS_NAME, ratioOf, VERB } from './format.js';
-import { block, banner, iconBox, setTile, syncHistory, syncKv, syncLog, syncSections, tile } from './detail-parts.js';
-import { kindIcon } from './icons.js';
+import { block, banner, BRANCH, setTile, syncHistory, syncKv, syncLog, syncSections, tile } from './detail-parts.js';
 import { finishedAge, groupOfJob, isLive, jobSince, jobState, lastSeen, progressOf, sinceSec } from './model.js';
 import { ticker } from './motion.js';
 
@@ -22,7 +22,6 @@ const sizeParts = (n) => {
 };
 
 export function mountJob() {
-  const icoBox = iconBox('job', 'cyan', true);
   const title = h('h2');
   const crumbs = h('p', { class: 'crumbs' });
   const pill = h('span', { class: 'pill' });
@@ -32,6 +31,7 @@ export function mountJob() {
   const l1 = h('div', { class: 'l1' });
   const l2 = h('div', { class: 'l2' });
   const bar = h('div', { class: 'bar xl' }, h('i'));
+  const hero = h('div', { class: 'hero' }, bigText, h('div', { class: 'side' }, l1, l2));
   const tiles = [tile('Elapsed'), tile('CPU'), tile('Memory'), tile('Machine load')];
   const logBody = h('div', { class: 'log', role: 'log', 'aria-live': 'off', 'aria-label': 'Log' }); // a log is read on request, not announced line by line
   const log = block('Log', logBody);
@@ -44,9 +44,9 @@ export function mountJob() {
   const el = h(
     'div',
     { class: 'dv' },
-    h('div', { class: 'd-head' }, icoBox.el, h('div', { class: 'hx' }, title, crumbs), pill),
+    h('div', { class: 'd-head' }, h('div', { class: 'hx' }, title, crumbs), pill),
     failed.el,
-    h('div', { class: 'hero' }, bigText, h('div', { class: 'side' }, l1, l2)),
+    hero,
     bar,
     h('div', { class: 'tiles' }, ...tiles.map((t) => t.el)),
     log.el,
@@ -106,12 +106,17 @@ export function mountJob() {
     const took = Number.isFinite(j.durationSec) ? j.durationSec : null;
     const status = m.paused ? 'paused' : m.status;
 
-    icoBox.set(j.state === 'failed' ? 'x' : kindIcon(j.kind), tone);
     setText(title, j.label || j.id);
+    setData(title, 'long', (j.label || j.id).length > 48 ? '' : null); // a command line as a title is set smaller
     const crumbSig = `${where}|${name}|${m.os}`;
     if (crumbs.sig !== crumbSig) {
       crumbs.sig = crumbSig;
-      crumbs.replaceChildren(...[where ? h('code', { text: where }) : '', where ? ' · on ' : 'on ', h('b', { text: name }), m.os ? ` · ${OS_NAME[m.os] || m.os}` : ''].map((x) => (typeof x === 'string' ? document.createTextNode(x) : x)));
+      const part = (text) => document.createTextNode(text);
+      crumbs.replaceChildren(
+        ...(where ? [h('span', { class: 'glyph', text: BRANCH, 'aria-hidden': 'true' }), h('span', { class: 'where', text: where }), part('  ·  ')] : []),
+        h('span', { class: 'on', text: name }),
+        ...(m.os ? [part(`  ·  ${OS_NAME[m.os] || m.os}`)] : []),
+      );
     }
     setData(pill, 'tone', tone);
     setText(pill, stale ? `Unknown · ${name} ${status}` : stateWord(j));
@@ -119,18 +124,19 @@ export function mountJob() {
     if (stale) failed.set(`${name} ${status}${away} · showing the last values; the job may have finished since.`, 'gray', 'warn');
     else failed.set(j.state === 'failed' ? `Failed ${ago}${took !== null ? ` after ${duration(took)}` : ''}${j.detail ? ` · ${j.detail}` : ''}` : '', 'red', 'x');
 
-    // The hero: the percentage when the collector knows a total, else how long it has been going.
-    let bigValue;
-    if (j.state === 'queued') bigValue = 'Queued';
-    else if (p.pct !== null) bigValue = finished && j.state === 'done' ? '100%' : `${p.pct}%`;
-    else if (run && elapsed !== null) bigValue = duration(elapsed);
-    else if (finished && took !== null) bigValue = duration(took);
-    else bigValue = finished ? cap(j.state) : '—';
-    big.set(bigValue);
+    // The hero: the percentage when the collector knows a total. Without one there is no big number (the elapsed time has its own
+    // cell); the sentence below it stands alone.
+    const showBig = j.state !== 'queued' && p.pct !== null;
+    setHidden(bigText, !showBig);
+    setData(hero, 'plain', showBig ? null : '');
+    if (showBig) big.set(finished && j.state === 'done' ? '100%' : `${p.pct}%`);
     setData(bigText, 'tone', j.state === 'failed' ? 'red' : stale ? 'gray' : null);
     const eta = run && !stale && p.etaSec !== null ? `~${duration(p.etaSec)} left` : '';
-    setText(l1, j.state === 'queued' ? j.detail || 'waiting for a free slot' : finished ? `${cap(j.state)} ${ago}` : stale ? p.label || j.detail || j.summary || lastSeen(m, now) : p.label || j.detail || j.summary || stateWord(j));
-    setText(l2, [eta, run && p.ratio === null && p.label ? 'no total reported' : '', run && p.estimate && !/estimate/i.test(p.label) ? 'estimate' : '', finished && took !== null && p.pct !== null ? `took ${duration(took)}` : ''].filter(Boolean).join(' · '));
+    const line1 = j.state === 'queued' ? j.detail || 'waiting for a free slot' : finished ? `${cap(j.state)} ${ago}` : stale ? p.label || j.detail || j.summary || lastSeen(m, now) : p.label || j.detail || j.summary || stateWord(j);
+    const line2 = [eta, run && p.ratio === null && p.label ? 'no total reported' : '', run && p.estimate && !/estimate/i.test(p.label) ? 'estimate' : '', finished && took !== null && p.pct !== null ? `took ${duration(took)}` : ''].filter(Boolean).join(' · ');
+    setText(l1, line1);
+    setText(l2, line2);
+    setHidden(hero, !showBig && !line2 && (j.state === 'failed' || line1 === stateWord(j))); // the status pill (and a failure's banner) already say it
     const ratio = j.state === 'done' ? 1 : p.ratio;
     setHidden(bar, ratio === null);
     if (ratio !== null) setVar(bar.firstChild, '--p', ratioOf(ratio * 100));

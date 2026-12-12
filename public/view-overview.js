@@ -2,9 +2,8 @@
 // what is running now. The default selection when nothing else is chosen. Built once, then updated in place every second.
 
 import { h, setData, setHidden, setText, setVar, syncList } from './dom.js';
-import { block, iconBox } from './detail-parts.js';
+import { block } from './detail-parts.js';
 import { OS_NAME, pctTone, ratioOf, STATUS } from './format.js';
-import { machineIcon } from './icons.js';
 import { fleetText, overviewJobRows } from './list-model.js';
 import { createRow, updateRow } from './list-row.js';
 import { fleetOf, isStale, lastSeen } from './model.js';
@@ -14,7 +13,7 @@ const METERS = ['CPU', 'Memory', 'GPU'];
 
 // One machine card: name, status, three meters and a line on what it is doing. A <button> holds phrasing content only: spans.
 function createCard(host, f) {
-  const ico = iconBox('desktop', 'gray');
+  const led = h('i', { class: 'led', 'data-tone': 'gray', 'aria-hidden': 'true' });
   const name = h('b');
   const os = h('span', { class: 'os' });
   const pill = h('span', { class: 'pill' });
@@ -24,8 +23,8 @@ function createCard(host, f) {
     return { bar, value: ticker(value), el: h('span', { class: 'mrow' }, h('span', { text: label }), bar, value) };
   });
   const why = h('span', { class: 'why' });
-  const el = h('button', { class: 'mcard tile spot', type: 'button' }, h('span', { class: 'top' }, ico.el, h('span', { class: 'nm' }, name, os), pill), ...meters.map((m) => m.el), why);
-  el.parts = { ico, name, os, pill, meters, why };
+  const el = h('button', { class: 'mcard spot', type: 'button' }, h('span', { class: 'top' }, led, h('span', { class: 'nm' }, name, os), pill), ...meters.map((m) => m.el), why);
+  el.parts = { led, name, os, pill, meters, why };
   el.addEventListener('click', (e) => host.select({ sel: `machine:${f.id}`, key: '' }, e));
   return el;
 }
@@ -33,8 +32,9 @@ function createCard(host, f) {
 function updateCard(el, f, m, now) {
   const p = el.parts;
   const [tone, word] = STATUS[f.paused ? 'paused' : f.status] || STATUS.offline;
-  p.ico.set(machineIcon({ os: f.os, health: { power: f.power } }), tone);
+  setData(p.led, 'tone', tone);
   setText(p.name, f.name);
+  if (p.name.title !== f.name) p.name.title = f.name; // the name is clipped to one line
   setText(p.os, OS_NAME[f.os] || f.os || '');
   setData(p.pill, 'tone', tone);
   setText(p.pill, word);
@@ -54,17 +54,15 @@ function updateCard(el, f, m, now) {
 
 // host: { select(row) } for a click on a machine or one of its jobs.
 export function mountOverview(host) {
-  const icoBox = iconBox('grid', 'accent', true);
   const crumbs = h('p', { class: 'crumbs' });
   const cards = h('div', { class: 'mcards' });
   const jobs = h('div', { class: 'jl', role: 'list', 'aria-label': 'Jobs running now' });
   const nothing = h('p', { class: 'muted' });
   const jobsBlock = block('Running now', jobs, nothing);
-  const el = h('div', { class: 'dv' }, h('div', { class: 'd-head' }, icoBox.el, h('div', { class: 'hx' }, h('h2', { text: 'Overview' }), crumbs)), block('Machines', cards).el, jobsBlock.el);
+  const el = h('div', { class: 'dv' }, h('div', { class: 'd-head' }, h('div', { class: 'hx' }, h('h2', { text: 'Overview' }), crumbs)), block('Machines', cards).el, jobsBlock.el);
 
   function update(data, ctx) {
     const { state, now, counts } = ctx;
-    icoBox.set('grid', counts.trouble ? (counts.trouble.status === 'offline' ? 'gray' : 'orange') : counts.failed ? 'red' : 'accent');
     setText(crumbs, fleetText(counts));
     const fleet = fleetOf(state, now);
     syncList(cards, fleet, (f) => f.id, (f) => createCard(host, f), (card, f) => updateCard(card, f, state.machines.find((m) => m.id === f.id), now));

@@ -1,17 +1,12 @@
-// The four big counters under the command bar: running, queued, failed (last hour), machines healthy. Each is a button that selects
-// the first thing it counts.
+// The four counters under the command bar, one strip with a hairline between segments: running, queued, failed (last hour), machines
+// healthy. Each is a button that selects the first thing it counts. A segment is a small status dot, the number and a muted label;
+// colour only where it means something (the dot, and the number of a failure or an unhealthy machine).
 
 import { h, setAttr, setData, setText } from './dom.js';
 import { agoShort } from './format.js';
-import { icon } from './icons.js';
 import { ticker } from './motion.js';
 
-const CHIPS = [
-  { id: 'running', icon: 'pulse', tone: 'blue' },
-  { id: 'queued', icon: 'queue', tone: 'gray' },
-  { id: 'failed', icon: 'x', tone: 'red' },
-  { id: 'fleet', icon: 'grid', tone: 'green' },
-];
+const CHIPS = [{ id: 'running' }, { id: 'queued' }, { id: 'failed' }, { id: 'fleet' }];
 
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
@@ -21,9 +16,9 @@ export function mount(root, host) {
     CHIPS.map((c) => {
       const value = h('b');
       const small = h('small');
-      const ico = h('span', { class: 'ico', 'data-tone': c.tone }, icon(c.icon));
-      const el = h('button', { class: 'chip spot', type: 'button', 'data-chip': c.id }, ico, h('span', {}, value, small));
-      const chip = { el, ico, small, value: ticker(value), target: '' };
+      const led = h('i', { class: 'led', 'data-tone': 'gray', 'aria-hidden': 'true' });
+      const el = h('button', { class: 'chip', type: 'button', 'data-chip': c.id }, led, value, small);
+      const chip = { el, led, small, value: ticker(value), target: '' };
       el.addEventListener('click', () => chip.target && host.select(chip.target));
       root.append(el);
       return [c.id, chip];
@@ -53,6 +48,7 @@ export function mount(root, host) {
     update(counts) {
       const { running, queued, failed, trouble, targets } = counts;
       chips.running.value.set(running);
+      setData(chips.running.led, 'tone', running ? 'blue' : 'gray');
       setText(chips.running.small, running ? `running on ${plural(counts.runningOn, 'machine')}` : 'nothing running');
       chips.running.target = targets.running;
       chips.queued.value.set(queued);
@@ -60,14 +56,18 @@ export function mount(root, host) {
       chips.queued.target = targets.queued;
       chips.failed.value.set(failed);
       setData(chips.failed.el, 'bad', failed > 0 ? '' : null);
+      setData(chips.failed.led, 'tone', failed > 0 ? 'red' : 'gray');
       setText(chips.failed.small, failed ? `failed · last ${agoShort(counts.failedAgoSec)}` : 'failed in the last hour');
       chips.failed.target = targets.failed;
       chips.fleet.value.set(`${counts.healthy}/${counts.total}`);
       setData(chips.fleet.el, 'warn', trouble ? '' : null);
-      setData(chips.fleet.ico, 'tone', trouble ? (trouble.status === 'offline' ? 'gray' : 'orange') : counts.total === 0 ? 'gray' : 'green');
+      setData(chips.fleet.led, 'tone', trouble ? (trouble.status === 'offline' ? 'gray' : 'orange') : counts.total === 0 ? 'gray' : 'green');
       setText(chips.fleet.small, trouble ? `${trouble.name} ${trouble.status}${trouble.reason ? ` · ${trouble.reason}` : ''}` : counts.total === 0 ? 'no machines yet' : 'machines healthy');
       chips.fleet.target = targets.fleet;
-      for (const chip of Object.values(chips)) setAttr(chip.el, 'aria-disabled', chip.target ? null : 'true');
+      for (const chip of Object.values(chips)) {
+        setAttr(chip.el, 'aria-disabled', chip.target ? null : 'true');
+        setAttr(chip.el, 'title', chip.small.textContent); // a long label is clipped to two lines; the tooltip has all of it
+      }
       hints();
     },
   };

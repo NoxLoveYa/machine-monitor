@@ -21,6 +21,7 @@ test('local mode: page, state and assets are served; embedded state escapes "<"'
     for (const file of ['/style.css', '/app.js']) assert.equal((await fetch(base + file)).status, 200);
     const res = await fetch(`${base}/api/state`);
     assert.match(res.headers.get('content-security-policy'), /default-src 'none'/);
+    assert.match(res.headers.get('content-security-policy'), /font-src 'self'/, 'the bundled fonts load');
     assert.equal(res.headers.get('cache-control'), 'no-store');
   } finally {
     server.close();
