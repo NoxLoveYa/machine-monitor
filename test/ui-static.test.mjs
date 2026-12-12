@@ -257,6 +257,9 @@ test('style.css: text on the window glass and on a tile reaches 4.5:1 even over 
   const palette0 = over(beam, palRgb, palAlpha);
   check('the palette', palette0);
   check('the selected palette option', over(palette0, [255, 255, 255], Number(optFilm[1])));
+  const optHover = Number(/\.opt:hover\s*\{\s*background:\s*rgba\(255,\s*255,\s*255,\s*([\d.]+)\)/.exec(css)?.[1]);
+  assert.ok(optHover > 0, 'a hovered palette option is a white film');
+  check('a hovered palette option', over(palette0, [255, 255, 255], optHover));
   for (const s of spills) check(`the palette search row under the spill ${s.rgb}/${s.alpha}`, over(palette0, s.rgb, s.alpha));
 
   // The surfaces a pointer or the selection lights: each is a white film over the glass (and over the film below it), with the spill that
@@ -270,7 +273,6 @@ test('style.css: text on the window glass and on a tile reaches 4.5:1 even over 
   const selection = films(/\.hl\s*\{[^}]*linear-gradient\(90deg,\s*rgb\(255 255 255 \/ ([\d.]+)\),\s*rgb\(255 255 255 \/ ([\d.]+)\)\)/, 'the selection strip is a white film');
   const rowHover = films(/\.row:hover\s*\{\s*background:\s*rgba\(255,\s*255,\s*255,\s*([\d.]+)\)/, 'a hovered row is a white film');
   const rowActive = films(/\.row:active\s*\{\s*background:\s*rgb\(255 255 255 \/ ([\d.]+)\)/, 'a pressed row is a white film');
-  assert.match(css, /\.row\[aria-selected="true"\]:hover, \.row\[aria-selected="true"\]:active\s*\{\s*background:\s*none;/, 'the selected row takes no second film on hover or press');
   assert.match(css, /--spot-rgb:\s*255 255 255;/, 'the spotlight is white');
   const spotAlpha = (selector) => films(new RegExp(`${selector}::after\\s*\\{[^}]*rgb\\(var\\(--spot-rgb\\) / ([\\d.]+)\\)`), `${selector}'s spotlight`);
   const spot = spotAlpha('(?:^|\\n)\\.spot'); // one spotlight for every .spot (a tile, a machine card)
@@ -280,6 +282,34 @@ test('style.css: text on the window glass and on a tile reaches 4.5:1 even over 
   const footFilm = films(/(?:^|\n)\.foot\s*\{[^}]*background:\s*rgba\(255,\s*255,\s*255,\s*([\d.]+)\)/, 'the footer is a white film');
   const footButton = films(/\.foot \.r button:hover\s*\{\s*background:\s*rgba\(255,\s*255,\s*255,\s*([\d.]+)\)/, 'a hovered footer button is a white film');
   const palFilm = films(/\.pal \.foot\s*\{[^}]*background:\s*rgba\(255,\s*255,\s*255,\s*([\d.]+)\)/, 'the palette footer is a white film');
+  // Every rule that lights a surface (hover, press, keyboard focus, selection) and sets a background must be a film this test works out
+  // above (its alpha is the one modelled) or `none`; a new or raised one fails here by its selector. The selected row takes no second film.
+  const modelled = new Map([
+    ['.kbtn:hover', kbtnHover],
+    ['.chip:hover', hoverAlpha],
+    ['.row:hover', rowHover],
+    ['.row:active', rowActive],
+    ['.row[aria-selected="true"]:hover, .row[aria-selected="true"]:active', 0],
+    ['.mcard:hover', cardAlpha['a hovered machine card']],
+    ['.jcard:hover', cardAlpha['a hovered job card']],
+    ['.foot .r button:hover', footButton],
+    ['.opt:hover', optHover],
+    ['.opt[aria-selected="true"]', Number(optFilm[1])],
+  ]);
+  const lit = [];
+  for (const [, selector, body] of css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    const sel = selector.replace(/\s+/g, ' ').trim();
+    if (!/:hover|:active|:focus-visible|\[aria-selected/.test(sel) || /::-webkit-scrollbar/.test(sel)) continue;
+    const backgrounds = [...body.matchAll(/(?:^|;|\s)background(?:-[a-z]+)?:\s*([^;]+)/g)].map((m) => m[1]);
+    if (!backgrounds.length) continue;
+    const alphas = backgrounds.flatMap((b) => [...b.matchAll(/rgba?\([^)]*?(?:\/\s*|,\s*)([\d.]+)\s*\)/g)].map((m) => Number(m[1])));
+    const nothing = backgrounds.every((b) => /^(?:none|transparent)$/.test(b.trim()));
+    lit.push(sel);
+    assert.ok(modelled.has(sel), `${sel} sets a background that the contrast model does not know: add its film to this test, or use \`none\``);
+    const known = modelled.get(sel);
+    assert.ok(known === 0 ? nothing : !nothing && Math.max(...alphas) <= known + 1e-9, `${sel}: background ${backgrounds.join(' ')} is lighter than the film the model checked (${known})`);
+  }
+  assert.deepEqual([...modelled.keys()].filter((s) => !lit.includes(s)), [], 'every modelled film is still a rule of the stylesheet');
   const glyph = (what, surface) => assert.ok(contrast(token('text'), hex(surface)) >= 4.5, `a key cap glyph (--text) on ${what} ${hex(surface)}`);
   for (const { rgb, alpha } of stops) {
     const g = over(beam, rgb, alpha);
@@ -337,6 +367,7 @@ test('style.css: text on the window glass and on a tile reaches 4.5:1 even over 
   assert.match(tall, /\.eyebrow \{[^}]*position: absolute;[^}]*bottom: calc\(100% \+ 28px\)/, 'the pill stands 28px above the window, above the horizon');
   assert.match(tall, /\.stage::before \{[^}]*height: 1px;[^}]*rgb\(255 170 182 \/ \.35\)/, 'the horizon is a 1px line');
   assert.match(tall, /\.stage::before, \.stage::after \{[^}]*pointer-events: none;[^}]*z-index: 0;/, 'horizon and guides take no pointer and lie behind the window (z-index 1)');
+  assert.match(tall, /\.stage \{[^}]*overflow: clip;/, 'the guides run 160px past the window: the stage clips them, so that the page itself never scrolls (geo.mjs: scrollHeight === innerHeight)');
   assert.match(css, /\.win \{ position: relative; z-index: 1;/);
   assert.match(tall, /\.foot \.l \.logo, \.foot \.l b, \.foot \.l \.sep \{ display: none; \}/, 'the footer gives up the brand the pill carries');
   assert.doesNotMatch(css.slice(0, css.indexOf('@media (min-width: 1280px)')), /\.eyebrow \{[^}]*display:\s*flex/, 'the pill is off by default (shown by the tall-screen query only)');
@@ -367,7 +398,11 @@ test('style.css: round 2 in forced colors, reduced motion and the stage: the spa
   assert.match(css, /\.detail\[data-dir="up"\] \.dv > \* \{ --ry: -6px; \}/);
   assert.match(css, /@keyframes rise \{ from \{ opacity: 0; transform: translateY\(var\(--ry\)\); \} \}/);
   assert.match(css, /\.win\[data-detail\] \.glance \{ display: none; \}/, 'the counters give their 64px to an open detail on a phone');
-  assert.match(css, /@media \(pointer: coarse\) \{[\s\S]*?\.kbtn > span, \.kbtn \.kbd \{ display: none; \}/, 'no key caps on a touch screen');
+  assert.match(css, /@media \(pointer: coarse\) and \(hover: none\) \{[\s\S]*?\.kbtn > span, \.kbtn \.kbd \{ display: none; \}/, 'no key caps on a touch-only screen');
+  assert.match(css, /@media \(pointer: coarse\) and \(hover: none\) \{\s*\.kbtn \{[^}]*min-width: 44px;[^}]*min-height: 44px;/, 'a touch target of 44px');
+  // a pressed card is a hovered one: the :active rule must come after the :hover rules, or the hover transform wins (same specificity)
+  const press = css.indexOf('.mcard:active, .jcard:active { transform: scale(.98); }');
+  assert.ok(press > css.lastIndexOf('.mcard:hover {') && press > css.lastIndexOf('.jcard:hover {'), 'a pressed machine card and a pressed job card shrink a little');
   assert.match(css, /\.kbtn > \.i \{ display: none; \}/, 'and the icon only there');
   assert.match(css, /\.ico\[data-st\]::after \{[^}]*width: 9px;[^}]*height: 9px;[^}]*box-shadow: 0 0 0 2px #131317, 0 0 8px var\(--st\)/);
   // the palette grows out of the command bar, and says the same in the large-screen queries

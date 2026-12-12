@@ -79,7 +79,9 @@ function jobRow(section, state, m, j, now) {
     row.accTone = j.state === 'degraded' ? 'orange' : '';
   } else if (j.state === 'queued') row.accText = 'queued';
   else {
-    row.accText = agoShort(finishedAge(m, j, now, sinceSec(state, now))) || j.state;
+    const ago = agoShort(finishedAge(m, j, now, sinceSec(state, now)));
+    // a failure is red, but never by its colour alone: the word is there for a screen reader (and for colour blindness)
+    row.accText = j.state === 'failed' ? (ago ? `failed · ${ago}` : 'failed') : ago || j.state;
     row.accTone = j.state === 'failed' ? 'red' : '';
   }
   return row;

@@ -1,5 +1,5 @@
 // A sparkline: the last minutes of one load as an inline SVG (a line and a faded area under it), built with createElementNS and
-// attributes only (no style attribute, no HTML). The path `d` is written once per new sample (`rev` of history.js) and not at all
+// attributes only (no style attribute, no HTML). The path `d` is written once per new sample (`n` of history.js: the series' own sample count) and not at all
 // between samples. One unit of x is one sample and the newest is at the right edge, so a new sample moves the whole line one unit
 // to the left: with motion allowed the chart glides that unit over a poll (a Web Animations transform on the group: the compositor
 // does it, the DOM is not written), instead of jumping. The colour is `data-tone` on the svg (CSS: --c); the gradient of the area

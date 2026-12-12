@@ -51,7 +51,7 @@ test('buildList: project groups (worktrees), idle projects, and the rows say wha
   assert.equal(run1.ratio, 0.25);
   assert.equal(run1.sub, 'App / main · Alpha');
   assert.equal(list.rows.find((r) => r.key === 'running:job:a/run2').accText, 'running', 'no total: the state, no bar');
-  assert.equal(list.rows.find((r) => r.key === 'attention:job:a/bad').accText, '2m ago');
+  assert.equal(list.rows.find((r) => r.key === 'attention:job:a/bad').accText, 'failed · 2m ago', 'the state is in the text: red alone is not a message');
   assert.equal(list.rows.find((r) => r.key === 'attention:machine:b').title, 'Beta is offline');
   assert.equal(list.rows.find((r) => r.key === 'attention:machine:b').sub, 'ssh: timed out');
   assert.equal(list.rows.find((r) => r.key === 'projects:project:idle/main').sub, 'idle · ');
@@ -254,8 +254,9 @@ test('buildList: the old failure of an offline or paused machine is not "new": n
   assert.equal(list.counts.targets.failed, 'job:a/new');
   const recent = list.sections.find((s) => s.id === 'recent').rows;
   assert.deepEqual(recent.map((r) => r.sel), ['job:a/ok', 'job:b/old', 'job:b/was-ok', 'job:c/paused-bad'], 'by how long ago it happened: 8m, 1h6m, 1h7m, 2h');
-  assert.equal(recent.find((r) => r.sel === 'job:b/old').accText, agoShort(4010));
-  assert.equal(recent.find((r) => r.sel === 'job:c/paused-bad').accText, agoShort(7205));
+  assert.equal(recent.find((r) => r.sel === 'job:b/old').accText, `failed · ${agoShort(4010)}`);
+  assert.equal(recent.find((r) => r.sel === 'job:a/ok').accText, agoShort(480), 'a job that finished well is only its age (its dot says done)');
+  assert.equal(recent.find((r) => r.sel === 'job:c/paused-bad').accText, `failed · ${agoShort(7205)}`);
   assert.equal(mood(AGED(), new Set(), T), 'bad', 'the fresh failures of the live machines');
   const stale = v2([machine('b', 'Beta', [job('old', 'failed', inProject({ finishedAgoSec: 10 }))], { status: 'offline', updatedAt: T - 4_000_000 })]);
   assert.equal(mood(stale, new Set(), T), 'ok', 'an old failure of an offline machine does not make the background red');

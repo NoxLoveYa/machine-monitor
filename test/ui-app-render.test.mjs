@@ -73,6 +73,7 @@ async function boot({ hash = '', state = raw(JOBS()), keys = {}, phone = false, 
     els[id] = el;
     return el;
   };
+  const stage = make('main', 'stage');
   const win = make('div', 'win');
   for (const id of ['conn', 'conn-text', 'clock', 'glance', 'list', 'detail', 'fstat', 'live']) make('div', id, id === 'conn-text' ? els.conn : id === 'conn' ? body : id === 'list' || id === 'detail' || id === 'glance' || id === 'fstat' ? win : body);
   make('div', 'banner', win);
@@ -572,7 +573,7 @@ test('a finished job counts its age from its machine\'s own report: the old fail
   const state = raw([job('old', 'failed', { finishedAgoSec: 10 })], 0, { a: { status: 'offline', updatedAt: Date.now() - 4_000_000 } });
   const p = await boot({ state });
   assert.equal(p.row('job:a/old', 'attention'), undefined, 'not under Needs attention');
-  assert.equal(p.row('job:a/old', 'recent').parts.text.textContent, '1h ago');
+  assert.equal(p.row('job:a/old', 'recent').parts.text.textContent, 'failed · 1h ago', 'a failure says so in words, not only in red');
   assert.equal(p.root.dataset.mood === 'bad', false, 'and the background is not red for it');
   assert.match(p.els.glance.textContent, /offline|Alpha/i);
   const pane = (await boot({ hash: '#sel=job%3Aa%2Fold', state })).els.detail;
@@ -871,6 +872,16 @@ test('Overview: running jobs are cards (at most six, then "+N more"), a total gi
   assert.equal(p.title(), 'run 2', 'a card opens the job');
 });
 
+test('Overview: with 30 running and 5 queued jobs the line says "+29 more" and the heading counts like the lede, not the first 20', async () => {
+  const jobs = [...Array.from({ length: 30 }, (_, i) => job(`r${i}`, 'running', { label: `run ${i}`, elapsedSec: 200 })), ...Array.from({ length: 5 }, (_, i) => job(`q${i}`, 'queued', { label: `wait ${i}` }))];
+  const p = await boot({ state: raw(jobs) });
+  assert.equal(p.els.detail.querySelectorAll('.jcard').length, 6, 'cards stay at six');
+  assert.equal(p.els.detail.querySelector('.more').textContent, '+29 more', 'of 35 listed, not of 20');
+  assert.equal(p.els.detail.querySelector('.lede .hi').textContent, '30 jobs running on 1 machine.');
+  const heading = p.els.detail.querySelectorAll('h3').map((h) => h.textContent).find((t) => t.startsWith('Running now'));
+  assert.equal(heading, 'Running now30 · 5 queued', 'the heading count is the lede\'s');
+});
+
 test('the job card and the Overview line stay put while the clock runs: a second tick writes nothing but the footer', async () => {
   const p = await boot({ state: raw([job('r0', 'running', { elapsedSec: 200, progress: { done: 58, total: 100, etaSeconds: 160 } })]) });
   p.tick();
@@ -929,17 +940,56 @@ test('a project with no failures and nothing finished has two tiles, and a zero 
   assert.deepEqual(busy.els.detail.querySelectorAll('.tile').map((t) => t.hidden), [false, false, false, false]);
 });
 
-test('the beams are anchored to the window: its top centre goes to the shader as ax and ay (viewport-height units, y up), on resize and when the entrance ends', async () => {
+test('the beams are anchored to the window: its top centre goes to the shader as ax and ay (viewport-height units, y up), on resize (once a frame) and when the entrance ends', async () => {
   const p = await boot({ gl: true }); // the viewport is 1000 x 800
   const saved = globalThis.requestAnimationFrame;
-  globalThis.requestAnimationFrame = () => 0; // the shader's own resize handling asks for a frame
+  const frames = [];
+  globalThis.requestAnimationFrame = (fn) => frames.push(fn); // the shader's own resize handling asks for a frame too
   restore.push(() => { globalThis.requestAnimationFrame = saved; });
+  const flush = () => frames.splice(0).forEach((fn) => fn(0));
+  let measures = 0;
+  const place = (box) => { p.els.win.getBoundingClientRect = () => (measures++, box); };
   assert.deepEqual([p.gl.uniforms.ax, p.gl.uniforms.ay], [0, 0.33], 'until the window is measured the beams are where they were drawn');
-  p.els.win.getBoundingClientRect = () => ({ left: 100, top: 40, width: 800, height: 700 });
-  dom.fireWindow('resize');
+  place({ left: 100, top: 40, width: 800, height: 700 });
+  for (let i = 0; i < 5; i++) dom.fireWindow('resize');
+  assert.equal(measures, 0, 'a resize event measures nothing by itself: it forces a layout');
+  flush();
+  assert.equal(measures, 1, 'a burst of resize events is one measure, in the next frame');
   assert.deepEqual([p.gl.uniforms.ax, p.gl.uniforms.ay], [0, 0.45], 'centred: ax 0; 40px below the top of an 800px viewport: (400 - 40) / 800');
-  p.els.win.getBoundingClientRect = () => ({ left: 300, top: 140, width: 800, height: 700 });
+  place({ left: 300, top: 140, width: 800, height: 700 });
   p.els.win.dispatch('animationend', { target: p.els.win });
+  flush();
   assert.deepEqual([p.gl.uniforms.ax, p.gl.uniforms.ay], [0.25, 0.325], 'the entrance ended: the window is where it stays');
   p.els.win.dispatch('animationend', { target: p.els.list });
+  flush();
+  assert.equal(measures, 2, 'the end of another animation inside it is not a reason to measure');
+});
+
+test('the beams are not measured while the palette is open (the page is drawn at .985), and are again when the page is back at full size', async () => {
+  const p = await boot({ gl: true });
+  const saved = globalThis.requestAnimationFrame;
+  const frames = [];
+  globalThis.requestAnimationFrame = (fn) => frames.push(fn);
+  restore.push(() => { globalThis.requestAnimationFrame = saved; });
+  const flush = () => frames.splice(0).forEach((fn) => fn(0));
+  let measures = 0;
+  p.els.win.getBoundingClientRect = () => (measures++, { left: 100, top: 40, width: 800, height: 700 });
+  const dialog = p.els.palette;
+  p.els.search.click();
+  assert.equal(dialog.open, true);
+  dom.fireWindow('resize');
+  flush();
+  assert.equal(measures, 0, 'a resize with the palette open measures nothing');
+  p.els.stage.dispatch('transitionend', { target: p.els.stage, propertyName: 'transform' });
+  flush();
+  assert.equal(measures, 0, 'nor does the end of the page stepping back');
+  dialog.close();
+  await settle();
+  p.els.stage.dispatch('transitionend', { target: p.els.stage, propertyName: 'transform' });
+  flush();
+  assert.equal(measures, 1, 'the page is back at full size: measured again');
+  assert.deepEqual([p.gl.uniforms.ax, p.gl.uniforms.ay], [0, 0.45]);
+  p.els.stage.dispatch('transitionend', { target: p.els.stage, propertyName: 'opacity' });
+  flush();
+  assert.equal(measures, 1, 'only the transform of the stage counts');
 });

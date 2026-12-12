@@ -137,6 +137,19 @@ test('search: a query written out as typed drops the matches that only scatter i
   assert.equal(titles('dsk')[0], 'Desktop');
 });
 
+test('search: the initials of two words are the query written out ("ct" is "cargo test"), two letters that touch inside a word are not ("Projects")', () => {
+  const index = buildIndex(state(), T);
+  const titles = (q) => search(index, q).map((r) => r.item.title);
+  assert.ok(index.some((i) => i.title === 'Projects'), 'the view that used to win');
+  assert.equal(titles('ct')[0], 'cargo test');
+  assert.ok(titles('ct').includes('Projects'), 'still found, by score');
+  assert.deepEqual([fuzzy('ct', 'Projects').contiguous, fuzzy('ct', 'Projects').spread], [false, 1], 'not written out, but inside one word: ranked by score, never dropped');
+  assert.equal(fuzzy('ct', 'cargo test').contiguous, true);
+  assert.equal(titles('cargo')[0], 'cargo test');
+  assert.ok(!titles('cargo').includes('Turn the background animation off'));
+  assert.ok(!titles('background animation off').includes('cargo test'));
+});
+
 test('search: contiguous matches rank above scattered ones, whatever their score', () => {
   const s = normalizeState({ generatedAt: T, machines: [machine('m', 'M', ['xbxuxixlxd', 'a build job', 'b u i l d'].map((id) => job(id, { kind: 'bench' })))] });
   const out = search(buildIndex(s, T), '!build').map((r) => r.item.title);

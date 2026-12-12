@@ -47,10 +47,19 @@ function start() {
   if (gfx && /[?&]perf\b/.test(location.search)) mountPerf(gfx);
 
   // The beams come in from the window's top edge: where that edge is (top centre, in the shader's space: y up, x and y in units of
-  // the viewport height) is handed to the shader, which eases to it. Measured when the page starts, when the window is resized and
-  // when its entrance ends (it slides in from 24px lower), never per render.
+  // the viewport height) is handed to the shader, which eases to it. Measured when the page starts, when the window is resized (at most
+  // once a frame: a measure forces a layout) and when its entrance ends (it slides in from 24px lower), never per render. Not while the
+  // palette is open (the page is drawn at .985 then): the end of the page's return to full size measures again.
+  let beamFrame = 0;
+  function anchorSoon() {
+    if (beamFrame || typeof requestAnimationFrame !== 'function') return;
+    beamFrame = requestAnimationFrame(() => {
+      beamFrame = 0;
+      anchorBeams();
+    });
+  }
   function anchorBeams() {
-    if (!gfx || typeof win.getBoundingClientRect !== 'function' || !(window.innerHeight > 0)) return;
+    if (!gfx || palette.isOpen || typeof win.getBoundingClientRect !== 'function' || !(window.innerHeight > 0)) return;
     const r = win.getBoundingClientRect();
     if (!(r.width > 0)) return;
     gfx.set('ax', Math.round(((r.left + r.width / 2 - window.innerWidth / 2) / window.innerHeight) * 1000) / 1000);
@@ -356,8 +365,10 @@ function start() {
 
   mountSpotlight();
   if (gfx) {
-    window.addEventListener('resize', anchorBeams);
-    win.addEventListener('animationend', (e) => e.target === win && anchorBeams()); // the entrance ended: the window is where it stays
+    window.addEventListener('resize', anchorSoon);
+    win.addEventListener('animationend', (e) => e.target === win && anchorSoon()); // the entrance ended: the window is where it stays
+    // the page has come back to full size after the palette closed (its scale is a transition of the stage, which never bubbles up from the window)
+    $('stage')?.addEventListener('transitionend', (e) => e.target === $('stage') && e.propertyName === 'transform' && !palette.isOpen && anchorSoon());
   }
   setData(root, 'hidden', document.hidden ? '' : null);
   setData(root, 'bg', app.shaderOn ? null : 'off');

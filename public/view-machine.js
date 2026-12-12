@@ -119,10 +119,10 @@ export function mountMachine(host) {
     setTile(gauges[3], disk ? pct(disk.used) : '—', '', disk ? `${disk.name} · ${bytes(disk.free)} free` : 'no disk reported', disk ? disk.used : null);
     // the last minutes of the three loads that move; a chart is drawn once there is a line to draw, and only for a new sample
     const past = ctx.history.get(m.id);
-    [past.cpu, past.mem, past.gpu].forEach((series, i) => {
+    ['cpu', 'mem', 'gpu'].forEach((key, i) => {
       const chart = gauges[i].chart;
-      chart.hide(series.length < 2);
-      chart.set(series, past.rev);
+      chart.hide(past[key].length < 2);
+      chart.set(past[key], past.n[key]);
     });
 
     const rows = [];

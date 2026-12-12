@@ -185,7 +185,7 @@ html[data-stale] .bar[data-running] > i::after, html[data-stale] .fx { animation
 .kbtn:hover { background: rgb(255 255 255 / .08); }
 .kbtn span { margin-right: 6px; }
 .kbtn .kbd + .kbd { margin-left: 0; }
-.kbtn:active, .chip:active, .mcard:active, .foot .r button:active, .opt:active { transform: scale(.98); }
+.kbtn:active, .chip:active, .foot .r button:active, .opt:active { transform: scale(.98); }
 
 /* the counters: one strip, hairlines between the segments; the number and a muted label on one line. Colour only where something needs action
    (a failure, an unhealthy machine): then the number glows and a led shows. */
@@ -360,6 +360,7 @@ html[data-stale] .bar[data-running] > i::after, html[data-stale] .fx { animation
 .jcard { display: flex; flex-direction: column; width: 100%; min-width: 0; padding: 14px 16px 16px; text-align: left; border-radius: var(--r-2);
   background: linear-gradient(180deg, rgba(255, 255, 255, .035), rgba(255, 255, 255, .012)); box-shadow: inset 0 0 0 1px var(--line), inset 0 1px 0 rgb(255 255 255 / .05); transition: background .25s, box-shadow .25s, transform .08s; }
 .jcard:hover { background: linear-gradient(180deg, rgba(255, 255, 255, .04), rgba(255, 255, 255, .025)); box-shadow: inset 0 0 0 1px var(--line-2), inset 0 1px 0 rgba(255, 255, 255, .08), 0 12px 30px -12px rgb(0 0 0 / .7); transform: translateY(-1px); }
+.mcard:active, .jcard:active { transform: scale(.98); } /* after the two :hover rules above: a pressed card is a hovered one, and the later rule wins */
 .jcard .jh { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .jcard .nm { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .jcard .t { font-weight: var(--w-med); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -458,7 +459,7 @@ html[data-hidden] *, html[data-hidden] *::before, html[data-hidden] *::after { a
    horizon runs across the page at its top edge and two guides fall from its sides (Reflect's horizon, Raycast's centred badge). The
    window's size is two custom properties here (--ww, --wh, --z), so the horizon, the guides and the palette are placed from the same numbers. ===== */
 @media (min-width: 1280px) and (min-height: 1000px) {
-  .stage { --ww: min(1240px, calc(100vw - 56px)); --wh: min(880px, calc(100dvh - 160px)); --z: 1; }
+  .stage { --ww: min(1240px, calc(100vw - 56px)); --wh: min(880px, calc(100dvh - 160px)); --z: 1; overflow: clip; } /* the guides run past the window: they must not make the page scroll */
   .win { width: var(--ww); height: var(--wh); }
   .eyebrow { position: absolute; left: 50%; bottom: calc(100% + 28px); translate: -50% 0; display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 16px 0 6px; border-radius: 99px; white-space: nowrap; font-size: var(--fs-2); line-height: 1;
     background: rgb(14 14 18 / .88); box-shadow: inset 0 1px 0 rgb(255 255 255 / .12), 0 0 0 1px rgb(255 255 255 / .08), 0 10px 30px -10px rgb(0 0 0 / .8); } /* a solid enough ground for --text-3 over the brightest beam (ui-static.test.mjs) */
@@ -545,9 +546,9 @@ html[data-hidden] *, html[data-hidden] *::before, html[data-hidden] *::after { a
   .pal-help dl > div { grid-template-columns: 1fr; }
 }
 @media (max-width: 640px) { .pal .foot .prefixes { display: none; } }
-/* a touch screen has no keyboard: the palette button is only its icon, with no key caps */
-@media (pointer: coarse) {
-  .kbtn { padding: 0 8px; }
+/* a touch-only screen has no keyboard: the palette button is only its icon, with no key caps, and a 44px target */
+@media (pointer: coarse) and (hover: none) {
+  .kbtn { padding: 0 8px; min-width: 44px; min-height: 44px; justify-content: center; }
   .kbtn > .i { display: block; color: var(--text-2); }
   .kbtn > span, .kbtn .kbd { display: none; }
 }

@@ -10,10 +10,11 @@ const state = (...machines) => normalizeState({ generatedAt: 1, machines });
 test('history: one sample of CPU, memory and the busiest GPU per new report', () => {
   const h = createHistory();
   h.record(state(machine('a', 1000)));
-  assert.deepEqual(h.get('a'), { at: 1000, rev: 1, cpu: [10], mem: [25], gpu: [70] });
+  assert.deepEqual(h.get('a'), { at: 1000, n: { cpu: 1, mem: 1, gpu: 1 }, cpu: [10], mem: [25], gpu: [70] });
   h.record(state(machine('a', 2000, { health: { cpu: { pct: 30 }, mem: { used: 2 * GB, total: 4 * GB } } })));
   const got = h.get('a');
-  assert.deepEqual([got.cpu, got.mem, got.gpu, got.rev], [[10, 30], [25, 50], [70], 2], 'a machine with no GPU report adds none');
+  assert.deepEqual([got.cpu, got.mem, got.gpu], [[10, 30], [25, 50], [70]], 'a machine with no GPU report adds none');
+  assert.deepEqual(got.n, { cpu: 2, mem: 2, gpu: 1 }, 'and its GPU chart keeps its revision: each series counts its own samples');
 });
 
 test('history: the same report twice, or a render between polls, adds nothing and keeps the revision', () => {
@@ -23,7 +24,7 @@ test('history: the same report twice, or a render between polls, adds nothing an
   h.record(s);
   h.record(state(machine('a', 1000)));
   assert.equal(h.get('a').cpu.length, 1);
-  assert.equal(h.get('a').rev, 1);
+  assert.deepEqual(h.get('a').n, { cpu: 1, mem: 1, gpu: 1 });
 });
 
 test('history: at most MAX_SAMPLES, the oldest leave first', () => {
@@ -44,7 +45,7 @@ test('history: an offline, paused or never-reporting machine takes no sample; va
   assert.equal(h.get('new').cpu.length, 0);
   assert.deepEqual([h.get('hot').cpu, h.get('hot').mem], [[100], [100]]);
   h.record(state(machine('off', 2, { status: 'offline' })));
-  assert.equal(h.get('off').rev, 0, 'offline stays out');
+  assert.deepEqual(h.get('off').n, { cpu: 0, mem: 0, gpu: 0 }, 'offline stays out');
   h.record(state(machine('off', 3)));
   assert.equal(h.get('off').cpu.length, 1, 'back online: sampling resumes');
 });
@@ -53,7 +54,7 @@ test('history: a machine that left the state is forgotten, an unknown one reads 
   const h = createHistory();
   h.record(state(machine('a', 1), machine('b', 1)));
   h.record(state(machine('b', 2)));
-  assert.deepEqual(h.get('a'), { rev: 0, cpu: [], mem: [], gpu: [] });
+  assert.deepEqual(h.get('a'), { n: { cpu: 0, mem: 0, gpu: 0 }, cpu: [], mem: [], gpu: [] });
   assert.equal(h.get('b').cpu.length, 2);
   h.record(state(machine('a', 5), machine('b', 5)));
   assert.equal(h.get('a').cpu.length, 1, 'a machine that comes back starts a new history');

@@ -1,7 +1,8 @@
 // The short past of every machine: CPU, memory and GPU load from successive snapshots, for the sparklines. In memory only; no timers
 // of its own: the page calls record() after each good poll. A sample is taken only when the machine reported anew (its `updatedAt`
 // moved) and while it answers, so a render between polls, a repeated poll and an offline or paused machine add nothing. At most
-// MAX_SAMPLES per series (3 minutes at the page's 2 s poll); a machine that left the state is forgotten.
+// MAX_SAMPLES per series (3 minutes at the page's 2 s poll); a machine that left the state is forgotten. Each series counts its own
+// samples (`n`), the revision of its chart: a series that took nothing this time (a machine with no GPU report) is not redrawn.
 
 import { gpusOf, isLive } from './model.js';
 
@@ -17,7 +18,7 @@ function sampleOf(m) {
 }
 
 export function createHistory() {
-  const rings = new Map(); // machine id -> { at, rev, cpu: [], mem: [], gpu: [] }
+  const rings = new Map(); // machine id -> { at, n: { cpu, mem, gpu }, cpu: [], mem: [], gpu: [] }
   return {
     // state: a normalized state.
     record(state) {
@@ -26,22 +27,22 @@ export function createHistory() {
       for (const m of state.machines) {
         if (!isLive(m) || !m.updatedAt) continue;
         let ring = rings.get(m.id);
-        if (!ring) rings.set(m.id, (ring = { at: 0, rev: 0, cpu: [], mem: [], gpu: [] }));
+        if (!ring) rings.set(m.id, (ring = { at: 0, n: { cpu: 0, mem: 0, gpu: 0 }, cpu: [], mem: [], gpu: [] }));
         if (ring.at === m.updatedAt) continue;
         ring.at = m.updatedAt;
-        ring.rev++;
         const sample = sampleOf(m);
         for (const key of ['cpu', 'mem', 'gpu']) {
           if (sample[key] === null) continue;
           ring[key].push(sample[key]);
+          ring.n[key]++;
           if (ring[key].length > MAX_SAMPLES) ring[key].shift();
         }
       }
     },
-    // -> { rev, cpu, mem, gpu } (the arrays are the ring itself: read them, do not change them); an empty history for an unknown machine.
-    // `rev` goes up with every new sample, so a view redraws a chart only when it changed.
+    // -> { n: { cpu, mem, gpu }, cpu, mem, gpu } (the arrays are the ring itself: read them, do not change them); an empty history for an
+    // unknown machine. `n[series]` goes up with every new sample of that series, so a view redraws a chart only when its own series changed.
     get(id) {
-      return rings.get(id) || { rev: 0, cpu: [], mem: [], gpu: [] };
+      return rings.get(id) || { n: { cpu: 0, mem: 0, gpu: 0 }, cpu: [], mem: [], gpu: [] };
     },
   };
 }

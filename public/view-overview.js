@@ -49,7 +49,7 @@ function updateCard(el, f, m, now, past) {
   p.cpu.set(cpuShown ? `${Math.round(f.cpu)}%` : '-');
   setData(p.cpuEl, 'tone', cpuTone === 'blue' || cpuTone === 'gray' ? null : cpuTone); // white metal until the load is a worry
   p.chart.tone(f.live ? cpuTone : 'gray');
-  p.chart.set(past.cpu, past.rev);
+  p.chart.set(past.cpu, past.n.cpu);
   [f.mem, f.gpu ? f.gpu.util : null].forEach((v, i) => {
     const meter = p.meters[i];
     const shown = f.live && Number.isFinite(v);
@@ -137,12 +137,15 @@ export function mountOverview(host) {
     }
     const fleet = fleetOf(state, now);
     syncList(cards, fleet, (f) => f.id, (f) => createCard(host, f), (card, f) => updateCard(card, f, state.machines.find((m) => m.id === f.id), now, ctx.history.get(f.id)));
-    const rows = overviewJobRows(state, now, ctx.running);
-    syncList(jobs, rows.slice(0, JOB_CARDS), (r) => r.key, () => createJob(host), updateJob);
-    setHidden(jobs, rows.length === 0);
-    setText(more, rows.length > JOB_CARDS ? `+${rows.length - JOB_CARDS} more` : '');
-    setHidden(more, rows.length <= JOB_CARDS);
-    setText(jobsCount, rows.length ? String(rows.length) : '');
+    // the cards are built for the first JOB_CARDS only, the totals come from the whole list (overviewJobRows would stop at 20)
+    const total = ctx.running.length;
+    const rows = overviewJobRows(state, now, ctx.running.slice(0, JOB_CARDS));
+    syncList(jobs, rows, (r) => r.key, () => createJob(host), updateJob);
+    setHidden(jobs, total === 0);
+    setText(more, total > JOB_CARDS ? `+${total - JOB_CARDS} more` : '');
+    setHidden(more, total <= JOB_CARDS);
+    // the heading counts what the lede counts (running, not queued) and names the queued ones the lede names after it
+    setText(jobsCount, total ? `${counts.running}${counts.queued ? ` · ${counts.queued} queued` : ''}` : '');
     // Nothing running: jobs of a machine that does not answer are not running as far as the page knows, and it says so.
     const unseen = state.machines.flatMap((m) => m.jobs.filter((j) => isStale(m, j)).map(() => m.name || m.id));
     const names = [...new Set(unseen)];
@@ -151,7 +154,7 @@ export function mountOverview(host) {
     const last = lastFinished(state, now);
     setText(emptyLast, last);
     setHidden(emptyLast, !last);
-    setHidden(empty, rows.length > 0);
+    setHidden(empty, total > 0);
   }
 
   return { el, update };

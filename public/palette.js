@@ -40,18 +40,22 @@ function scan(token, text, from, starts) {
   return { score: score - Math.min(skipped, MAX_SKIP_PENALTY), at };
 }
 
-const runs = (at) => at.every((i, n) => n === 0 || i === at[n - 1] + 1);
+// A match that reads as the token written out: its letters are consecutive and it starts a word (or is three letters or more: that is
+// no coincidence), or every letter starts a word ("ct" is the initials of "cargo test"). Two letters that happen to touch in the middle
+// of a word ("ct" in "Projects") are not one: they are ranked by score only. Initials are at most four letters: "b a c k g r o u n d"
+// is no more the word "background" than the ten words are one.
+const runs = (at, starts) => (at.every((i, n) => n === 0 || i === at[n - 1] + 1) && (at.length >= 3 || starts.has(at[0]))) || (at.length <= 4 && at.every((i) => starts.has(i)));
 
 // The best match of one token: the greedy scan from the start, and one scan from each place the first letter occurs; the best score
 // wins, and a contiguous match (the token as it is written) beats a scattered one of any score.
 function bestOf(token, text, starts) {
   let best = scan(token, text, 0, starts);
   if (!best) return null;
-  best.run = runs(best.at);
+  best.run = runs(best.at, starts);
   for (let w = text.indexOf(token[0]); w >= 0; w = text.indexOf(token[0], w + 1)) {
     const m = scan(token, text, w, starts);
     if (!m) continue;
-    m.run = runs(m.at);
+    m.run = runs(m.at, starts);
     if (m.run !== best.run ? m.run : m.score > best.score) best = m;
   }
   return best;
