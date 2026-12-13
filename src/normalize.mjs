@@ -98,7 +98,7 @@ function job(j, machine) {
     // Internal: the process ids of the job, its root first (src/journal.mjs folds a dispatcher into its job by them; removed with policyText).
     pids: list(j.pids, 64, (p) => (Number.isInteger(p) && p >= 0 ? p : undefined)),
     // Internal, too: the root's ancestors (nearest first, at most 16): a row whose parent chain holds a dispatcher belongs to it.
-    ancestorPids: list(j.ancestorPids, 16, (p) => (Number.isInteger(p) && p >= 0 ? p : undefined)),
+    ancestorPids: list(j.ancestorPids, 16, (p) => (Number.isInteger(p) && p >= 1 ? p : undefined)), // a pid is 1 or more, as in src/journal.mjs
     ...extras(j),
   };
 }

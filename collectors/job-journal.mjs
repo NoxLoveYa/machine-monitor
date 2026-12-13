@@ -8,8 +8,10 @@
 // The collector runs on the machine whose clock wrote the times (the origin). It prints that clock's `now` first and converts every
 // time by it, so a skewed clock (or another time zone's offset) never shows. On that machine it also checks, against the shared
 // process snapshot, whether the process that writes a live entry is still there: `ownerAlive` and `originAlive` (a pid that was
-// reused by another process, told by its start time, is not alive; with no start time, or for an entry of another origin machine,
-// there is no answer). The check uses the snapshot's own clock, not this section's. src/journal.mjs links the entries to the rows.
+// reused by another process, told by its start time, is not alive; with no start time or one that is no time of the last year, or for
+// an entry of another origin machine, there is no answer: the pane's note says which). A poll whose process section did not complete
+// keeps the last answers for one poll. The check uses the snapshot's own clock, not this section's. src/journal.mjs links the entries
+// to the rows.
 
 import { PROCS_ID, PROCS_NOW } from '../src/procs.mjs';
 import { ID } from '../src/ids.mjs';
@@ -29,6 +31,9 @@ const HEADER_BYTES = 64; // of that, kept for the `now=` line and the `!more` li
 const TIME_MS = 1500; // Windows: the script stops reading files after this long
 const TIME_SECONDS = 2; // POSIX: the awk that reads the files is ended by `timeout` after this long, where there is a `timeout`
 const EMPTY_POLLS = 2; // a file that is empty this many polls in a row is a bad file, not one being replaced
+const START_PAST_MS = 365 * 86_400_000; // a `pidStart` older than the snapshot's clock by more than this is not epoch milliseconds (ticks, seconds...)
+const START_FUTURE_MS = 86_400_000; // nor is one that far ahead of it
+const HOLD_POLLS = 1; // a poll without a complete process snapshot keeps the last liveness answers for this many polls
 
 export function validate(options) {
   const errors = [];
@@ -121,12 +126,20 @@ export function parseOutput(stdout) {
   return out;
 }
 
+// A `pidStart` that cannot be a start time by the snapshot's clock (a writer that put in ticks, a FileTime or seconds) is wrong data:
+// compared to the real start it would read "gone" for every live entry.
+function badStart(ref, procsNow, shift) {
+  if (!ref || ref.pid === undefined || ref.pidStart === undefined) return false;
+  const t = ref.pidStart - shift;
+  return !(t > procsNow - START_PAST_MS && t < procsNow + START_FUTURE_MS);
+}
+
 // Is the process an entry names still there (undefined: it cannot be told)? A pid with another start time is a recycled one.
 // `procsNow` is the clock the snapshot printed and `p.elapsedSec` was measured by, so `procsNow - elapsed` is when the process started
 // by the origin's clock; `ref.pidStart` is converted to the monitor's clock and `shift` brings it back (the time of the journal
 // section, which is read a moment after the snapshot, never enters). A start time the entry does not give is no proof of anything.
 function alive(ref, byPid, procsNow, shift) {
-  if (!ref || ref.pid === undefined || ref.pidStart === undefined) return undefined;
+  if (!ref || ref.pid === undefined || ref.pidStart === undefined || badStart(ref, procsNow, shift)) return undefined;
   const p = byPid.get(ref.pid);
   if (!p) return false;
   return Math.abs(procsNow - p.elapsedSec * 1000 - (ref.pidStart - shift)) < PID_TOLERANCE_MS;
@@ -185,13 +198,34 @@ export function parse(stdout, options, ctx) {
   const procs = ctx.shared[PROCS_ID];
   const procsNow = ctx.shared[PROCS_NOW];
   const byPid = procs?.length && procsNow !== undefined ? new Map(procs.map((p) => [p.pid, p])) : null;
+  // Only this machine's own processes can be looked up in its snapshot: an entry of another origin says nothing here, and says so.
+  const mine = (e) => LIVE_STATES.has(e.state) && e.origin.machine === ctx.machine;
+  const foreign = new Map(); // origin name -> live entries that name it
+  for (const e of entries) if (LIVE_STATES.has(e.state) && !mine(e)) foreign.set(e.origin.machine, (foreign.get(e.origin.machine) ?? 0) + 1);
+  let wrongStart = 0; // live entries whose `pidStart` is not a time
   if (byPid) {
     const shift = ctx.now - now; // the origin's clock -> the monitor's clock, as the times were converted
+    const answers = new Map();
     for (const e of entries) {
-      // Only this machine's own processes can be looked up in its snapshot: an entry of another origin says nothing here.
-      if (!LIVE_STATES.has(e.state) || e.origin.machine !== ctx.machine) continue;
+      if (!mine(e)) continue;
+      const bad = badStart(e.origin, procsNow, shift) || badStart(e.owner, procsNow, shift);
       e.originAlive = alive(e.origin, byPid, procsNow, shift);
       e.ownerAlive = alive(e.owner, byPid, procsNow, shift);
+      if (bad) wrongStart++;
+      answers.set(e.id, { originAlive: e.originAlive, ownerAlive: e.ownerAlive, bad });
+    }
+    memory.liveness = answers;
+    memory.held = 0;
+  } else if (memory.liveness && (memory.held ?? 0) < HOLD_POLLS) {
+    // The process section did not complete in this poll: nothing can be asked, but dropping every answer would unfold the rows and bring
+    // the policy warnings back for a poll. The last answers stand for one poll.
+    memory.held = (memory.held ?? 0) + 1;
+    for (const e of entries) {
+      const last = mine(e) && memory.liveness.get(e.id);
+      if (!last) continue;
+      e.originAlive = last.originAlive;
+      e.ownerAlive = last.ownerAlive;
+      if (last.bad) wrongStart++;
     }
   }
   // The live entries, and the newest `keep` finished ones (by their end).
@@ -199,14 +233,24 @@ export function parse(stdout, options, ctx) {
   const shown = new Set(finished);
   const result = { journal: { origin: ctx.machine, entries: entries.filter((e) => LIVE_STATES.has(e.state) || shown.has(e)), skipped } };
   const total = skipped.unknownSchema + skipped.bad + skipped.big + skipped.more;
+  const notes = [];
   if (missing || total) {
-    result.notes = [{
+    notes.push({
       id: 'job-journal',
       label: 'Job journal',
       value: missing ? 'folder not found' : `${total} file${total === 1 ? '' : 's'} skipped`,
       detail: missing ? undefined : [['unknown schema', skipped.unknownSchema], ['unreadable', skipped.bad], ['over 16 KB', skipped.big], ['older ones not read (time or size limit)', skipped.more]].filter(([, n]) => n).map(([what, n]) => `${n} ${what}`).join(', '),
       tone: 'orange',
-    }];
+    });
   }
+  // Liveness that cannot be told, and why: without it nothing folds and the policy warnings of the dispatcher's rows stay.
+  const plural = (n) => `${n} live entr${n === 1 ? 'y' : 'ies'}`;
+  for (const [name, n] of [...foreign].slice(0, 5)) {
+    notes.push({ id: 'job-journal-origin', label: 'Job journal', value: `${plural(n)} ${n === 1 ? 'names' : 'name'} origin '${name}', not this machine: map it with \`machines\``, tone: 'orange' });
+  }
+  if (wrongStart) {
+    notes.push({ id: 'job-journal-start', label: 'Job journal', value: `${plural(wrongStart)} ${wrongStart === 1 ? 'has' : 'have'} a pidStart that is not epoch milliseconds of the last year: liveness is not checked`, tone: 'orange' });
+  }
+  if (notes.length) result.notes = notes;
   return result;
 }

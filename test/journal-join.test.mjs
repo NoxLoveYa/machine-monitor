@@ -164,6 +164,67 @@ test('link: a row below a dispatcher that wrote no --journal of its own is the e
   assert.equal(no.job('main', 6001).journalId, undefined);
 });
 
+test('link: of nested live dispatchers the nearest one above the row owns it, whatever the file order', async () => {
+  const rows = [
+    [100, 1, 'cmd.exe', 120, 'cmd /c outer'],
+    [200, 100, 'cmd.exe', 110, 'cmd /c inner'],
+    [300, 200, 'cargo.exe', 100, 'cargo build'],
+  ];
+  const outer = '20261213150000000-100-aaa';
+  const inner = '20261213150000001-200-bbb';
+  const journal = listing([line(live(outer, { pid: 100, startedAgo: 120_000, link: 'nothing-a' })), line(live(inner, { pid: 200, startedAgo: 110_000, link: 'nothing-b' }))]);
+  const { entry, job } = await polled({ journal, main: procsText(rows) });
+  assert.equal(job('main', 300).journalId, `main/job-journal/${inner}`);
+  assert.deepEqual(entry(inner).links, [{ machine: 'main', jobId: 'proc-300' }]);
+  assert.deepEqual(entry(outer).links, []);
+});
+
+test('link: a row that is folded into a job is not also linked to the gate above it', async () => {
+  const rows = [
+    [4100, 1, 'cmd.exe', 150, 'cmd /c gate'],
+    [4200, 4100, 'pwsh.exe', 140, 'pwsh -File C:\\x\\job.ps1 -Class win-run cargo test'],
+    [4242, 4200, 'pwsh.exe', 120, 'pwsh -File C:\\x\\job.ps1 -Class win-run cargo test'],
+  ];
+  const gate = '20261213150100000-4100-ggg';
+  const journal = listing([
+    line(live(ID.job, { pid: 4242, startedAgo: 120_000, link: 'nothing-c' })),
+    line(live(gate, { pid: 4100, startedAgo: 150_000, kind: 'group', class: 'gate', attempts: [], placement: { kind: 'pinned', reason: 'machines given', skipped: [] } })),
+  ]);
+  const { entry, job } = await polled({ journal, main: procsText(rows) });
+  assert.equal(job('main', 4200).foldedInto, `main/job-journal/${ID.job}`);
+  assert.deepEqual(entry(ID.job).folded, [{ machine: 'main', jobId: 'proc-4200' }]);
+  assert.deepEqual(entry(gate).links, []);
+  assert.equal(job('main', 4200).journalId, undefined);
+});
+
+test('an origin name that is not this machine\'s id and has no mapping: nothing folds, the row keeps its warning, the pane says why', async () => {
+  const stranger = live('20261213150200000-5000-sss', { pid: 5000, startedAgo: 40_000, machine: 'main', link: 'nothing-d', placement: { kind: 'fallback', machine: 'main', preferred: 'builder', reason: 'builder unreachable', skipped: [] } });
+  stranger.origin.machine = 'laptop';
+  const { poller, entry, job } = await polled({ journal: listing([line(stranger)]) });
+  const e = entry('20261213150200000-5000-sss');
+  assert.deepEqual([e.ownerAlive, e.originAlive, e.dispatcherGone, e.folded, e.links], [undefined, undefined, false, [], []]);
+  assert.equal(job('main', 5000).foldedInto, undefined);
+  assert.deepEqual(job('main', 5000).policy, { state: 'warn' });
+  assert.ok(poller.snapshot()[0].notes.some((n) => /1 live entry names origin 'laptop', not this machine: map it with `machines`/.test(n.value)));
+});
+
+test('a pidStart in ticks, a FileTime or seconds: the dispatcher is not "gone", nothing folds, the pane counts the entries', async () => {
+  const wrong = (id, start) => {
+    const e = live(id, { pid: 4242, startedAgo: 120_000, link: `nothing-${id}` });
+    e.origin.pidStart = start;
+    e.owner.pidStart = start;
+    return e;
+  };
+  const ids = { ticks: '20261213150300000-4242-ttt', filetime: '20261213150300001-4242-fff', seconds: '20261213150300002-4242-sss' };
+  const journal = listing([line(wrong(ids.ticks, 6e17)), line(wrong(ids.filetime, 1e17)), line(wrong(ids.seconds, 2e9))]);
+  const { poller, entry, job } = await polled({ journal });
+  for (const id of Object.values(ids)) {
+    assert.deepEqual([entry(id).ownerAlive, entry(id).dispatcherGone, entry(id).folded], [undefined, false, []], id);
+  }
+  assert.equal(job('main', 4200).foldedInto, undefined);
+  assert.ok(poller.snapshot()[0].notes.some((n) => /^3 live entries have a pidStart that is not epoch milliseconds/.test(n.value)));
+});
+
 test('link: a link string matches a whole word of the command line, not a part of a longer id', async () => {
   const builder = procsText([
     [20, 1, 'cargo.exe', 60, 'cargo test --run build-12'],

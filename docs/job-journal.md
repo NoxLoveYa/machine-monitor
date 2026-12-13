@@ -142,8 +142,15 @@ A `state` the reader does not know is counted as "unknown schema", like a newer 
 `originAlive` and `ownerAlive` are `true` when a process with that pid started within 5 s of `pidStart`, `false` when it is
 gone or the pid belongs to a newer process. The start is compared by the snapshot's own clock (it prints it first), not by
 the moment the journal was read. An entry with no `pidStart`, or whose `origin.machine` (after the `machines` map) is not
-the machine of the collector, has no answer (`undefined`): nothing folds and it is never "dispatcher gone". An entry that is
-live with `ownerAlive: false` is served with `dispatcherGone: true`.
+the machine of the collector, has no answer (`undefined`): nothing folds and it is never "dispatcher gone". A `pidStart` that is
+no time between the snapshot's clock minus one year and plus one day (ticks, a FileTime or seconds from a careless writer) is wrong
+data and gives no answer either. The pane's note counts both kinds: "N live entries name origin 'X', not this machine: map it with
+`machines`" and "N live entries have a pidStart that is not epoch milliseconds". A poll whose process section did not complete
+keeps the last answers for one poll, so the rows stay folded and the policy warnings do not flash back. An entry that is live with
+`ownerAlive: false` is served with `dispatcherGone: true`.
+
+On a POSIX origin the process start is told by `etime`, which counts uptime: a wall-clock step of more than 5 s (NTP after a resume
+from sleep) can make a live dispatcher read as gone: its start by the new clock differs from the `pidStart` its entry wrote before the step.
 
 ## What the server adds
 
@@ -173,7 +180,8 @@ be alive in the sense above, so a recycled pid never folds an unrelated process.
 
 **Rows below a dispatcher.** A process that writes its own entry may start a helper whose command line carries no link string
 (`hidden-run.js` writes its entry itself). A job row whose parents (up to 16 levels) hold the pid of a live entry's `origin` or
-`owner` is linked to that entry too: `journalId`, the entry's `links` and its verdict.
+`owner` is linked to that entry too: `journalId`, the entry's `links` and its verdict. With nested dispatchers the nearest one above the
+row owns it, whatever the order of the files; a row that is folded into a job is not linked to anything above it.
 
 **Job policy.** A linked or folded row takes its [job policy](../README.md#job-policy) verdict from the entry: a placement of
 `fallback` or `owner` reads as a fallback with the entry's reason, and any other placement gives no verdict, because the

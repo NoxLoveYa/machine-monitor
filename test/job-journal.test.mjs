@@ -177,6 +177,62 @@ test('parse: no start time, no snapshot clock, or another origin machine: livene
   assert.deepEqual([blind.originAlive, blind.ownerAlive], [undefined, undefined]);
 });
 
+test('parse: an origin name that is not this machine\'s id and has no mapping gives no answer, and the note names it', () => {
+  const procs = [proc(100, 1, 'pwsh.exe', 'pwsh job.ps1', 120)];
+  const shared = { _procs: procs, _procsNow: ORIGIN_NOW };
+  const e = live('stranger', { pid: 100 });
+  e.origin.machine = 'other';
+  const lines = [line(e), line(finished('old', { origin: { machine: 'other', pid: 1, pidStart: ago(600_000) } })), line(live('mine', { pid: 100 }))];
+  const r = read(lines, { dir: '/j' }, ctx({ shared }));
+  const by = Object.fromEntries(r.journal.entries.map((x) => [x.id, x]));
+  assert.deepEqual([by.stranger.originAlive, by.stranger.ownerAlive], [undefined, undefined]);
+  assert.deepEqual([by.mine.originAlive, by.mine.ownerAlive], [true, true]);
+  assert.deepEqual(r.notes.map((n) => n.value), ["1 live entry names origin 'other', not this machine: map it with `machines`"], 'a finished entry is not counted');
+  // the map is the fix: the same entry with `machines` is checked
+  const mapped = read(lines, { dir: '/j', machines: { other: 'main' } }, ctx({ shared }));
+  assert.equal(mapped.journal.entries.find((x) => x.id === 'stranger').ownerAlive, true);
+  assert.equal(mapped.notes, undefined);
+});
+
+test('parse: a pidStart that is ticks, a FileTime or seconds is wrong data: no answer, and the note counts it', () => {
+  const procs = [proc(100, 1, 'pwsh.exe', 'pwsh job.ps1', 120)];
+  const shared = { _procs: procs, _procsNow: ORIGIN_NOW };
+  const wrong = (id, start) => {
+    const e = live(id, { pid: 100 });
+    e.origin.pidStart = start;
+    e.owner.pidStart = start;
+    return line(e);
+  };
+  const r = read([wrong('ticks', 6e17), wrong('filetime', 1e17), wrong('seconds', 2e9), line(live('fine', { pid: 100 }))], { dir: '/j' }, ctx({ shared }));
+  const by = Object.fromEntries(r.journal.entries.map((x) => [x.id, x]));
+  for (const id of ['ticks', 'filetime', 'seconds']) assert.deepEqual([by[id].originAlive, by[id].ownerAlive], [undefined, undefined], id);
+  assert.deepEqual([by.fine.originAlive, by.fine.ownerAlive], [true, true]);
+  assert.equal(r.notes.length, 1);
+  assert.match(r.notes[0].value, /^3 live entries have a pidStart that is not epoch milliseconds/);
+  // the edges of the range: the last year and a day ahead are times
+  const edge = (id, by1) => {
+    const e = live(id, { pid: 100 });
+    e.origin.pidStart = ORIGIN_NOW + by1;
+    e.owner.pidStart = ORIGIN_NOW + by1;
+    return line(e);
+  };
+  const near = read([edge('past', -364 * 86_400_000), edge('future', 3_600_000)], { dir: '/j' }, ctx({ shared })).journal.entries;
+  assert.deepEqual(near.map((x) => x.ownerAlive), [false, false], 'a plausible start that does not match the process is a recycled pid');
+});
+
+test('parse: a poll whose process section did not complete keeps the last liveness answers for one poll', () => {
+  const procs = [proc(100, 1, 'pwsh.exe', 'pwsh job.ps1', 120)];
+  const memory = {};
+  const lines = [line(live('a1', { pid: 100 }))];
+  const alive = (shared) => read(lines, { dir: '/j' }, ctx({ memory, shared })).journal.entries[0].ownerAlive;
+  assert.equal(alive({}), undefined, 'nothing to hold before the first snapshot');
+  assert.equal(alive({ _procs: procs, _procsNow: ORIGIN_NOW }), true);
+  assert.equal(alive({}), true, 'held for one poll');
+  assert.equal(alive({}), undefined, 'not for two');
+  assert.equal(alive({ _procs: procs, _procsNow: ORIGIN_NOW }), true);
+  assert.equal(alive({}), true, 'the hold starts again after a good snapshot');
+});
+
 test('parse: a file that stays empty for 2 polls is counted as bad; one empty for a poll keeps its last copy', () => {
   const c = ctx();
   read([line(live('a1'))], { dir: '/j' }, c);
@@ -284,8 +340,8 @@ test('normalizeResult: a result over the cap loses finished entries, never live 
 
 test('normalizeResult: a job\'s ancestor pids are numbers, at most 16, and only a list', () => {
   const ancestors = (v) => normalizeResult({ jobs: [{ label: 'j', ancestorPids: v }] }).jobs[0].ancestorPids;
-  assert.deepEqual(ancestors([10, 'x', -1, 11]), [10, 11]);
-  assert.equal(ancestors(Array.from({ length: 40 }, (_, i) => i)).length, 16);
+  assert.deepEqual(ancestors([10, 'x', -1, 0, 1.5, 11]), [10, 11], 'a pid is 1 or more, as in an entry');
+  assert.equal(ancestors(Array.from({ length: 40 }, (_, i) => i + 1)).length, 16);
   assert.equal(ancestors('10'), undefined);
 });
 

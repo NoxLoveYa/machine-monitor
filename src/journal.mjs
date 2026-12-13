@@ -208,7 +208,7 @@ export function joinJournal(states) {
     if (!per.has(jobId)) per.set(jobId, {});
     return per.get(jobId);
   };
-  const ctx = { states, byId, patch, linked: new Set(), folded: new Set() };
+  const ctx = { states, byId, patch, linked: new Set(), folded: new Set(), dispatchers: new Map() };
   const sources = [];
   const work = [];
   for (const m of states) {
@@ -219,15 +219,27 @@ export function joinJournal(states) {
   }
   // A process row holds a gate and the jobs it started: the row is folded into the job (the more specific entry) first.
   const order = [...work.filter((w) => w.e.kind !== 'group'), ...work.filter((w) => w.e.kind === 'group')];
+  // The live dispatchers of each machine: `<machine>/<pid>` -> the key of the entry that holds the pid (the more specific entry first).
+  for (const w of order) {
+    if (!liveEntry(w.e)) continue;
+    for (const p of livePids(w.e)) {
+      const at = `${w.m.cfg.id}/${p}`;
+      if (!ctx.dispatchers.has(at)) ctx.dispatchers.set(at, entryKey(w.m, w.j, w.e));
+    }
+  }
   const served = new Map(order.map((w) => [w, serve(w.e, w.m, w.j, ctx)]));
   const entries = work.map((w) => served.get(w));
   entries.sort((a, b) => (b.times.requested ?? b.updated ?? 0) - (a.times.requested ?? a.updated ?? 0));
   return { entries, sources, patches };
 }
 
+const entryKey = (origin, source, e) => `${origin.cfg.id}/${source.name}/${e.id}`;
+// The pids of an entry's dispatcher that are alive by the collector's check (an `undefined` answer is not alive: see below).
+const livePids = (e) => [e.originAlive ? e.origin.pid : undefined, e.ownerAlive ? e.owner.pid : undefined].filter((p) => p !== undefined);
+
 function serve(e, origin, source, ctx) {
   const { states, byId, patch } = ctx;
-  const out = { ...e, key: `${origin.cfg.id}/${source.name}/${e.id}`, originMachine: origin.cfg.id, originStatus: origin.status, projectId: source.projectId, ranOn: null, ranOnStatus: null, links: [], folded: [], dispatcherGone: false };
+  const out = { ...e, key: entryKey(origin, source, e), originMachine: origin.cfg.id, originStatus: origin.status, projectId: source.projectId, ranOn: null, ranOnStatus: null, links: [], folded: [], dispatcherGone: false };
   out.worktree = worktreeLabel(states, out.projectId, e.worktree);
   const target = byId.get(lastMachine(e));
   if (target) {
@@ -258,8 +270,10 @@ function serve(e, origin, source, ctx) {
   }
   // 2. folds: on the origin machine, the rows whose process set holds the entry's live dispatcher. The collector has already
   // refused a recycled pid (one that started at another time than the entry says): originAlive and ownerAlive are false then.
+  // An `undefined` liveness (no start time, a start that is no time, an origin name that is not this machine's id, no process
+  // snapshot) also blocks folding: only a pid that is told alive folds or links anything.
   if (answers(origin)) {
-    const pids = new Set([e.originAlive ? e.origin.pid : undefined, e.ownerAlive ? e.owner.pid : undefined].filter((p) => p !== undefined));
+    const pids = new Set(livePids(e));
     if (pids.size) {
       for (const job of origin.view.jobs) {
         const facts = chainOf.get(job);
@@ -272,9 +286,12 @@ function serve(e, origin, source, ctx) {
           const p = patch(origin.cfg.id, job.id);
           p.foldedInto = out.key;
           judge(job, p);
-        } else if (!ctx.linked.has(key) && facts.ancestors.some((p) => pids.has(p))) {
+        } else if (!ctx.linked.has(key) && !ctx.folded.has(key) && !facts.pids.some((p) => ctx.dispatchers.has(`${origin.cfg.id}/${p}`))) {
           // 3. a row below the dispatcher that has no `--journal` in its command line (a helper that wrote its own entry): it is
-          // the entry's job, so it takes the entry's verdict.
+          // the entry's job, so it takes the entry's verdict. The nearest live dispatcher above the row owns it; a row that is
+          // folded into a job (by this entry or another) is the dispatcher's own and is not linked.
+          const nearest = facts.ancestors.find((p) => ctx.dispatchers.has(`${origin.cfg.id}/${p}`));
+          if (nearest === undefined || ctx.dispatchers.get(`${origin.cfg.id}/${nearest}`) !== out.key) continue;
           ctx.linked.add(key);
           const p = patch(origin.cfg.id, job.id);
           p.journalId = out.key;
