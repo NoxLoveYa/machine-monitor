@@ -546,6 +546,21 @@ test('a job of a machine that is offline reads "last seen", is grey, and keeps i
   assert.equal(overview.els.detail.querySelector('.quiet .last').textContent, 'Last: job j3 finished 5m ago', 'and says what finished last (counted from the machine\'s own report)');
 });
 
+test('a machine that says "online" but has not reported for more than two intervals and the poll limit reads like an offline one (a stalled stream)', async () => {
+  const stalled = (age) => raw(JOBS(), 0, { a: { status: 'online', updatedAt: Date.now() - age, intervalMs: 3000, timeoutMs: 1000 } }); // limit: 2 x 3 s + 1 s
+  const p = await boot({ hash: '#sel=job%3Aa%2Fj1', state: stalled(9000) });
+  assert.equal(p.els.detail.querySelector('.pill').textContent, 'Unknown · Alpha offline', 'three intervals without a report: not "Building"');
+  assert.equal(p.els.detail.querySelector('.dv').dataset.stale, '');
+  assert.match(p.els.detail.querySelector('.banner').textContent, /Alpha offline for 9s · showing the last values/);
+  assert.equal(p.rows().some((r) => r.parts.row.state === 'running'), false, 'it is not in the Running section');
+  const m = await boot({ hash: '#sel=machine%3Aa', state: stalled(9000) });
+  const row = m.els.detail.querySelectorAll('.jl .row').find((r) => r.parts.row.sel === 'job:a/j1');
+  assert.equal(row.parts.text.textContent, 'last seen 9s ago');
+  assert.equal(row.dataset.state, 'stale');
+  const fresh = await boot({ hash: '#sel=job%3Aa%2Fj1', state: stalled(6000) });
+  assert.notEqual(fresh.els.detail.querySelector('.dv').dataset.stale, '', 'six seconds is inside the limit: the machine is online');
+});
+
 test('a paused machine reads like an offline one: its jobs are "Unknown", grey, with no bar and no sheen, in the list and in every pane', async () => {
   const state = raw(JOBS(), 0, { a: { status: 'paused', paused: true, updatedAt: Date.now() - 120_000 } });
   const p = await boot({ hash: '#sel=job%3Aa%2Fj1', state });

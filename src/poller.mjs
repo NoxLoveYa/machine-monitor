@@ -1,15 +1,17 @@
 // Polls every machine on its own interval: one combined call per poll, then each collector parses its own section.
 
 import { helpers } from './quote.mjs';
-import { combine, newNonce, splitSections } from './script.mjs';
+import { combine, newNonce, splitSections, streamScript } from './script.mjs';
 import { PROCS_ID, PROCS_NOW, procsScript, parseProcs, parseProcsNow, addCpu } from './procs.mjs';
 import { normalizeResult, mergeResults } from './normalize.mjs';
 import { applyPolicy, compilePolicy } from './policy.mjs';
 import { chainFacts, keepChains, joinJournal } from './journal.mjs';
-import { run as defaultRun } from './runner.mjs';
+import { run as defaultRun, stream as defaultStream } from './runner.mjs';
 import { createSamples, WINDOW_MS } from './history.mjs';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+const LIVED_INTERVALS = 3; // a persistent session that lasted this many intervals was healthy: the next reopen is not a retry
 
 // A job without its policy verdict (the verdict of a machine that does not answer is the last poll's, not a fact).
 const withoutPolicy = ({ policy, ...job }) => job;
@@ -35,9 +37,12 @@ function stableJson(v) {
 
 export class Poller {
   // machines: validated config machines. registry: collector registry. runner(machine, script) -> Promise<{ok, stdout, error}>.
-  constructor(machines, registry, { runner = defaultRun, now = Date.now, sleep: wait = sleep } = {}) {
+  // streamer(machine, { script, nonce, intervalMs }, { signal, onFrame }) -> Promise<{ error?, frames }>: a persistent session of a machine
+  // with `persistent: true`; it calls onFrame(text) for every frame and resolves when the session ends.
+  constructor(machines, registry, { runner = defaultRun, streamer = defaultStream, now = Date.now, sleep: wait = sleep } = {}) {
     this.registry = registry;
     this.runner = runner;
+    this.streamer = streamer;
     this.now = now;
     this.sleep = wait;
     this.stopped = false;
@@ -70,7 +75,12 @@ export class Poller {
 
   start() {
     this.started = true;
-    for (const m of this.machines) if (!m.cfg.paused) this.loop(m);
+    for (const m of this.machines) if (!m.cfg.paused) this.run(m);
+  }
+
+  // The loop of a machine: one session for a `persistent` machine, else a poll per interval.
+  run(m) {
+    return m.cfg.persistent ? this.streamLoop(m) : this.loop(m);
   }
 
   stop() {
@@ -116,7 +126,7 @@ export class Poller {
     this.machines = machines;
     this.samples.keep(machines.map((m) => m.cfg.id));
     for (const old of before.values()) if (!kept.has(old)) this.retire(old);
-    if (this.started && !this.stopped) for (const m of started) if (!m.cfg.paused) this.loop(m);
+    if (this.started && !this.stopped) for (const m of started) if (!m.cfg.paused) this.run(m);
   }
 
   async loop(m) {
@@ -133,19 +143,15 @@ export class Poller {
     }
   }
 
-  // One poll of one machine. Updates m in place.
-  async pollOnce(m) {
-    const at = this.now();
-    m.polledAt = at;
+  // The scripts of the collectors in `list` (and the shared process snapshot when `needProcs`): { sections, asked, broken }.
+  // `asked`: the keys of the collectors that have a script; `broken`: the ones whose script() threw (their result is the error).
+  plan(m, list, needProcs) {
     const os = m.cfg.os;
-    const due = m.collectors.filter((c) => at - c.lastRun >= c.intervalMs);
-    const needProcs = due.some((c) => c.mod.uses?.includes('procs'));
-    const nonce = newNonce();
     const sections = [];
     if (needProcs) sections.push({ id: PROCS_ID, script: procsScript(os) });
     const asked = new Set();
     const broken = new Set();
-    for (const c of due) {
+    for (const c of list) {
       let text = '';
       try {
         text = c.mod.script ? c.mod.script(os, c.options, helpers) || '' : '';
@@ -159,6 +165,18 @@ export class Poller {
         asked.add(c.key);
       }
     }
+    return { sections, asked, broken };
+  }
+
+  // One poll of one machine. Updates m in place.
+  async pollOnce(m) {
+    const at = this.now();
+    m.polledAt = at;
+    const os = m.cfg.os;
+    const due = m.collectors.filter((c) => at - c.lastRun >= c.intervalMs);
+    const needProcs = due.some((c) => c.mod.uses?.includes('procs'));
+    const nonce = newNonce();
+    const { sections, asked, broken } = this.plan(m, due, needProcs);
     let out = {};
     let partial = null; // the run failed (timeout) but produced sections: shown as "degraded", not as a silent "online"
     if (sections.length) {
@@ -179,13 +197,82 @@ export class Poller {
       // The command ended with an error (ssh dropped: 255) after only some sections came back.
       if (!partial && res.code && sections.some((s) => !out[s.id]?.complete)) partial = (res.error || `exit code ${res.code}`).slice(0, 160);
     }
+    await this.ingest(m, { due, needProcs, asked, broken, out, partial });
+  }
+
+  // A machine with `persistent: true`: one session that prints a frame every interval, reopened when it ends. The scripts are built once
+  // per session; a collector that asks to run less often than the frame runs in every k-th frame (the remote loop counts frames).
+  async streamLoop(m) {
+    let failures = 0; // sessions in a row that were short (lived less than LIVED_INTERVALS intervals)
+    while (!this.stopped && !m.stopped) {
+      const interval = m.cfg.intervalMs;
+      const everyOf = (c) => Math.max(1, Math.round(c.intervalMs / interval));
+      const users = m.collectors.filter((c) => c.mod.uses?.includes('procs'));
+      const plan = this.plan(m, m.collectors, users.length > 0);
+      const sections = plan.sections.map((s) => ({ ...s, every: s.id === PROCS_ID ? [...new Set(users.map(everyOf))] : [everyOf(m.collectors.find((c) => c.key === s.id))] }));
+      const nonce = newNonce();
+      let queue = Promise.resolve(); // frames are applied one after the other, in the order they came
+      const onFrame = (text) => {
+        queue = queue.then(() => this.frame(m, plan, text, nonce)).catch((err) => {
+          m.status = 'offline';
+          m.error = String(err?.message || err).slice(0, 160);
+        });
+      };
+      const opened = this.now();
+      m.polledAt = opened;
+      let res;
+      try {
+        res = await this.streamer(m.cfg, { script: streamScript(m.cfg.os, sections, interval, nonce, m.cfg.timeoutMs), nonce, intervalMs: interval }, { signal: m.abort.signal, onFrame });
+      } catch (err) {
+        res = { error: String(err?.message || err), frames: 0 };
+      }
+      await queue;
+      if (m.stopped || this.stopped) return;
+      m.status = 'offline';
+      m.error = `${res.frames ? 'connection lost' : 'cannot connect'}: ${res.error || 'the session ended'}`.slice(0, 160);
+      // A session that lived a few intervals was a dropped link: it is reopened after one interval. A short one (it never connected, or
+      // it ended after a frame or two, as a host that accepts the login and drops it again does) backs off, up to a minute, whatever
+      // it printed: one frame is no proof that the next login will last.
+      failures = this.now() - opened >= LIVED_INTERVALS * interval ? 0 : failures + 1;
+      await this.sleep(Math.min(60_000, interval * 2 ** Math.max(0, failures - 1)));
+    }
+  }
+
+  // One frame of a session: the sections that were due in it.
+  async frame(m, plan, text, nonce) {
+    if (m.stopped || this.stopped) return;
+    const at = this.now();
+    m.polledAt = at;
+    const out = splitSections(text, nonce);
+    if (!Object.keys(out).length) {
+      // A frame in which no section was due: the session is alive and says nothing new. The state of the machine stays as it is.
+      if (m.status === 'online' || m.status === 'degraded') m.updatedAt = at;
+      return;
+    }
+    // A collector with a script of its own is due when its section is in the frame; one that only reads the shared process snapshot
+    // (it has no script) when that section is in the frame and its own interval has passed; any other when its interval has.
+    const due = m.collectors.filter((c) => {
+      if (plan.asked.has(c.key)) return Boolean(out[c.key]);
+      const late = at - c.lastRun >= c.intervalMs;
+      return c.mod.uses?.includes('procs') ? Boolean(out[PROCS_ID]) && late : late;
+    });
+    const needProcs = Boolean(out[PROCS_ID]) && due.some((c) => c.mod.uses?.includes('procs'));
+    await this.ingest(m, { due, needProcs, asked: plan.asked, broken: plan.broken, out, partial: null });
+  }
+
+  // The part of a poll after the output is in: parse every due collector's section and publish the machine's view.
+  async ingest(m, { due, needProcs, asked, broken, out, partial }) {
+    const os = m.cfg.os;
+    const at = m.polledAt;
     const finished = this.now();
     const shared = {};
     if (needProcs) {
       const s = out[PROCS_ID];
       if (s && s.complete) {
-        shared[PROCS_ID] = addCpu(parseProcs(s.text, os), m.memory, finished);
         shared[PROCS_NOW] = parseProcsNow(s.text); // the clock the elapsed times of the rows were measured by
+        // CPU% is a change over the machine's own clock: frames of a persistent session can arrive in a burst (a stalled link that
+        // catches up), and the time they reach this process is no measure of the time between the two snapshots.
+        shared[PROCS_ID] = addCpu(parseProcs(s.text, os), m.memory, shared[PROCS_NOW] ?? finished);
       }
     }
     for (const c of due) {
@@ -304,6 +391,7 @@ export class Poller {
         updatedAt: m.updatedAt,
         ageMs: m.updatedAt ? t - m.updatedAt : null,
         intervalMs: m.cfg.intervalMs,
+        timeoutMs: m.cfg.timeoutMs,
         collectorErrors: m.collectorErrors,
         ...m.view,
         // a machine that does not answer keeps the links of its last poll, but not its verdicts

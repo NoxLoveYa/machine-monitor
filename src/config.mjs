@@ -12,7 +12,9 @@ import { checkJobPolicy, jobPolicyWarning } from './policy.mjs';
 export const DEFAULT_PORT = 8787;
 export const LIMITS = {
   local: { interval: 3000, windowsInterval: 5000, minInterval: 1000, timeout: 10000 },
-  ssh: { interval: 5000, minInterval: 5000, timeout: 8000 },
+  // 15 s: every poll is a new ssh login that starts a shell (PowerShell and its queries on Windows). 5 s made 733 logins in 30 min on one
+  // machine. `persistent: true` keeps one login open instead (see README, Polling).
+  ssh: { interval: 15000, minInterval: 5000, timeout: 8000 },
 };
 
 export function defaultConfigPath(env = process.env, platform = process.platform, home = os.homedir()) {
@@ -99,6 +101,11 @@ function validateMachine(m, i, registry, errors, seen, v2 = false) {
   out.timeoutMs = m.timeoutMs === undefined ? lim.timeout : m.timeoutMs;
   if (!Number.isFinite(out.intervalMs) || out.intervalMs < lim.minInterval) errors.push(`${at}.intervalMs: at least ${lim.minInterval} for ${m.transport} machines`);
   if (!Number.isFinite(out.timeoutMs) || out.timeoutMs < 1000 || out.timeoutMs > 60000) errors.push(`${at}.timeoutMs: between 1000 and 60000`);
+  if (m.persistent !== undefined) {
+    if (typeof m.persistent !== 'boolean') errors.push(`${at}.persistent: true or false`);
+    else if (m.persistent && m.transport !== 'ssh') errors.push(`${at}.persistent: only for ssh machines (a local poll costs no login)`);
+    else if (m.persistent) out.persistent = true;
+  }
   const policyErrors = checkJobPolicy(m.jobPolicy, `${at}.jobPolicy`);
   errors.push(...policyErrors);
   if (m.jobPolicy !== undefined && !policyErrors.length) out.jobPolicy = m.jobPolicy;
@@ -147,7 +154,28 @@ function validateMachine(m, i, registry, errors, seen, v2 = false) {
   return out;
 }
 
-// Returns the normalised config { version, port, collectorPaths, machines, projects, warnings }, or throws ConfigError listing every
+// The optional top-level "steering" object: the words and the limit of the steering figures that belong to one setup (README, "Config").
+// Returns the keys that are set, or undefined (and pushes the problems). The page fills in the defaults.
+const STEERING_KEYS = ['desktopWaitMinutes', 'dispatcherRole', 'waitEstimateLabel'];
+function validateSteering(raw, errors) {
+  if (!isObj(raw)) return void errors.push('steering: must be an object');
+  const out = {};
+  for (const key of Object.keys(raw)) if (!STEERING_KEYS.includes(key)) errors.push(`steering.${key}: unknown key (known: ${STEERING_KEYS.join(', ')})`);
+  const v = raw.desktopWaitMinutes;
+  if (v !== undefined) {
+    if (typeof v === 'number' && Number.isFinite(v) && v >= 1 && v <= 1440) out.desktopWaitMinutes = v;
+    else errors.push('steering.desktopWaitMinutes: a number of minutes from 1 to 1440');
+  }
+  for (const key of ['dispatcherRole', 'waitEstimateLabel']) {
+    const t = raw[key];
+    if (t === undefined) continue;
+    if (typeof t === 'string' && t.trim() && t.length <= 30 && !/[\u0000-\u001f]/.test(t)) out[key] = t.trim();
+    else errors.push(`steering.${key}: a short text (1 to 30 characters)`);
+  }
+  return out;
+}
+
+// Returns the normalised config { version, port, collectorPaths, machines, projects, warnings, steering? }, or throws ConfigError listing every
 // problem. Without "version" the file is version 1 and loads exactly as before; "version": 2 turns on projects, defaults and presets
 // (src/expand.mjs). `hostOs` is the OS of a local machine that does not say.
 export function validateConfig(raw, registry, { hostOs = detectOs() } = {}) {
@@ -161,6 +189,10 @@ export function validateConfig(raw, registry, { hostOs = detectOs() } = {}) {
   if (raw.sshPath !== undefined) {
     if (typeof raw.sshPath !== 'string' || !raw.sshPath || /[\0\r\n]/.test(raw.sshPath)) errors.push('sshPath: the path of the ssh program');
     else sshPath = expandHome(raw.sshPath);
+  }
+  if (raw.steering !== undefined) {
+    const steering = validateSteering(raw.steering, errors);
+    if (steering) config.steering = steering;
   }
   if (raw.collectorPaths !== undefined) {
     if (!Array.isArray(raw.collectorPaths) || !raw.collectorPaths.every((p) => typeof p === 'string' && p)) errors.push('collectorPaths: a list of folder paths');

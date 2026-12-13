@@ -2,7 +2,7 @@
 
 import { spawn, execFile, execFileSync } from 'node:child_process';
 import path from 'node:path';
-import { localCommand, remotePlan } from './script.mjs';
+import { localCommand, remotePlan, streamPlan, splitFrames } from './script.mjs';
 import { systemExecutable } from './executables.mjs';
 
 const MAX_OUTPUT = 4 * 1024 * 1024;
@@ -120,6 +120,88 @@ export function run(machine, script, { signal } = {}) {
     });
     child.on('error', (err) => done({ ok: false, stdout, stderr, error: err.code === 'ENOENT' ? `${path.basename(file)} not found` : err.message }));
     child.on('close', (code) => done({ ok: true, code, stdout, stderr, error: code === 0 ? undefined : sshReason(machine, code, stderr) }));
+  });
+}
+
+// One persistent session: a single ssh login (or local process) that prints a frame every `intervalMs` (src/script.mjs, streamScript).
+// `onFrame(text)` is called for every complete frame. Resolves { error, code, frames } when the session ends, whatever the reason:
+// the process ended, `signal` aborted, no frame came for `timeoutMs + 2 * intervalMs` (the connection hangs), or the output grew
+// past MAX_OUTPUT without a frame. Never rejects. The caller opens a new session if it still wants one.
+// `spawn` (optional): replaces child_process.spawn, so a test can start a stand-in for ssh on a platform that cannot run a script as a program.
+export function stream(machine, { script, nonce, intervalMs }, { signal, onFrame, spawn: start = spawn } = {}) {
+  return new Promise((resolve) => {
+    let buffer = '';
+    let stderr = '';
+    let frames = 0;
+    let settled = false;
+    let timer;
+    let child;
+    const stall = machine.timeoutMs + 2 * intervalMs;
+    const done = (r) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
+      if (child) running.delete(child);
+      resolve({ frames, ...r });
+    };
+    const end = (error) => {
+      if (child) {
+        killTree(child);
+        child.stdout?.destroy();
+        child.stderr?.destroy();
+      }
+      done({ error });
+    };
+    const onAbort = () => end('aborted');
+    const arm = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => end(frames ? `no frame for ${Math.round(stall / 1000)} s` : `no answer in ${Math.round(stall / 1000)} s`), stall);
+    };
+    if (signal?.aborted) return done({ error: 'aborted' });
+    let file = '';
+    try {
+      let command;
+      if (machine.transport === 'local') command = { ...localCommand(machine.os, script), keepStdin: false };
+      else {
+        const plan = streamPlan(machine.os, script);
+        command = { file: systemExecutable('ssh', { sshPath: machine.sshPath }), args: sshArgs(machine, plan.command), stdin: plan.stdin, keepStdin: plan.keepStdin };
+      }
+      file = command.file;
+      child = start(file, command.args, { stdio: [command.stdin === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'], windowsHide: true, shell: false, detached: process.platform !== 'win32' });
+      running.add(child);
+      if (command.stdin !== undefined) {
+        child.stdin.on('error', () => {});
+        if (command.keepStdin) child.stdin.write(command.stdin);
+        else child.stdin.end(command.stdin);
+      }
+    } catch (err) {
+      return done({ error: `cannot start ${file ? path.basename(file) : 'the command'}: ${err.message}`.slice(0, 160) });
+    }
+    arm();
+    signal?.addEventListener('abort', onAbort, { once: true });
+    child.stdout.setEncoding('utf8');
+    child.stderr.setEncoding('utf8');
+    child.stdout.on('data', (d) => {
+      buffer += d;
+      const split = splitFrames(buffer, nonce);
+      buffer = split.rest;
+      for (const text of split.frames) {
+        frames++;
+        arm();
+        try {
+          onFrame?.(text);
+        } catch {
+          /* a bad frame never ends the session */
+        }
+      }
+      if (buffer.length > MAX_OUTPUT) end('output without a frame marker');
+    });
+    child.stderr.on('data', (d) => {
+      if (stderr.length < 8192) stderr += d;
+    });
+    child.on('error', (err) => done({ error: err.code === 'ENOENT' ? `${path.basename(file)} not found` : err.message }));
+    child.on('close', (code) => done({ code, error: code === 0 ? 'the session ended' : sshReason(machine, code, stderr) }));
   });
 }
 

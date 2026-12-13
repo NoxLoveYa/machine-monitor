@@ -11,6 +11,8 @@ import { facetsOf, filterActive, filterEntries, hasSource, isGroup, isLiveEntry,
 import { nameOfIn, runRow } from './list-model.js';
 import { createRow, updateRow } from './list-row.js';
 import { runsOf } from './model.js';
+import { countedEntries, waitFigures, waitLine } from './steer-model.js';
+import { mountSteer } from './view-steer.js';
 
 const HISTORY_LIMIT = 100;
 const CHART_COLOURS = 6; // data-c 1..6 in the stylesheet
@@ -63,7 +65,8 @@ function selector(label, onPick) {
   };
 }
 
-const COLUMNS = ['Class', 'Preferred', 'Ran there', 'Elsewhere', 'Fallbacks', 'Failures', 'Median wait'];
+// The median alone hid the tail (a median of 3 s beside 8,867 s lost): the total, the p90 and the count of long waits are beside it.
+const COLUMNS = ['Class', 'Preferred', 'Ran there', 'Elsewhere', 'Fallbacks', 'Failures', 'Median wait', 'Total wait', 'p90 wait', 'Over 5m'];
 
 // host: { select(row, event), setJobsFilter(patch) }.
 export function mountJobs(host) {
@@ -111,12 +114,14 @@ export function mountJobs(host) {
   const emptyBox = h('div', { class: 'jempty-box' }, noMatch, clear);
   const historyBlock = block('History', historyList, emptyBox);
 
-  const el = h('div', { class: 'dv jobs' }, h('div', { class: 'd-head' }, head.el, h('div', { class: 'hx' }, title, crumbs), pill), howto.el, filters, sourceNote, splitBlock.el, classBlock.el, queueBlock.el, historyBlock.el);
+  const steer = mountSteer();
+
+  const el = h('div', { class: 'dv jobs' }, h('div', { class: 'd-head' }, head.el, h('div', { class: 'hx' }, title, crumbs), pill), howto.el, filters, sourceNote, steer.el, splitBlock.el, classBlock.el, queueBlock.el, historyBlock.el);
 
   const create = () => createRow(host, { inPane: true });
   const refresh = (rowEl, r) => updateRow(rowEl, r, false);
 
-  function updateSplit(stats, nameOf) {
+  function updateSplit(stats, nameOf, waits) {
     const machines = Object.entries(stats.machines)
       .filter(([, m]) => m.jobs > 0 || m.busyMs > 0)
       .sort((a, b) => b[1].jobs - a[1].jobs || b[1].busyMs - a[1].busyMs || (a[0] < b[0] ? -1 : 1));
@@ -175,7 +180,8 @@ export function mountJobs(host) {
           },
         );
         const infra = m.infraMs ? `${duration(m.infraMs / 1000)} lost to infra` : '';
-        setText(p.figures, [`${m.fallbacks} fallback`, `${m.owner} -Local`, `${m.failures} failed`, `${m.infra} infra`, infra].filter(Boolean).join(' · '));
+        const waited = waitLine(waits.machines[key]);
+        setText(p.figures, [`${m.fallbacks} fallback`, `${m.owner} -Local`, `${m.failures} failed`, `${m.infra} infra`, infra, waited ? `waited ${waited}` : ''].filter(Boolean).join(' · '));
       },
     );
     // what is in no machine's count comes first ("3 jobs ran nowhere (infra) · 4 gates"), then how to read the figures
@@ -183,7 +189,7 @@ export function mountJobs(host) {
     setText(splitNote, [outside ? `${outside}.` : '', machines.length ? 'Busy time is the sum of the attempts that ended, infra attempts included. Bars compare the machines.' : 'No job has run on a machine yet.', 'The figures are the whole window; the filters narrow the queue and the history.'].filter(Boolean).join(' '));
   }
 
-  function updateClasses(stats, nameOf) {
+  function updateClasses(stats, nameOf, waits) {
     const rows = Object.entries(stats.classes).sort((a, b) => b[1].total - a[1].total || (a[0] < b[0] ? -1 : 1));
     setHidden(classBlock.el, rows.length === 0);
     syncList(
@@ -198,9 +204,11 @@ export function mountJobs(host) {
       },
       (row, { name, c }) => {
         const elsewhere = Object.entries(c.elsewhere).sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).map(([k, n]) => `${nameOf(k)} ${n}`).join(' · ');
-        const values = [name, c.preferred ? nameOf(c.preferred) : '—', `${c.ranThere} of ${c.total}${c.nowhere ? ` · ${c.nowhere} never ran` : ''}`, elsewhere || 'none', String(c.fallbacks), String(c.failures), c.medianWaitMs === null ? '—' : duration(c.medianWaitMs / 1000) || '0s'];
+        const wf = waits.classes[name];
+        const values = [name, c.preferred ? nameOf(c.preferred) : '—', `${c.ranThere} of ${c.total}${c.nowhere ? ` · ${c.nowhere} never ran` : ''}`, elsewhere || 'none', String(c.fallbacks), String(c.failures), c.medianWaitMs === null ? '—' : duration(c.medianWaitMs / 1000) || '0s', wf?.n ? duration(wf.totalMs / 1000) || '0s' : '—', wf?.p90Ms != null ? duration(wf.p90Ms / 1000) || '0s' : '—', wf?.n ? String(wf.slow) : '—']; // fewer than 5 waits: no p90 (steer-model.js P90_MIN_JOBS)
         values.forEach((v, i) => setText(row.parts.cells[i], v));
         setData(row.parts.cells[2], 'weak', c.ranThere < c.total ? '' : null); // less than all of them ran on the preferred machine: the line to look at
+        setData(row.parts.cells[9], 'weak', wf?.slow ? '' : null); // jobs that waited over 5 minutes: the other line to look at
       },
     );
   }
@@ -233,8 +241,10 @@ export function mountJobs(host) {
     projectSelect.set('All projects', facets.projects, f.p);
     if (search.value !== f.q) search.value = f.q;
 
-    updateSplit(stats, nameOf);
-    updateClasses(stats, nameOf);
+    const waits = waitFigures(countedEntries(state), now);
+    updateSplit(stats, nameOf, waits);
+    updateClasses(stats, nameOf, waits);
+    steer.update(state, now);
 
     // the queue and the history: the runs of the window, filtered
     const byEntry = new Map(runsOf(state).map((r) => [r.e, r]));

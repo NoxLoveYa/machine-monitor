@@ -56,7 +56,30 @@ export function fixedSinceOf(entries) {
 const endedOf = (e) => num(e.times?.ended) ?? num(e.updated) ?? 0;
 // The time a finished job ended (the order of the history), a live one's last write.
 export const endedAt = endedOf;
-export const WAIT_ALERT_MS = 10 * 60_000; // a wait that long with a machine unreachable is a thing to look at
+export const WAIT_ALERT_MS = 10 * 60_000; // a job that has waited this long, for any reason, is a thing to look at
+export const DESKTOP_WAIT_MS = 60 * 60_000; // the default: past this wait the dispatching machine should take the job (see setSteering)
+
+// The setup's own limit and words (the config's "steering" object, README): the wait after which the dispatching machine (the
+// "desktop") should take a job, what to call that machine's role, and what the producer's wait estimate is an estimate of. The page
+// sets them from every state it takes in; before that, and for a config without them, these defaults stand.
+export const STEERING_DEFAULTS = { desktopWaitMinutes: DESKTOP_WAIT_MS / 60_000, dispatcherRole: 'desktop', waitEstimateLabel: 'laptop wait' };
+let steering = { ...STEERING_DEFAULTS };
+export function setSteering(raw) {
+  const o = raw && typeof raw === 'object' ? raw : {};
+  const text = (v, fallback) => (typeof v === 'string' && v.trim() && v.length <= 30 ? v.trim() : fallback);
+  steering = {
+    desktopWaitMinutes: Number.isFinite(o.desktopWaitMinutes) && o.desktopWaitMinutes >= 1 ? o.desktopWaitMinutes : STEERING_DEFAULTS.desktopWaitMinutes,
+    dispatcherRole: text(o.dispatcherRole, STEERING_DEFAULTS.dispatcherRole),
+    waitEstimateLabel: text(o.waitEstimateLabel, STEERING_DEFAULTS.waitEstimateLabel),
+  };
+}
+export const steeringNow = () => steering;
+export const desktopWaitMs = () => steering.desktopWaitMinutes * 60_000;
+// "an hour", "2 hours", "90 min": the limit in words.
+export function desktopWaitWords() {
+  const m = steering.desktopWaitMinutes;
+  return m === 60 ? 'an hour' : m % 60 === 0 ? `${m / 60} hours` : `${m} min`;
+}
 
 // The key of an entry's group (its gate): the same key without the id, then the parent's id. null when it has no parent. (A key is
 // `<machine>/<source name>/<id>`, so a gate and its jobs share the front of it.)
@@ -251,8 +274,11 @@ export function placementWords(e) {
   const p = e.placement;
   if (!p) return '';
   const reason = p.reason || '';
-  if (p.kind === 'fallback') return reason ? `fallback: ${reason}` : 'fallback';
-  return reason || KIND_WORDS[p.kind] || '';
+  // the producer's laptop wait estimate, when its reason does not already say it
+  const estimate = estimateWords(e);
+  const said = estimate && /~\s*\d/.test(reason) ? '' : estimate;
+  const words = p.kind === 'fallback' ? (reason ? `fallback: ${reason}` : 'fallback') : reason || KIND_WORDS[p.kind] || '';
+  return [words, said].filter(Boolean).join(' · ');
 }
 
 // "Laptop busy flag · Mac slot taken": the machines passed over and why.
@@ -269,15 +295,46 @@ export function waitWords(e, nameOf, now) {
 
 export const waitSince = (e) => num(e.wait?.since) ?? num(e.times?.requested);
 
-// A waiting entry that has waited long while a machine is unreachable: the thing worth a look. -> { waitedSec, machines: [name] } | null
+// What a machine's `why` in a wait says, as one word: the scheduler's text is short and free ("busy flag", "held for a gate",
+// "slot taken", "exclusive job running"), so this reads it by keywords. 'other' keeps the scheduler's own words on show.
+export function reasonKind(why) {
+  const t = String(why || '');
+  if (/unreachable|down since|offline/i.test(t)) return 'unreachable';
+  if (/exclusive/i.test(t)) return 'exclusive';
+  if (/held|hold|reserved|gate|lease/i.test(t)) return 'held';
+  if (/full|slot|busy|cap\b|cpu|mem|load|no room|taken/i.test(t)) return 'full';
+  return 'other';
+}
+
+// Why an entry waits, per machine, in words: "Mac unreachable since 14:02 · Laptop held for a gate". `kinds`: the reason words
+// (unreachable, exclusive, held, full, other), each once, in the order of the machines.
+export function waitReasons(e, nameOf) {
+  const parts = [];
+  const kinds = [];
+  for (const m of e.wait?.machines || []) {
+    const down = Number.isFinite(m.downSince) || /unreachable/i.test(m.why || '');
+    const kind = down ? 'unreachable' : reasonKind(m.why);
+    if (!kinds.includes(kind)) kinds.push(kind);
+    parts.push(down ? `${nameOf(m.machine)} unreachable${Number.isFinite(m.downSince) ? ` since ${clockShort(m.downSince)}` : ''}` : `${nameOf(m.machine)} ${m.why || ''}`.trim());
+  }
+  return { text: parts.join(' · '), kinds };
+}
+
+// A waiting entry that has waited over WAIT_ALERT_MS, whatever the reason (a machine unreachable, held for a gate, full, exclusive, none
+// given): the thing worth a look. -> { waitedSec, text, kinds, overDesktopLimit } | null. `overDesktopLimit`: past the limit after which the
+// dispatching machine should take the job (desktopWaitMs). An entry whose dispatcher process is gone (`ownerAlive === false`) waits for
+// nobody: it is no wait (the "dispatcher gone" row says it).
 export function longWait(e, nameOf, now) {
   if (e.state !== 'waiting' && e.state !== 'queued') return null;
-  const down = (e.wait?.machines || []).filter((m) => Number.isFinite(m.downSince) || /unreachable/i.test(m.why || ''));
+  if (e.ownerAlive === false) return null;
   const since = waitSince(e);
-  if (!down.length || since === undefined || now - since < WAIT_ALERT_MS) return null;
-  const first = down[0];
-  return { waitedSec: (now - since) / 1000, text: `${nameOf(first.machine)} unreachable${Number.isFinite(first.downSince) ? ` since ${clockShort(first.downSince)}` : ''}` };
+  if (since === undefined || now - since < WAIT_ALERT_MS) return null;
+  const why = waitReasons(e, nameOf);
+  return { waitedSec: (now - since) / 1000, text: why.text || 'no reason in the journal', kinds: why.kinds, overDesktopLimit: now - since > desktopWaitMs() };
 }
+
+// "laptop wait ~35 min" from the optional `placement.waitEstimateMin` (the producer's estimate when it chose the machine), else ''.
+export const estimateWords = (e) => (num(e.placement?.waitEstimateMin) !== undefined ? `${steering.waitEstimateLabel} ~${Math.round(e.placement.waitEstimateMin)} min` : '');
 
 // Is the dispatcher of a live entry still there, in words. The collector cannot always tell (no start time in the file, no process
 // snapshot, a machine it does not map): `ownerAlive` is then missing, and that is "not known", never "gone".

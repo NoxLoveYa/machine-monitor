@@ -165,14 +165,16 @@ test('the timeline: requested, the wait, the attempts with their result, the end
   assert.match(timelineOf(running('r'), nameOf, NOW).at(-1).text, /^Attempt 1 on Laptop · running 2m 00s$/);
 });
 
-test('a long wait on an unreachable machine is a thing to look at: ten minutes, and only with a machine down', () => {
+test('a long wait is a thing to look at: ten minutes, whatever the reason (an unreachable machine, a busy one)', () => {
   const nameOf = (k) => ({ mini: 'Mac' })[k] ?? k;
   const down = (since, ago) => waiting('w', { wait: { since: NOW - ago, position: 1, of: 1, machines: [{ machine: 'mini', why: 'unreachable', downSince: since }] }, times: { requested: NOW - ago } });
   assert.equal(longWait(down(NOW - 20 * MIN, 5 * MIN), nameOf, NOW), null, 'five minutes is not long');
   const long = longWait(down(NOW - 20 * MIN, 12 * MIN), nameOf, NOW);
   assert.equal(Math.round(long.waitedSec / 60), 12);
   assert.equal(long.text, `Mac unreachable since ${clockShort(NOW - 20 * MIN)}`);
-  assert.equal(longWait(waiting('busy', { times: { requested: NOW - 30 * MIN }, wait: { since: NOW - 30 * MIN, position: 1, of: 1, machines: [{ machine: 'builder', why: 'busy flag' }] } }), nameOf, NOW), null, 'a busy machine is not an unreachable one');
+  const busy = longWait(waiting('busy', { times: { requested: NOW - 30 * MIN }, wait: { since: NOW - 30 * MIN, position: 1, of: 1, machines: [{ machine: 'builder', why: 'busy flag' }] } }), nameOf, NOW);
+  assert.equal(busy.text, 'builder busy flag', 'a busy machine is a reason too: the journal’s words');
+  assert.deepEqual(busy.kinds, ['full']);
 });
 
 test('the machine pane lines: where the window ran here, and what a dispatching machine has live', () => {
@@ -277,6 +279,17 @@ test('"dispatcher gone" and a long wait on an unreachable machine are in Needs a
   assert.notEqual(byKey['attention:run:main/job-journal/gone1'].tone, 'red');
 });
 
+test('a waiting entry whose dispatcher process is gone gives the "dispatcher gone" row and nothing else: no wait row, no idle row', () => {
+  const gone = waiting('g1', { ownerAlive: false, dispatcherGone: true, times: { requested: NOW - 180 * MIN }, wait: { since: NOW - 180 * MIN, position: 1, of: 1, machines: [{ machine: 'builder', why: 'busy flag' }] } });
+  const alive = waiting('w1', { ownerAlive: true, times: { requested: NOW - 180 * MIN }, wait: { since: NOW - 180 * MIN, position: 1, of: 1, machines: [{ machine: 'builder', why: 'busy flag' }] } });
+  const attention = (entries) => buildList(stateOf(entries), NOW).sections.find((s) => s.id === 'attention').rows;
+  assert.deepEqual(attention([gone]).map((r) => r.key), ['attention:run:main/job-journal/g1']);
+  const both = attention([gone, alive]);
+  assert.deepEqual(both.map((r) => r.key), ['attention:run:main/job-journal/g1', 'attention:wait:run:main/job-journal/w1', 'attention:idle:builder', 'attention:idle:main'], 'the one that still waits keeps its rows: the machine it names, and the dispatching machine, past its hour');
+  assert.equal(both.some((r) => r.key === 'attention:wait:run:main/job-journal/g1'), false);
+  assert.match(both[1].sub, /waiting 3h 00m \(full\): Builder busy flag . over an hour: the desktop should take it$/, 'past an hour, in the default words');
+});
+
 test('a job on a machine that does not answer is grey "<machine> not answering" and not counted as running; one whose dispatcher machine is offline says last seen', () => {
   const down = MACHINES.map((m) => (m.id === 'builder' ? { ...m, status: 'offline' } : m));
   const state = stateOf([running('r1'), waiting('w1')], down);
@@ -332,7 +345,9 @@ test('a running job whose dispatcher machine does not answer is grey "<dispatche
   const back = stateOf([running('r1'), gone, stuck]);
   assert.equal(runsOf(back).find((r) => r.e.id === 'r1').originLive, true);
   assert.equal(buildList(back, NOW).counts.running, 2);
-  assert.equal(buildList(back, NOW).sections.find((s) => s.id === 'attention').rows.length, 2, 'the gone dispatcher and the long wait');
+  const attention = buildList(back, NOW).sections.find((s) => s.id === 'attention').rows;
+  assert.equal(attention.length, 3, 'the gone dispatcher, the long wait, and the machine with room that the wait names');
+  assert.ok(attention.some((r) => r.key === 'attention:idle:mini'));
 });
 
 test('a finished entry does not depend on its dispatcher machine', () => {

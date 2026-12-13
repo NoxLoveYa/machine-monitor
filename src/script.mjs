@@ -106,6 +106,81 @@ export function remotePlan(os, script, timeoutMs = 8000) {
 
 export const remoteCommand = (os, script, timeoutMs) => remotePlan(os, script, timeoutMs).command;
 
+// --- a persistent session: one ssh login that prints a frame every `intervalMs`, for as long as it lives.
+// A frame is the sections that are due in it (begin/end markers as in combine()), then the frame marker line.
+// sections: [{ id, script, every: [k, ...] }]: a section runs in frame n when n % k is 0 for any k (a collector that asks to run
+// less often than the frame has a larger k). The loop ends by itself when the connection goes: POSIX through the SIGPIPE of its
+// next write; Windows through a second runspace that waits for the end of standard input (the stub reads one line of it, then the
+// stream stays open). A section that hangs does not wait for either: POSIX starts a watchdog at the top of every frame that ends the
+// process group (and the session with it) `watchdogSeconds(timeoutMs)` later, unless the frame is done first; Windows has the
+// runspace, which ends the process tree the moment the connection closes, whatever the main thread is doing.
+export const frameMarker = (nonce) => `@@mm:${nonce}:frame@@`;
+
+export function streamScript(os, sections, intervalMs, nonce, timeoutMs = 8000) {
+  const seconds = Math.max(1, Math.round(intervalMs / 1000));
+  const due = (s, test) => s.every.map((k) => test(k)).join(os === 'windows' ? ' -or ' : ' || ');
+  const parts = [];
+  if (os === 'windows') {
+    parts.push(
+      `$ErrorActionPreference='SilentlyContinue';$ProgressPreference='SilentlyContinue'`,
+      `try{[Console]::OutputEncoding=New-Object Text.UTF8Encoding $false}catch{}`,
+      `$w=[PowerShell]::Create();$null=$w.AddScript('[void][Console]::In.Read();taskkill /pid '+$PID+' /t /f').BeginInvoke()`,
+      `$i=0`,
+      `while($true){`,
+    );
+    for (const s of sections) {
+      parts.push(`if(${due(s, (k) => `($i % ${k}) -eq 0`)}){`, `'${marker(nonce, 'begin', s.id)}'`, `try{ & {`, minify(s.script), `} }catch{}`, `'${marker(nonce, 'end', s.id)}'`, `}`);
+    }
+    parts.push(`'${frameMarker(nonce)}'`, `[Console]::Out.Flush()`, `$i++`, `Start-Sleep -Seconds ${seconds}`, `}`);
+  } else {
+    parts.push(`i=0`, `while :; do`, `( sleep ${watchdogSeconds(timeoutMs)} & s=$!; trap 'kill $s 2>/dev/null; exit 0' TERM; wait $s; kill -KILL 0 ) >/dev/null 2>&1 & w=$!`);
+    for (const s of sections) {
+      parts.push(`if ${due(s, (k) => `[ $((i % ${k})) -eq 0 ]`)}; then`, `printf '%s\\n' '${marker(nonce, 'begin', s.id)}'`, `(`, minify(s.script), `) 2>/dev/null`, `printf '%s\\n' '${marker(nonce, 'end', s.id)}'`, `fi`);
+    }
+    parts.push(`kill $w 2>/dev/null`, `printf '%s\\n' '${frameMarker(nonce)}' || exit 0`, `i=$((i+1))`, `sleep ${seconds}`, `done`);
+  }
+  return parts.join('\n') + '\n';
+}
+
+// What ssh runs and sends for a persistent session: { command, stdin, keepStdin }. The same stub and encoding as remotePlan, without
+// the watchdog of one poll; on Windows the script line is written and standard input stays open (see streamScript).
+export function streamPlan(os, script) {
+  if (os === 'windows') {
+    const stub = Buffer.from(WINDOWS_STUB, 'utf16le').toString('base64');
+    return {
+      command: `powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ${stub}`,
+      stdin: `${gzipSync(Buffer.from(script, 'utf8')).toString('base64')}\n`,
+      keepStdin: true,
+    };
+  }
+  return { command: `sh -c "$(printf %s ${Buffer.from(script, 'utf8').toString('base64')} | base64 -d)"`, stdin: undefined, keepStdin: false };
+}
+
+// Splits what a session has printed so far into the frames that are complete: { frames: [text], rest }. A marker counts only as a whole
+// line (as in splitSections): the same text in the middle of a line of a section's output is no frame end.
+export function splitFrames(buffer, nonce) {
+  const mark = frameMarker(nonce);
+  const frames = [];
+  let rest = String(buffer);
+  for (;;) {
+    let i = -1;
+    for (let from = 0; ; ) {
+      const at = rest.indexOf(mark, from);
+      if (at < 0) break;
+      const end = at + mark.length;
+      if ((at === 0 || rest[at - 1] === '\n') && (rest[end] === '\n' || (rest[end] === '\r' && rest[end + 1] === '\n'))) {
+        i = at;
+        break;
+      }
+      from = at + 1;
+    }
+    if (i < 0) break;
+    frames.push(rest.slice(0, i));
+    rest = rest.slice(rest.indexOf('\n', i) + 1);
+  }
+  return { frames, rest };
+}
+
 // Splits combined output into { id: { text, complete } }.
 export function splitSections(stdout, nonce) {
   const out = {};
