@@ -17,10 +17,11 @@ export function test(re, text) {
   return m ? { ok: true, groups: { ...(m.groups || {}) } } : { ok: false, groups: {} };
 }
 
-// True when a quantified group contains a quantifier, as in (a+)+ or (\w+\s?)*: such a pattern can take exponential time on
-// a non-matching input and would freeze the server. Best effort: it does not see overlapping alternations such as (a|a)+.
+// True when a quantified group contains a quantifier or a top-level "|", as in (a+)+, (\w+\s?)* or (a|a)+: such a pattern can
+// take exponential time on a non-matching input and would freeze the server. Best effort, on the pattern text only: it refuses
+// every repeated alternation, also the harmless ones such as (a|b)+ (write [ab]+ instead).
 export function hasNestedQuantifier(pattern) {
-  const stack = [];
+  const stack = []; // per open group: { repeats: it holds a quantifier, alt: it holds a "|" of its own }
   let inClass = false;
   for (let i = 0; i < pattern.length; i++) {
     const ch = pattern[i];
@@ -31,15 +32,18 @@ export function hasNestedQuantifier(pattern) {
     } else if (ch === '[') {
       inClass = true;
     } else if (ch === '(') {
-      stack.push(false);
+      stack.push({ repeats: false, alt: false });
+    } else if (ch === '|') {
+      if (stack.length) stack[stack.length - 1].alt = true;
     } else if (ch === ')') {
       const inner = stack.pop();
+      if (!inner) continue;
       const next = pattern[i + 1];
       const quantified = next === '+' || next === '*' || (next === '{' && /^\{\d+(?:,\d*)?\}/.test(pattern.slice(i + 1)));
-      if (quantified && inner) return true;
-      if (stack.length && (inner || quantified)) stack[stack.length - 1] = true;
+      if (quantified && (inner.repeats || inner.alt)) return true;
+      if (stack.length && (inner.repeats || quantified)) stack[stack.length - 1].repeats = true;
     } else if ((ch === '+' || ch === '*' || (ch === '{' && /^\{\d+(?:,\d*)?\}/.test(pattern.slice(i)))) && stack.length) {
-      stack[stack.length - 1] = true;
+      stack[stack.length - 1].repeats = true;
     }
   }
   return false;

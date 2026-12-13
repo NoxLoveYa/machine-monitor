@@ -239,23 +239,37 @@ not: on the machine you work on, for example. It reads the jobs the collectors a
 | Key | Meaning |
 |---|---|
 | `warnKinds` | Job kinds (`build`, `test`, `analysis`, or the `kind` your own collector sets; case does not matter) that should not run on this machine. Without it the policy does nothing. |
-| `allow` | Patterns (case-insensitive regular expressions, written like the `processes` rules, with the same safety check). A job is allowed, and shown as any other, when one matches its own command line **or the command line of any of its parent processes** (up to 16 levels). A job from a collector with no process (it only has a label and detail) is matched on that text. |
+| `allow` | Patterns (case-insensitive regular expressions, written like the `processes` rules, with the same safety check; an empty pattern is refused). A job is allowed, and shown as any other, when one matches its own command line **or the command line of any of its parent processes** (up to 16 levels). A job from a collector with no process (it only has a label and detail) is matched on that text. |
 | `fallback` | One pattern, matched in the same places. A match means the job runs here on purpose: it is not a warning but is marked "runs here as a fallback". A named group `(?<reason>...)` is shown as the reason. An `allow` match wins over `fallback`. |
 
 Only a job that is running (or degraded) on a machine that answers is judged. The reason for a fallback has to be in a command
 line, so let the program that starts the job put it there: in the example a launcher script run as
 `launch.sh --local "remote machines offline" cargo build` makes the build a fallback with that reason. The machine's own
 `jobPolicy` replaces the default as a whole (a machine with `"jobPolicy": {}` has none). A bad pattern is a config error that
-names the key (`machines[0].jobPolicy.allow[1]: invalid pattern ...`).
+names the key (`machines[0].jobPolicy.allow[1]: invalid pattern ...`). `allow` or `fallback` without `warnKinds` is a config
+warning: nothing is judged.
+
+Limits of the match:
+
+- **A marker in the middle of a long command line is not seen on Windows.** The Windows probe keeps only the first 400 and the
+  last 1000 characters of a command line over 1500 characters, so put the marker (a script name, a `--local "..."` flag) near
+  the start or the end.
+- **An unreadable command line is skipped.** A process that is elevated, or otherwise closed to the monitor, has an empty
+  command line and matches no pattern. Its parents still do.
+- **One `allow` marker anywhere in the 16 levels above a job allows every build under it.** If the pattern also
+  matches a process high in the tree (a terminal or an editor), every build started under it is allowed. Anchor the patterns
+  (`^node .*run-nightly\.sh`) so that only the process you mean matches.
+- **Background checkers are the usual `allow` case.** Your editor's language server runs `cargo check` or `tsc` all day on the
+  machine you work on; allow it by a pattern for its command line (such as `language-server`) rather than a warning every time.
 
 Where a verdict shows:
 
-- **List and panes.** A warned job's row says "should run on another machine" with an amber corner dot, and the job is listed
-  under **Needs attention**. Its pane opens with an amber banner, and the machine's card and pane count such jobs. A fallback
+- **List and panes.** A warned job's row says "should run on another machine" with an amber corner dot, and all warned jobs
+  are one row under **Needs attention** ("3 jobs should run on another machine") that opens the list of them. Its pane opens with an amber banner, and the machine's card and pane count such jobs. A fallback
   row says "runs here as a fallback" (with the reason) in plain grey: it is not an alert. The Overview sentence counts the warnings.
 - **`check`** prints a line under the machine for each job with a verdict, and exits 1 if any job warns. A fallback is only printed.
 - **`/api/state`** carries it on the job as `policy`: `{ "state": "warn" }` or `{ "state": "fallback", "reason": "..." }`; jobs
-  with no verdict have no `policy` key. The command lines the patterns ran on are not in the state.
+  with no verdict, and every job of a machine that is not online or degraded, have no `policy` key. The command lines the patterns ran on are not in the state.
 
 ### Version 1 files
 
@@ -371,8 +385,9 @@ default list, so copy the defaults you still want. A project pattern turns a pat
 
 **Patterns run inside the monitor, so a bad one can freeze it (ReDoS).** A regular expression such as `(a+)+$` takes
 exponential time on some inputs, and the config's patterns run on every process of every poll. The monitor refuses a
-pattern that repeats a group which itself repeats (`(a+)+`, `(\w+\s?)*`, `(a+){2,}`) when the config is loaded. That check is
-best effort: it does not see overlapping alternations such as `(a|a)+`. Keep patterns simple and anchored, and only put
+pattern that repeats a group which itself repeats (`(a+)+`, `(\w+\s?)*`, `(a+){2,}`) or which holds a `|` (`(a|a)+`,
+`(?:x|xy)*`) when the config is loaded; write `[ab]+` instead of `(a|b)+`. That check is
+best effort, on the text of the pattern. Keep patterns simple and anchored, and only put
 patterns you wrote yourself in the config. Per rule the patterns are tried name first, then path, then the command line,
 and the rest is skipped at the first miss.
 
@@ -420,7 +435,7 @@ One floating window over a light-beam background (the beams come in at the windo
 - **Counters.** Running (and on how many machines), Queued, Failed in the last hour (and how long ago) and Machines healthy (`2/3`, with the machine in trouble and its reason). A click selects the first thing the counter counts. On a narrow screen they scroll sideways, and a fade marks the edge that has more.
 - **The list.** The arrow keys move the selection, a click selects, and typing a letter anywhere starts a search that filters it (no letter is a shortcut, so the first one is not lost). The sections, in this order (an empty one is left out):
   - **Overview**: one row, with no header of its own. It is what the pane shows until you select something else.
-  - **Needs attention**: jobs that failed in the last hour (counted from when their own machine reported, so an old failure of a machine that went offline long ago is not "new"), machines that are offline or degraded, running jobs that break a [job policy](#job-policy), and a config error or warnings. At most ten rows, then "+N more", which opens the whole list in the pane. A machine with a problem is listed here and under Machines.
+  - **Needs attention**: jobs that failed in the last hour (counted from when their own machine reported, so an old failure of a machine that went offline long ago is not "new"), machines that are offline or degraded, a config error or warnings, and one row for all the running jobs that break a [job policy](#job-policy) (it opens the list of them). At most ten rows, then "+N more", which opens the whole list in the pane. A machine with a problem is listed here and under Machines.
   - **Running**: running, degraded and queued jobs of the machines that answer, with a bar and percent where the collector knows a total.
   - **Machines**: every machine with its CPU.
   - **Projects**: one row per project and worktree, then label groups and "Unassigned", with a sentence ("building on Desktop · failed on Mac 3m ago").

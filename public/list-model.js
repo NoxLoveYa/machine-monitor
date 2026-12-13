@@ -1,6 +1,7 @@
 // The left list of the page, as data: sections and rows built from the normalized state. Pure: the time is an argument, no DOM.
 //   Fleet            one row, Overview (the fleet summary; the default selection)
-//   Needs attention  failed jobs of the last hour, machines that are offline or degraded, config error and warnings
+//   Needs attention  failed jobs of the last hour, machines that are offline or degraded, config error and warnings, then one row
+//                    for all the jobs the job policy flags
 //   Running          running, degraded and queued jobs of machines that answer
 //   Machines         every machine
 //   Projects         the job groups of groupJobs (projects by worktree, label groups, Unassigned)
@@ -229,6 +230,7 @@ function noticeRows(state) {
 }
 
 const ATTENTION_MORE = 'notice:attention'; // the "+N more" row of Needs attention
+const POLICY_SEL = 'notice:policy'; // the one row of all the job policy's warnings
 
 // The failures of the last hour, newest first, as [{ m, j }]. Their age is counted from each machine's own report (finishedAge), so
 // the old failure of a machine that went offline long ago is not "new", and failures of different machines sort by when they happened.
@@ -243,7 +245,15 @@ function freshFailures(state, now) {
 const troubledMachines = (state) => state.machines.filter((m) => !m.paused && (m.status === 'offline' || m.status === 'degraded'));
 // The running jobs the job policy flags (a kind that should not run on that machine), as [{ m, j }].
 const policyWarnings = (state) => state.machines.flatMap((m) => m.jobs.filter((j) => policyOf(m, j) === 'warn').map((j) => ({ m, j })));
-const attentionAll = (state, now, failures) => [...failures.map(({ m, j }) => jobRow('attention', state, m, j, now)), ...policyWarnings(state).map(({ m, j }) => jobRow('attention', state, m, j, now)), ...troubledMachines(state).map((m) => machineRow('attention', state, m, true)), ...noticeRows(state)];
+// The warned jobs as rows: what the policy row (sel `notice:policy`) opens.
+export const policyJobRows = (state, now) => policyWarnings(state).map(({ m, j }) => jobRow('attention', state, m, j, now));
+// All the warnings are ONE row, so a busy build machine cannot push the offline machines and the config error out of the list.
+function policyRow(state) {
+  const n = policyWarnings(state).length;
+  if (!n) return [];
+  return [{ key: 'attention:notice:policy', sel: POLICY_SEL, type: 'notice', title: `${n} ${n === 1 ? 'job' : 'jobs'} ${POLICY_WARN}`, sub: 'Select to see them', tone: 'orange', icon: 'warn', state: 'degraded', accText: '', accTone: '', search: `job policy ${POLICY_WARN}` }];
+}
+const attentionAll = (state, now, failures) => [...failures.map(({ m, j }) => jobRow('attention', state, m, j, now)), ...troubledMachines(state).map((m) => machineRow('attention', state, m, true)), ...noticeRows(state), ...policyRow(state)];
 
 // Everything under Needs attention, uncapped (what the "+N more" row opens).
 export const attentionRows = (state, now) => attentionAll(state, now, freshFailures(state, now));
@@ -326,7 +336,7 @@ export function resolveSelection(state, sel, now = state.generatedAt) {
   }
   if (sel.startsWith('notice:')) {
     const name = sel.slice(7);
-    const here = name === 'config-error' ? state.config.error : name === 'config-warnings' ? state.config.warnings.length > 0 : name === 'attention' ? attentionRows(state, now).length > ATTENTION_LIMIT : false;
+    const here = name === 'config-error' ? state.config.error : name === 'config-warnings' ? state.config.warnings.length > 0 : name === 'attention' ? attentionRows(state, now).length > ATTENTION_LIMIT : name === 'policy' ? policyWarnings(state).length > 0 : false;
     return here ? { type: 'notice', name } : null;
   }
   if (/^(?:project|label):|^unassigned$/.test(sel)) {

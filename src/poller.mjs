@@ -10,6 +10,9 @@ import { createSamples, WINDOW_MS } from './history.mjs';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// A job without its policy verdict (the verdict of a machine that does not answer is the last poll's, not a fact).
+const withoutPolicy = ({ policy, ...job }) => job;
+
 // JSON with sorted keys: equal machines give equal text however their keys were ordered.
 function stableJson(v) {
   if (Array.isArray(v)) return `[${v.map(stableJson).join(',')}]`;
@@ -223,6 +226,7 @@ export class Poller {
       intervalMs: m.cfg.intervalMs,
       collectorErrors: m.collectorErrors,
       ...m.view,
+      jobs: m.status === 'online' || m.status === 'degraded' ? m.view.jobs : m.view.jobs.map(withoutPolicy),
     }));
   }
 }

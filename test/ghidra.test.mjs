@@ -377,6 +377,15 @@ test('a project folder after the project name ("demo-app/firmware") is not part 
   assert.deepEqual(odd.map((j) => j.label), ['Ghidra · headless'], 'a name that starts with "-" is an option, not a project');
 });
 
+test('the running row carries its command line and its parents\' for the job policy; finished rows carry none', () => {
+  const parent = 'bash /opt/tools/run-analysis.sh --local "remotes offline"';
+  const table = [[9, 1, 'bash', '0.10', 2000, 900, '/bin/bash', parent], [10, 9, 'java', '100.00', 7_000_000_000, 400, '/opt/jdk/bin/java', FOLDER_CMD]];
+  const shared = { [PROCS_ID]: addCpu(parseProcs(table.map((f) => f.join('\t')).join('\n'), 'windows'), {}, 1_000_000) };
+  const jobs = jobsOf(SECTION, {}, shared);
+  assert.deepEqual(jobs.find((j) => j.state === 'running').policyText, [FOLDER_CMD, parent]);
+  assert.ok(jobs.filter((j) => j.state !== 'running').every((j) => j.policyText === undefined));
+});
+
 // The log of a project is appended to by every run: yesterday's run died of OOM, today's succeeded.
 const APPENDED = [
   '2026-01-02 10:00:00 INFO  (HeadlessAnalyzer) HEADLESS: execution starts',

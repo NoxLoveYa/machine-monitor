@@ -35,11 +35,22 @@ export function checkJobPolicy(p, at) {
 }
 
 function pushCompileError(pattern, what, errors) {
+  if (pattern === '') {
+    errors.push(`${what}: an empty pattern matches every job; leave the key out instead`);
+    return;
+  }
   try {
     compile(pattern, what);
   } catch (err) {
     errors.push(err.message);
   }
+}
+
+// The config warning for a valid jobPolicy that cannot judge anything: patterns without `warnKinds`. '' when there is none.
+export function jobPolicyWarning(p) {
+  if (!isObj(p) || (Array.isArray(p.warnKinds) && p.warnKinds.length)) return '';
+  const set = ['allow', 'fallback'].filter((k) => p[k] !== undefined && !(Array.isArray(p[k]) && !p[k].length));
+  return set.length ? `jobPolicy has ${set.join(' and ')} but no warnKinds: it judges no job` : '';
 }
 
 // A validated jobPolicy -> { kinds: Set, allow: [RegExp], fallback?: RegExp }, or null when nothing can warn.
@@ -62,22 +73,28 @@ const reasonOf = (groups) => {
 
 // Sets `job.policy` on the jobs the policy flags and always removes the internal `policyText`. Changes `jobs` in place.
 export function applyPolicy(jobs, policy) {
+  // Jobs of one poll share parents (a build and its test runner under one launcher): each command line is matched once per pattern.
+  const allowed = new Map(); // text -> does an allow pattern match it
+  const fell = new Map(); // text -> the match of the fallback pattern, or null
+  const isAllowed = (t) => {
+    if (!allowed.has(t)) allowed.set(t, policy.allow.some((re) => test(re, t).ok));
+    return allowed.get(t);
+  };
+  const fallbackOf = (t) => {
+    if (!fell.has(t)) {
+      const r = test(policy.fallback, t);
+      fell.set(t, r.ok ? r : null);
+    }
+    return fell.get(t);
+  };
   for (const j of jobs) {
     const texts = textsOf(j);
     delete j.policyText;
     delete j.policy;
     if (!policy || !policy.kinds.has(String(j.kind).toLowerCase()) || !POLICY_STATES.has(j.state)) continue;
-    if (policy.allow.some((re) => texts.some((t) => test(re, t).ok))) continue;
+    if (texts.some(isAllowed)) continue;
     let fallback = null;
-    if (policy.fallback) {
-      for (const t of texts) {
-        const r = test(policy.fallback, t);
-        if (r.ok) {
-          fallback = r;
-          break;
-        }
-      }
-    }
+    if (policy.fallback) for (const t of texts) if ((fallback = fallbackOf(t))) break;
     if (fallback) {
       const reason = reasonOf(fallback.groups);
       j.policy = reason ? { state: 'fallback', reason } : { state: 'fallback' };

@@ -363,12 +363,13 @@ function durationOf(was, seenAt, next) {
 }
 
 // The mood of the page background: `bad` = a job failed in the last 15 minutes, or a machine that went offline during this session
-// (`wentOffline` from createFeed, a Set of ids) is still offline; `warn` = a degraded machine or job, or a config error; else `ok`.
+// (`wentOffline` from createFeed, a Set of ids) is still offline; `warn` = a degraded machine or job, a job the job policy flags, or a
+// config error; else `ok`.
 export function mood(state, wentOffline = new Set(), now) {
   const extra = sinceSec(state, now);
   if (state.machines.some((m) => m.jobs.some((j) => j.state === 'failed' && finishedAge(m, j, now, extra) < MOOD_FAILED_SEC))) return 'bad';
   if (state.machines.some((m) => m.status === 'offline' && wentOffline.has(m.id))) return 'bad';
-  if (state.machines.some((m) => m.status === 'degraded') || state.machines.some((m) => m.jobs.some((j) => jobState(m, j) === 'degraded')) || state.config.error) return 'warn';
+  if (state.machines.some((m) => m.status === 'degraded') || state.machines.some((m) => m.jobs.some((j) => jobState(m, j) === 'degraded')) || state.machines.some((m) => m.jobs.some((j) => policyOf(m, j) === 'warn')) || state.config.error) return 'warn';
   return 'ok';
 }
 

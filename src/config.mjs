@@ -7,7 +7,7 @@ import { ID, isObj } from './ids.mjs';
 import { detectOs } from './hostos.mjs';
 import { expand, resolveMachine } from './expand.mjs';
 import { jsonProblem } from './jsonproblem.mjs';
-import { checkJobPolicy } from './policy.mjs';
+import { checkJobPolicy, jobPolicyWarning } from './policy.mjs';
 
 export const DEFAULT_PORT = 8787;
 export const LIMITS = {
@@ -198,6 +198,10 @@ export function validateConfig(raw, registry, { hostOs = detectOs() } = {}) {
     }
   }
   if (errors.length) throw new ConfigError(errors);
+  for (const m of config.machines) {
+    const warning = jobPolicyWarning(m.jobPolicy);
+    if (warning) config.warnings.push(`${m.id}: ${warning}`);
+  }
   return config;
 }
 

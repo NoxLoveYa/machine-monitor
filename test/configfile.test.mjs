@@ -1,6 +1,6 @@
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync, readFileSync, readdirSync, existsSync, rmSync, statSync, lstatSync, symlinkSync, utimesSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, readFileSync, readdirSync, existsSync, rmSync, statSync, lstatSync, symlinkSync, utimesSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { MAX_CONFIG_BYTES, ConfigFileError, UsageError, profilePath, resolveConfigFile, readRaw, writeConfig, renameWithRetry } from '../src/configfile.mjs';
@@ -121,7 +121,7 @@ test('writeConfig: a symlinked config stays a symlink; the new text, the temp an
   const backup = writeConfig(link, { a: 2 }, text);
   assert.equal(lstatSync(link).isSymbolicLink(), true, 'still a link');
   assert.equal(readFileSync(real, 'utf8'), '{\n  "a": 2\n}\n');
-  assert.equal(backup, `${real}.bak`);
+  assert.equal(backup, `${realpathSync(real)}.bak`); // tmpdir() is itself a symlink on macOS
   assert.equal(readFileSync(`${real}.bak`, 'utf8'), '{"a":1}');
   assert.equal(existsSync(`${link}.bak`), false);
   assert.deepEqual(readdirSync(dir).filter((f) => f.includes('.tmp-')), []);

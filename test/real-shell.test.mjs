@@ -16,6 +16,7 @@ import * as gpu from '../collectors/gpu.mjs';
 import * as processes from '../collectors/processes.mjs';
 
 const WIN = process.platform === 'win32';
+const SH_OS = process.platform === 'darwin' ? 'macos' : 'linux'; // the OS the POSIX scripts are generated for
 const SH = WIN ? 'C:\\Program Files\\Git\\bin\\bash.exe' : '/bin/sh';
 const skipSh = existsSync(SH) ? false : `no POSIX shell at ${SH}`;
 const skipPs = WIN ? false : 'Windows PowerShell only';
@@ -34,7 +35,7 @@ test('progress-log (sh): a step pattern that starts with "-" is a pattern, not a
     mkdirSync(path.dirname(log), { recursive: true });
     writeFileSync(log, '--- step one\n--- step two\nother\n--- step three\n');
     const options = { path: `${posix(root)}/app*/target/dev/checks.log`, step: '^--- ' };
-    const out = sh(progressLog.script('linux', options, helpers));
+    const out = sh(progressLog.script(SH_OS, options, helpers));
     const [f] = progressLog.parseFiles(out);
     assert.equal(f.count, 3);
     assert.deepEqual(f.steps, ['--- step one', '--- step two', '--- step three']);
@@ -55,13 +56,13 @@ test('progress-log (sh): a log older than activeMinutes is only counted; a relat
     writeFileSync(fresh, '=== a\n');
     ago(old, 7200);
     const options = { path: `${posix(root)}/*/checks.log` };
-    const [freshFile, oldFile] = progressLog.parseFiles(sh(progressLog.script('linux', options, helpers)));
+    const [freshFile, oldFile] = progressLog.parseFiles(sh(progressLog.script(SH_OS, options, helpers)));
     assert.deepEqual([freshFile.count, freshFile.steps.length, freshFile.tail.length], [1, 1, 1]);
     assert.deepEqual([oldFile.count, oldFile.steps.length, oldFile.tail.length], [2, 0, 0], 'counted for the estimate, not read');
     // the glob starts with "-": a relative path is "./-x/..." for ls, not an option
     mkdirSync(path.join(root, '-x'));
     writeFileSync(path.join(root, '-x', 'a.log'), '=== a\n');
-    const dash = progressLog.script('linux', { path: '-x/*.log' }, helpers);
+    const dash = progressLog.script(SH_OS, { path: '-x/*.log' }, helpers);
     const cwd = execFileSync(SH, ['-c', minify(dash)], { cwd: root, encoding: 'utf8', timeout: 60_000, windowsHide: true });
     assert.equal(progressLog.parseFiles(cwd).length, 1);
   } finally {
@@ -89,7 +90,7 @@ const NEW_RUN = [
 
 const ghidraRun = (dir, log) => {
   writeFileSync(path.join(dir, 'proj.ghidra.log'), log);
-  const out = sh(ghidra.script('linux', { projectsDir: posix(dir) }, helpers));
+  const out = sh(ghidra.script(SH_OS, { projectsDir: posix(dir) }, helpers));
   return { out, jobs: ghidra.parse(out, {}, { shared: { _procs: [] }, memory: {}, now: Date.now() }).jobs };
 };
 
@@ -161,7 +162,7 @@ test('processes (sh): only units newer than the oldest running cargo are listed,
   const root = tmp();
   try {
     const target = makeTarget(root, { old: 3000, young: 4 });
-    const script = withOldest(processes.script('linux', { targetDirs: [`${posix(root)}/app/target`] }, helpers), 'linux', 90);
+    const script = withOldest(processes.script(SH_OS, { targetDirs: [`${posix(root)}/app/target`] }, helpers), SH_OS, 90);
     const out = sh(script);
     assert.equal(Buffer.byteLength(out) < 400, true, `${Buffer.byteLength(out)} bytes for 3000 old units`);
     const [entry] = processes.parseUnits(out);
@@ -176,14 +177,14 @@ test('processes (sh): only units newer than the oldest running cargo are listed,
 });
 
 test('processes (sh): the age of the oldest cargo or rustc comes from ps etime; a profile with no unit that young still lists its folder', { skip: skipSh }, () => {
-  const line = processes.script('linux', { targetDirs: ['/t'] }, helpers).split('\n').find((l) => l.startsWith('oldest='));
+  const line = processes.script(SH_OS, { targetDirs: ['/t'] }, helpers).split('\n').find((l) => l.startsWith('oldest='));
   const feed = "printf '%s\\n' '   05:23 cargo' ' 2-01:00:00 /usr/bin/rustc' '10:00:00 rustc' '99:00:00 bash' '  1:02 cargo-clippy'";
   assert.equal(sh(`${line.replace('ps -A -o etime=,comm= 2>/dev/null', feed)}\necho "$oldest"`).trim(), String(2 * 86400 + 3600), 'the oldest of cargo and rustc: 1 day 25 h, bash and cargo-clippy are not');
   assert.equal(sh(`${line.replace('ps -A -o etime=,comm= 2>/dev/null', "printf '%s\\n' ' 01:00 bash'")}\necho "$oldest"`).trim(), '-1');
   const root = tmp();
   try {
     makeTarget(root, { old: 10, young: 0 });
-    const [entry] = processes.parseUnits(sh(withOldest(processes.script('linux', { targetDirs: [`${posix(root)}/app/target`] }, helpers), 'linux', 60)));
+    const [entry] = processes.parseUnits(sh(withOldest(processes.script(SH_OS, { targetDirs: [`${posix(root)}/app/target`] }, helpers), SH_OS, 60)));
     assert.deepEqual([...entry.buckets], [[2, 1]], 'only the unit of the newer layout (20 s old) is younger than the oldest cargo');
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -191,7 +192,7 @@ test('processes (sh): the age of the oldest cargo or rustc comes from ps etime; 
 });
 
 test('processes (sh): the script skips a folder name with a line break, so no output line can be forged', () => {
-  const script = processes.script('linux', { targetDirs: ['/t/*/target'] }, helpers);
+  const script = processes.script(SH_OS, { targetDirs: ['/t/*/target'] }, helpers);
   assert.match(script, /nl=\$\(printf '\\n_'\); nl=\$\{nl%_\}/);
   assert.match(script, /case "\$td" in \*"\$nl"\*\) continue;; esac/);
   assert.match(script, /case "\$prof" in \*"\$nl"\*\) continue;; esac/);
@@ -202,7 +203,7 @@ test('processes (sh): the script skips a folder name with a line break, so no ou
 // The machine running the tests may have no GPU, or no tool: the output then holds no GPU, which is fine. What must hold is that
 // the script runs to its end in the real shell and that the parser reads what it printed.
 test('gpu (sh): the script runs under a POSIX shell and its output parses', { skip: skipSh }, () => {
-  const out = sh(gpu.script('linux', {}, helpers));
+  const out = sh(gpu.script('linux', {}, helpers)); // the gpu collector reads nvidia-smi: its POSIX script is the linux one on every host
   assert.match(out, /^#smi$/m);
   for (const g of gpu.parseLinux(out)) assert.ok(g.name && g.vendor);
 });
@@ -214,7 +215,7 @@ test('sh: a hung nvidia-smi ends after its time limit and the next section is co
   try {
     const fake = (name, body) => writeFileSync(path.join(root, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
     const nonce = 'abc123';
-    const script = combine('linux', [{ id: 'gpu', script: gpu.script('linux', {}, helpers) }, { id: 'next', script: 'echo after' }], nonce);
+    const script = combine(SH_OS, [{ id: 'gpu', script: gpu.script('linux', {}, helpers) }, { id: 'next', script: 'echo after' }], nonce);
     const run = () => execFileSync(SH, ['-c', script], { encoding: 'utf8', timeout: 60_000, windowsHide: true, env: { ...process.env, PATH: `${root}${path.delimiter}${process.env.PATH}` } });
     // exec: the TERM of `timeout` reaches the sleep itself, so no child holds the pipe open
     fake('nvidia-smi', 'exec sleep 120');

@@ -1,8 +1,8 @@
 import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { installDom } from './support/fake-dom.mjs';
-import { fleetOf, normalizeState, policyOf, policyWords } from '../public/model.js';
-import { attentionRows, buildList, fleetLede, machineJobRows } from '../public/list-model.js';
+import { fleetOf, mood, normalizeState, policyOf, policyWords } from '../public/model.js';
+import { attentionRows, buildList, fleetLede, machineJobRows, policyJobRows, resolveSelection } from '../public/list-model.js';
 
 // The job policy on the page (the server's `job.policy`, see src/policy.mjs): words, a corner dot, the attention list and the counts.
 
@@ -42,12 +42,16 @@ test('a flagged job row says it in words and with the warn dot; a fallback says 
   assert.match(rows.warned.search, /another machine/);
 });
 
-test('Needs attention lists the warned jobs (not fallbacks); the counts and the lede say how many', () => {
+test('Needs attention has one row for the warned jobs (not fallbacks) that opens them; the counts and the lede say how many', () => {
   const s = state([machine('main', [job('warned', WARN), job('fell-back', FALLBACK), job('plain')]), machine('builder', [job('other', WARN)])]);
   const list = buildList(s, T);
-  assert.deepEqual(list.sections.find((x) => x.id === 'attention').rows.map((r) => r.sel), ['job:main/warned', 'job:builder/other']);
+  const rows = list.sections.find((x) => x.id === 'attention').rows;
+  assert.deepEqual(rows.map((r) => [r.sel, r.title]), [['notice:policy', '2 jobs should run on another machine']]);
+  assert.deepEqual(policyJobRows(s, T).map((r) => r.sel), ['job:main/warned', 'job:builder/other']);
+  assert.equal(resolveSelection(s, 'notice:policy', T).name, 'policy');
+  assert.equal(resolveSelection(state([machine('main', [job('plain')])]), 'notice:policy', T), null);
   assert.equal(list.counts.policy, 2);
-  assert.equal(attentionRows(s, T).length, 2);
+  assert.equal(attentionRows(s, T).length, 1);
   const lede = fleetLede(list.counts);
   assert.ok(lede.lo.some((p) => p.text === '2 jobs should run on another machine'), JSON.stringify(lede.lo));
   assert.ok(fleetLede({ ...list.counts, policy: 1 }).lo.some((p) => p.text === '1 job should run on another machine'));
@@ -56,6 +60,26 @@ test('Needs attention lists the warned jobs (not fallbacks); the counts and the 
   assert.equal(calm.counts.policy, 0);
   assert.equal(calm.sections.find((x) => x.id === 'attention'), undefined);
   assert.ok(!fleetLede(calm.counts).lo.some((p) => /another machine/.test(p.text)));
+});
+
+test('many warnings are one row: an offline machine and the config error stay among the first rows', () => {
+  const warned = Array.from({ length: 11 }, (_, i) => job(`w${i}`, WARN));
+  const s = normalizeState({
+    generatedAt: T,
+    config: { version: 2, generation: 1, error: { at: T, messages: ['bad key'] }, warnings: [] },
+    projects: [],
+    machines: [machine('main', warned), machine('builder', [], { status: 'offline' })],
+  });
+  const rows = buildList(s, T).sections.find((x) => x.id === 'attention').rows;
+  assert.deepEqual(rows.map((r) => r.sel), ['machine:builder', 'notice:config-error', 'notice:policy'], 'failures, machines, notices, then the policy row');
+  assert.equal(rows[2].title, '11 jobs should run on another machine');
+  assert.equal(policyJobRows(s, T).length, 11, 'the row opens all of them');
+});
+
+test('a warned job turns the page mood to warn; a fallback does not', () => {
+  assert.equal(mood(state([machine('main', [job('plain'), job('fb', FALLBACK)])]), new Set(), T), 'ok');
+  assert.equal(mood(state([machine('main', [job('w', WARN)])]), new Set(), T), 'warn');
+  assert.equal(mood(state([machine('main', [job('w', WARN)], { status: 'offline' })]), new Set(), T), 'ok', 'a machine that does not answer has no verdict');
 });
 
 test('a warning of a machine that does not answer is not shown: its jobs are stale', () => {
@@ -94,6 +118,15 @@ test('the job pane: an amber banner for a warning, a grey one for a fallback, no
   assert.equal(fallback.el.querySelector('.banner').textContent, 'Runs here as a fallback — remotes offline');
   const plain = await mountJob(job('p'));
   assert.equal(plain.el.querySelector('.banner').hidden, true);
+});
+
+test('the policy pane lists the warned jobs and says what it is', async () => {
+  dom = installDom();
+  const { mountNotice } = await import('../public/view-notice.js');
+  const view = mountNotice({ select() {} });
+  view.update({ name: 'policy' }, { now: T, state: state([machine('main', [job('a', WARN), job('b', WARN), job('c')])]) });
+  assert.equal(view.el.querySelector('h2').textContent, 'Jobs that should run on another machine');
+  assert.equal(view.el.querySelector('.jl').children.length, 2);
 });
 
 test('the machine pane says how many jobs should run elsewhere when nothing else needs the banner', async () => {

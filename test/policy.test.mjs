@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { loadCollectors } from '../src/collectors.mjs';
 import { validateConfig, ConfigError } from '../src/config.mjs';
 import { Poller } from '../src/poller.mjs';
-import { checkJobPolicy, compilePolicy, applyPolicy, policyCounts } from '../src/policy.mjs';
+import { checkJobPolicy, compilePolicy, applyPolicy, jobPolicyWarning, policyCounts } from '../src/policy.mjs';
 import { normalizeResult } from '../src/normalize.mjs';
 import { reportCheck } from '../src/cli.mjs';
 
@@ -26,6 +26,29 @@ test('jobPolicy: a good value has no problems; each wrong part is named', () => 
   assert.match(checkJobPolicy({ allow: ['ok', '(unclosed'] }, 'p')[0], /^p\.allow\[1\]: invalid pattern/);
   assert.match(checkJobPolicy({ allow: [5] }, 'p')[0], /^p\.allow\[0\]: expected a pattern string/);
   assert.match(checkJobPolicy({ fallback: '(a+)+' }, 'p')[0], /^p\.fallback: a repeated group/);
+});
+
+test('jobPolicy: a repeated alternation can backtrack without end and is refused; plain and single-use ones are not', () => {
+  assert.match(checkJobPolicy({ fallback: '(a|a)+$' }, 'p')[0], /repeated group/);
+  assert.match(checkJobPolicy({ allow: ['(?:x|xy)*'] }, 'p')[0], /repeated group/);
+  for (const ok of ['^(?:(?:x|xy)z)+$', '(a|b)c', 'run-(?:nightly|weekly)\\.sh', '(?:x|y)?z+', '[(a|a)+]', '\\(a|a\\)+']) assert.deepEqual(checkJobPolicy({ allow: [ok] }, 'p'), [], ok);
+});
+
+test('jobPolicy: an empty pattern is refused (it would match every job)', () => {
+  assert.match(checkJobPolicy({ allow: [''] }, 'p')[0], /^p\.allow\[0\]: an empty pattern/);
+  assert.match(checkJobPolicy({ fallback: '' }, 'p')[0], /^p\.fallback: an empty pattern/);
+});
+
+test('jobPolicy: allow or fallback without warnKinds is a config warning, with a machine named', () => {
+  assert.equal(jobPolicyWarning(undefined), '');
+  assert.equal(jobPolicyWarning({}), '');
+  assert.equal(jobPolicyWarning({ allow: [] }), '');
+  assert.equal(jobPolicyWarning(POLICY), '');
+  assert.match(jobPolicyWarning({ allow: ['x'], fallback: 'y' }), /allow and fallback but no warnKinds/);
+  assert.match(jobPolicyWarning({ warnKinds: [], fallback: 'y' }), /fallback but no warnKinds/);
+  const { warnings } = validateConfig({ machines: [{ id: 'main', transport: 'local', os: 'windows', jobPolicy: { allow: ['x'] } }] }, registry);
+  assert.deepEqual(warnings, ['main: jobPolicy has allow but no warnKinds: it judges no job']);
+  assert.deepEqual(validateConfig({ machines: [{ id: 'main', transport: 'local', os: 'windows', jobPolicy: POLICY }] }, registry).warnings, []);
 });
 
 test('config: a machine takes a jobPolicy; a bad one fails the load with the machine named', () => {
@@ -117,11 +140,29 @@ test('policyCounts counts warnings and fallbacks', () => {
   assert.deepEqual(policyCounts(undefined), { warn: 0, fallback: 0 });
 });
 
-test('normalize keeps the command lines for the policy (long ones whole) and drops junk', () => {
+test('jobs sharing a parent match its command line once per pattern', () => {
+  const policy = compilePolicy({ warnKinds: ['build'], allow: ['never-matches', 'also-never'], fallback: 'nope' });
+  const calls = { allow0: 0, allow1: 0, fallback: 0 };
+  const count = (re, key) => ({ exec: (text) => (calls[key]++, re.exec(text)) });
+  policy.allow = [count(policy.allow[0], 'allow0'), count(policy.allow[1], 'allow1')];
+  policy.fallback = count(policy.fallback, 'fallback');
+  const parent = 'bash shared-launcher.sh';
+  const jobs = applyPolicy([0, 1, 2].map((i) => job({ policyText: [`cargo build ${i}`, parent] })), policy);
+  assert.ok(jobs.every((j) => j.policy.state === 'warn'));
+  // three own lines, one parent line: four lines, each once per pattern
+  assert.deepEqual(calls, { allow0: 4, allow1: 4, fallback: 4 });
+});
+
+test('normalize keeps the command lines for the policy (long ones whole, up to 1600 characters) and drops junk', () => {
   const long = `cargo ${'x'.repeat(1400)}`;
   const { jobs } = normalizeResult({ jobs: [{ kind: 'build', label: 'b', policyText: [long, 5, null, 'a\u0000b'] }] });
   assert.equal(jobs[0].policyText[0], long);
   assert.deepEqual(jobs[0].policyText.slice(1), ['5', 'ab']);
+  const longer = normalizeResult({ jobs: [{ kind: 'build', label: 'b', policyText: [`cargo ${'x'.repeat(2000)}`, 'y'.repeat(1600), 'z'.repeat(1601)] }] }).jobs[0].policyText;
+  assert.deepEqual(longer.map((t) => t.length), [1600, 1600, 1600]);
+  assert.equal(longer[0], `cargo ${'x'.repeat(1594)}`, 'the start is kept');
+  const many = normalizeResult({ jobs: [{ kind: 'build', label: 'b', policyText: Array.from({ length: 30 }, (_, i) => `p${i}`) }] }).jobs[0].policyText;
+  assert.equal(many.length, 17, 'the process and 16 parents');
 });
 
 // --- the poller: processes collector, the parents' command lines, the state
@@ -169,6 +210,47 @@ test('a machine without a policy flags nothing', async () => {
   const [s] = await snapshotOf(undefined);
   assert.equal(s.jobs.length, 3);
   assert.ok(s.jobs.every((j) => j.policy === undefined && !('policyText' in j)));
+});
+
+const machineWith = (jobPolicy, extra = {}) => validateConfig({ machines: [{ id: 'main', transport: 'local', os: 'windows', collectors: ['processes'], jobPolicy, ...extra }] }, registry).machines;
+
+test('a machine that is not online or degraded serves no verdicts (they are the last poll\'s)', async () => {
+  const poller = new Poller(machineWith(POLICY), registry, { runner: fakeRunner(PROCS) });
+  const m = poller.machines[0];
+  await poller.pollOnce(m);
+  const verdicts = () => poller.snapshot()[0].jobs.filter((j) => j.policy).length;
+  assert.equal(verdicts(), 2);
+  m.status = 'degraded';
+  assert.equal(verdicts(), 2);
+  for (const status of ['offline', 'connecting', 'paused']) {
+    m.status = status;
+    assert.equal(verdicts(), 0, status);
+  }
+  m.status = 'online';
+  assert.equal(verdicts(), 2, 'the stored verdicts are not lost');
+});
+
+test('hot reload: a changed jobPolicy gives the new verdict at the next poll', async () => {
+  const poller = new Poller(machineWith(POLICY), registry, { runner: fakeRunner(PROCS) });
+  await poller.pollOnce(poller.machines[0]);
+  const verdict = (label) => poller.snapshot()[0].jobs.find((j) => j.label === label).policy;
+  assert.deepEqual(verdict('cargo check'), { state: 'warn' });
+  poller.apply(machineWith({ warnKinds: ['build'], allow: ['cargo check'] }));
+  await poller.pollOnce(poller.machines[0]);
+  assert.equal(verdict('cargo check'), undefined, 'now allowed');
+  assert.equal(verdict('cargo test'), undefined, 'no longer allowed by its parent, but not a build either');
+  poller.apply(machineWith({ warnKinds: ['build', 'test'] }));
+  await poller.pollOnce(poller.machines[0]);
+  assert.deepEqual(verdict('cargo check'), { state: 'warn' });
+  poller.apply(machineWith(undefined));
+  await poller.pollOnce(poller.machines[0]);
+  assert.equal(verdict('cargo check'), undefined, 'no policy: no verdict');
+});
+
+test('config v2: a machine with "jobPolicy": {} has none, even with defaults.jobPolicy', () => {
+  const { machines } = validateConfig({ version: 2, defaults: { jobPolicy: POLICY }, machines: [{ id: 'main', os: 'windows' }, { id: 'quiet', os: 'windows', jobPolicy: {} }] }, registry);
+  assert.notEqual(compilePolicy(machines[0].jobPolicy), null);
+  assert.equal(compilePolicy(machines[1].jobPolicy), null);
 });
 
 // --- check
