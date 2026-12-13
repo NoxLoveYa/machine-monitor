@@ -15,6 +15,7 @@ import * as ghidra from '../collectors/ghidra.mjs';
 import * as gpu from '../collectors/gpu.mjs';
 import * as processes from '../collectors/processes.mjs';
 import * as journal from '../collectors/job-journal.mjs';
+import { procsScript, parseProcs, parseProcsNow } from '../src/procs.mjs';
 
 const WIN = process.platform === 'win32';
 const SH_OS = process.platform === 'darwin' ? 'macos' : 'linux'; // the OS the POSIX scripts are generated for
@@ -368,6 +369,97 @@ test('job-journal (sh): the newest keep + 50 names, one line each, a big file ma
     const r = journal.parse(sh(journal.script(SH_OS, { dir: posix(dir), keep: 5 }, helpers)), { dir: 'x', keep: 5 }, { machine: 'main', memory: {}, shared: {}, now: Date.now() });
     assert.equal(r.journal.skipped.big, 1);
     assert.equal(r.journal.skipped.bad, 0, 'the empty file is a failed read, not a bad one');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('job-journal (sh): a file of 50 MB on one line is marked big without being read', { skip: skipSh }, () => {
+  const root = tmp();
+  try {
+    const dir = path.join(root, 'journal');
+    mkdirSync(dir);
+    writeFileSync(path.join(dir, 'zz-huge.json'), Buffer.alloc(50 * 1024 * 1024, 'x'));
+    writeFileSync(path.join(dir, 'a1.json'), JSON.stringify(journalEntry('a1')));
+    const script = journal.script(SH_OS, { dir: posix(dir) }, helpers);
+    const t0 = Date.now();
+    const out = sh(script);
+    const took = Date.now() - t0;
+    assert.deepEqual(journal.parseOutput(out).files.map((f) => [f.name, f.big === true]), [['zz-huge.json', true], ['a1.json', false]]);
+    assert.ok(took < 1500, `took ${took} ms`);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// 250 files of 15 KB: far more than the output budget. The section stops with !more and the next section of the script still runs.
+function bulkFolder(root) {
+  const dir = path.join(root, 'journal');
+  mkdirSync(dir);
+  for (let i = 0; i < 250; i++) {
+    const id = `b${String(i).padStart(3, '0')}`;
+    writeFileSync(path.join(dir, `${id}.json`), JSON.stringify({ ...journalEntry(id), pad: 'x'.repeat(15_000 - 100) }));
+  }
+  writeFileSync(path.join(dir, 'c-late.JSON'), JSON.stringify(journalEntry('c-late')));
+  return dir;
+}
+function bulkCheck(section, parsed) {
+  assert.ok(Buffer.byteLength(section) <= 512 * 1024, `${Buffer.byteLength(section)} bytes`);
+  assert.equal(parsed.more, true);
+  assert.ok(parsed.files.length > 20 && parsed.files.length < 40, `${parsed.files.length} files`);
+  assert.ok(parsed.files.every((f) => /^b\d{3}\.json$/.test(f.name) && f.text), 'whole lines only; c-late.JSON is no journal file');
+  assert.equal(parsed.files[0].name, 'b249.json');
+}
+
+test('job-journal (sh): over the output budget the listing stops with !more and the next section is complete', { skip: skipSh }, () => {
+  const root = tmp();
+  try {
+    const dir = bulkFolder(root);
+    const nonce = 'abc123';
+    const out = sh(combine(SH_OS, [{ id: 'j', script: journal.script(SH_OS, { dir: posix(dir) }, helpers) }, { id: 'next', script: 'echo after' }], nonce));
+    const sections = splitSections(out, nonce);
+    assert.equal(sections.j.complete, true);
+    assert.deepEqual(sections.next, { text: 'after', complete: true });
+    bulkCheck(sections.j.text, journal.parseOutput(sections.j.text));
+    const r = journal.parse(sections.j.text, { dir: 'x' }, { machine: 'main', memory: {}, shared: {}, now: Date.now() });
+    assert.equal(r.journal.skipped.more, 1);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('job-journal (PowerShell): the budget stops the listing with !more; c-late.JSON and other cases of the extension are not journal files', { skip: skipPs }, () => {
+  const root = tmp();
+  try {
+    const dir = bulkFolder(root);
+    const file = path.join(root, 'journal.ps1');
+    writeFileSync(file, journal.script('windows', { dir }, helpers));
+    const out = execFileSync(PS, ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', file], { encoding: 'utf8', timeout: 60_000, windowsHide: true }).replace(/\r\n/g, '\n');
+    bulkCheck(out, journal.parseOutput(out));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// The process snapshot prints the clock its elapsed times were measured by: our own process is in it, as old as the node process is.
+function procsClockCheck(out, os) {
+  const now = parseProcsNow(out);
+  assert.ok(Math.abs(now - Date.now()) < 30_000, 'the clock of the machine, in ms');
+  const mine = parseProcs(out, os).find((p) => p.pid === process.pid);
+  assert.ok(mine, 'this process is in the snapshot');
+  assert.ok(Math.abs(mine.elapsedSec - process.uptime()) < 15, `elapsed ${mine.elapsedSec} s, uptime ${process.uptime()} s`);
+}
+
+test('the process snapshot (sh): its clock comes first and the elapsed time of a row is of that clock', { skip: skipSh || WIN }, () => {
+  procsClockCheck(sh(procsScript(SH_OS)), SH_OS);
+});
+
+test('the process snapshot (PowerShell): its clock comes first, in UTC, and the elapsed time of a row is of that clock', { skip: skipPs }, () => {
+  const root = tmp();
+  try {
+    const file = path.join(root, 'procs.ps1');
+    writeFileSync(file, procsScript('windows'));
+    procsClockCheck(execFileSync(PS, ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', file], { encoding: 'utf8', timeout: 60_000, windowsHide: true }).replace(/\r\n/g, '\n'), 'windows');
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

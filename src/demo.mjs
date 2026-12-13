@@ -19,7 +19,7 @@ function demoJournal(now) {
     n, machine, started: now - startedAgo * min, ended: endedAgo === null ? undefined : now - endedAgo * min, outcome, exit: undefined, reason: undefined, runId: `20260102-0${n}${machine.length}-${n}a1f`, log: undefined, link: [`20260102-0${n}${machine.length}-${n}a1f`], ...extra,
   });
   const entry = (id, over) => ({
-    key: `workstation/${id}`, id, parent: null, kind: 'test', label: id, command: undefined, class: 'win-run', project: 'workspace', projectId: PROJECT.id, worktree: 'api-server',
+    key: `workstation/job-journal/${id}`, id, parent: null, kind: 'test', label: id, command: undefined, class: 'win-run', project: 'workspace', projectId: PROJECT.id, worktree: 'api-server',
     origin: { machine: 'workstation', pid: 4242, pidStart: now - 90 * min }, owner: { pid: 4242, pidStart: now - 90 * min },
     state: 'done', wait: null, placement: { kind: 'fastest', machine: 'build-box', preferred: 'build-box', reason: 'fastest free', skipped: [] },
     times: { requested: now - 10 * min, started: now - 10 * min, ended: now - 8 * min }, attempts: [], exit: 0, outcome: 'ok', updated: now - 8 * min, adopted: undefined,
@@ -49,7 +49,7 @@ function demoJournal(now) {
   ];
   return {
     entries,
-    sources: [{ machine: 'workstation', name: 'job-journal', ok: true, entries: entries.length, live: 2, skipped: { unknownSchema: 0, bad: 0, big: 0 } }],
+    sources: [{ machine: 'workstation', name: 'job-journal', ok: true, entries: entries.length, live: 2, skipped: { unknownSchema: 0, bad: 0, big: 0, more: 0 } }],
   };
 }
 
@@ -94,7 +94,7 @@ function snapshot(startedAt, now) {
         ],
         sections: [{ title: 'Compiling now (6 rustc in parallel, longest first)', items: [{ label: 'regex_syntax · lib · ed. 2021 · opt 0', value: 41, kind: 'duration' }, { label: 'parser_core · lib · ed. 2021 · opt 0', value: 23, kind: 'duration' }, { label: 'serde_derive · proc-macro · ed. 2021 · opt 0', value: 9, kind: 'duration' }] }],
       },
-      { id: 'b', kind: 'test', label: 'cargo test', project: 'api-server', projectId: PROJECT.id, worktree: 'api-server', journalId: 'workstation/demo-run', state: 'running', elapsedSec: 71 + t, cpu: wave(t, 13, 90, 260), rssBytes: 0.9 * GB, children: 5 },
+      { id: 'b', kind: 'test', label: 'cargo test', project: 'api-server', projectId: PROJECT.id, worktree: 'api-server', journalId: 'workstation/job-journal/demo-run', state: 'running', elapsedSec: 71 + t, cpu: wave(t, 13, 90, 260), rssBytes: 0.9 * GB, children: 5 },
       {
         id: 'c', kind: 'analysis', label: 'Ghidra · sample-app', project: 'sample-app.exe', detail: 'DecompilerSwitchAnalyzer · found 214 switch tables', state: 'running', elapsedSec: 1130 + t, cpu: wave(t, 19, 95, 130), rssBytes: 11.8 * GB,
         progress: { label: 'phase 4 · DecompilerSwitchAnalyzer' },

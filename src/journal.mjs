@@ -14,6 +14,7 @@ export const SCHEMA = 'job-journal/1';
 export const MAX_FILE_BYTES = 16 * 1024;
 export const MAX_KEEP = 200;
 export const MAX_ENTRIES = MAX_KEEP + 30; // the newest `keep` finished entries and the live ones, at most, per result
+const MAX_RAW_ENTRIES = 1000; // how many items of a collector's list are looked at, whatever they hold
 export const ENTRY_ID = /^[A-Za-z0-9._-]{1,80}$/;
 export const LIVE_STATES = new Set(['queued', 'waiting', 'running']);
 const STATES = new Set([...LIVE_STATES, 'done', 'failed', 'stopped']);
@@ -24,7 +25,7 @@ const same = (x) => x;
 
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const int = (v) => (Number.isInteger(v) ? v : undefined);
-const pid = (v) => (Number.isInteger(v) && v >= 0 ? v : undefined);
+const pid = (v) => (Number.isInteger(v) && v >= 1 ? v : undefined);
 const time = (conv, v) => {
   const t = num(v);
   return t !== undefined && t >= 0 ? conv(t) : undefined;
@@ -66,7 +67,7 @@ function attempt(a, opts) {
     machine: str(a.machine, 40) ? opts.machine(str(a.machine, 40)) : undefined,
     started: time(opts.time, a.started),
     ended: time(opts.time, a.ended),
-    outcome: ATTEMPT_OUTCOMES.has(a.outcome) ? a.outcome : 'running',
+    outcome: ATTEMPT_OUTCOMES.has(a.outcome) ? a.outcome : undefined,
     exit: int(a.exit),
     reason: str(a.reason, 200),
     runId: str(a.runId, 80),
@@ -74,6 +75,9 @@ function attempt(a, opts) {
     link: items(a.link, 4, (l) => (typeof l === 'string' && l.length >= 6 && l.length <= 120 && !/[\u0000-\u001f\u007f]/.test(l) ? l : undefined)),
   };
 }
+
+// A `state` word this reader does not know: a newer writer's entry, to be counted like another schema, not as a broken file.
+export const hasUnknownState = (raw) => isObj(raw) && typeof raw.state === 'string' && !STATES.has(raw.state);
 
 // One parsed journal file -> an entry, or null when it is not a valid job-journal/1 entry. The caller has checked `schema`.
 // opts: { time(t) -> t converted, machine(name) -> name mapped }. The result holds only the fields of the schema.
@@ -114,22 +118,27 @@ export function normalizeJournal(j) {
   const skipped = isObj(j.skipped) ? j.skipped : {};
   const entries = [];
   const seen = new Set();
-  for (const e of Array.isArray(j.entries) ? j.entries.slice(0, MAX_ENTRIES) : []) {
+  // The live entries come first: a long list cut at the cap loses finished ones, never a job that still runs.
+  const given = Array.isArray(j.entries) ? j.entries : [];
+  const isLive = (e) => isObj(e) && LIVE_STATES.has(e.state);
+  const head = given.slice(0, MAX_RAW_ENTRIES);
+  for (const e of [...head.filter(isLive), ...head.filter((x) => !isLive(x))]) {
+    if (entries.length >= MAX_ENTRIES) break;
     const clean = cleanEntry(e);
     if (clean && !seen.has(clean.id)) {
       seen.add(clean.id);
       entries.push({ ...clean, ownerAlive: alive(e.ownerAlive), originAlive: alive(e.originAlive) });
     }
   }
-  return { origin: str(j.origin, 40) ?? '', entries, skipped: { unknownSchema: int(skipped.unknownSchema) ?? 0, bad: int(skipped.bad) ?? 0, big: int(skipped.big) ?? 0 } };
+  return { origin: str(j.origin, 40) ?? '', entries, skipped: { unknownSchema: int(skipped.unknownSchema) ?? 0, bad: int(skipped.bad) ?? 0, big: int(skipped.big) ?? 0, more: int(skipped.more) ?? 0 } };
 }
 
 // --- chains: what the join needs of a job, kept in memory next to the job object (the job loses policyText and pids on the way)
 
 const chainOf = new WeakMap();
 
-// Before the policy: [{ texts, pids }], one per job in the same order.
-export const chainFacts = (jobs) => jobs.map((j) => ({ texts: j.policyText || [], pids: j.pids || [] }));
+// Before the policy: [{ texts, pids, ancestors }], one per job in the same order.
+export const chainFacts = (jobs) => jobs.map((j) => ({ texts: j.policyText || [], pids: j.pids || [], ancestors: j.ancestorPids || [] }));
 // After the policy and any copying of the jobs: ties each job object to its facts.
 export function keepChains(jobs, facts) {
   jobs.forEach((j, i) => chainOf.set(j, facts[i]));
@@ -138,6 +147,17 @@ export function keepChains(jobs, facts) {
 // --- the join
 
 const liveEntry = (e) => LIVE_STATES.has(e.state);
+// Is `needle` in `text` as a whole word? The characters just before and after must not be ones an id is made of, so the link
+// `build-1` does not tie a row that carries `build-12`. A plain text search: nothing from a file becomes a pattern.
+const ID_CHAR = /[A-Za-z0-9._-]/;
+function hasToken(text, needle) {
+  for (let at = text.indexOf(needle); at >= 0; at = text.indexOf(needle, at + 1)) {
+    const before = at === 0 ? '' : text[at - 1];
+    const after = text[at + needle.length] ?? '';
+    if (!ID_CHAR.test(before) && !ID_CHAR.test(after)) return true;
+  }
+  return false;
+}
 const answers = (m) => m.status === 'online' || m.status === 'degraded';
 const liveAttempt = (e) => e.attempts.findLast((a) => a.outcome === 'running' && a.ended === undefined);
 // The newest attempt names the machine the job ran on (or runs on); a job with no attempt (queued, a group) has none yet.
@@ -207,7 +227,7 @@ export function joinJournal(states) {
 
 function serve(e, origin, source, ctx) {
   const { states, byId, patch } = ctx;
-  const out = { ...e, key: `${origin.cfg.id}/${e.id}`, originMachine: origin.cfg.id, originStatus: origin.status, projectId: source.projectId, ranOn: null, ranOnStatus: null, links: [], folded: [], dispatcherGone: false };
+  const out = { ...e, key: `${origin.cfg.id}/${source.name}/${e.id}`, originMachine: origin.cfg.id, originStatus: origin.status, projectId: source.projectId, ranOn: null, ranOnStatus: null, links: [], folded: [], dispatcherGone: false };
   out.worktree = worktreeLabel(states, out.projectId, e.worktree);
   const target = byId.get(lastMachine(e));
   if (target) {
@@ -228,7 +248,7 @@ function serve(e, origin, source, ctx) {
     for (const job of linkTarget.view.jobs) {
       const facts = chainOf.get(job);
       const key = `${linkTarget.cfg.id}/${job.id}`;
-      if (!facts || ctx.linked.has(key) || !facts.texts.some((t) => attemptNow.link.some((l) => t.includes(l)))) continue;
+      if (!facts || ctx.linked.has(key) || !facts.texts.some((t) => attemptNow.link.some((l) => hasToken(t, l)))) continue;
       ctx.linked.add(key);
       const p = patch(linkTarget.cfg.id, job.id);
       p.journalId = out.key;
@@ -243,14 +263,24 @@ function serve(e, origin, source, ctx) {
     if (pids.size) {
       for (const job of origin.view.jobs) {
         const facts = chainOf.get(job);
-        if (!facts || !facts.pids.some((p) => pids.has(p))) continue;
+        if (!facts) continue;
         const key = `${origin.cfg.id}/${job.id}`;
-        out.folded.push({ machine: origin.cfg.id, jobId: job.id });
-        if (ctx.folded.has(key)) continue; // already folded into a more specific entry
-        ctx.folded.add(key);
-        const p = patch(origin.cfg.id, job.id);
-        p.foldedInto = out.key;
-        judge(job, p);
+        if (facts.pids.some((p) => pids.has(p))) {
+          out.folded.push({ machine: origin.cfg.id, jobId: job.id });
+          if (ctx.folded.has(key)) continue; // already folded into a more specific entry
+          ctx.folded.add(key);
+          const p = patch(origin.cfg.id, job.id);
+          p.foldedInto = out.key;
+          judge(job, p);
+        } else if (!ctx.linked.has(key) && facts.ancestors.some((p) => pids.has(p))) {
+          // 3. a row below the dispatcher that has no `--journal` in its command line (a helper that wrote its own entry): it is
+          // the entry's job, so it takes the entry's verdict.
+          ctx.linked.add(key);
+          const p = patch(origin.cfg.id, job.id);
+          p.journalId = out.key;
+          judge(job, p);
+          out.links.push({ machine: origin.cfg.id, jobId: job.id });
+        }
       }
     }
   }

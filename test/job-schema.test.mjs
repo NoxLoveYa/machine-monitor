@@ -150,7 +150,7 @@ test('docs/job-journal.md: the example is a valid job-journal/1 file, compact en
   assert.ok(text.length < 16 * 1024);
   const now = example.updated + 5000;
   const r = journal.parse(`now=${now}\n>${example.id}.json\t${text}`, { dir: '/jobs/journal' }, { machine: 'main', memory: {}, shared: {}, now });
-  assert.deepEqual(r.journal.skipped, { unknownSchema: 0, bad: 0, big: 0 });
+  assert.deepEqual(r.journal.skipped, { unknownSchema: 0, bad: 0, big: 0, more: 0 });
   const [e] = r.journal.entries;
   assert.deepEqual([e.id, e.kind, e.state, e.attempts.length, e.attempts[1].outcome, e.placement.kind, e.placement.skipped[0].machine], [example.id, 'test', 'running', 2, 'running', 'fastest', 'mac-mini']);
   assert.equal(e.times.requested, example.times.requested, 'the clock is the monitor\'s own here');

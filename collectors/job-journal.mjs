@@ -8,11 +8,12 @@
 // The collector runs on the machine whose clock wrote the times (the origin). It prints that clock's `now` first and converts every
 // time by it, so a skewed clock (or another time zone's offset) never shows. On that machine it also checks, against the shared
 // process snapshot, whether the process that writes a live entry is still there: `ownerAlive` and `originAlive` (a pid that was
-// reused by another process, told by its start time, is not alive). src/journal.mjs links the entries to the process rows.
+// reused by another process, told by its start time, is not alive; with no start time, or for an entry of another origin machine,
+// there is no answer). The check uses the snapshot's own clock, not this section's. src/journal.mjs links the entries to the rows.
 
-import { PROCS_ID } from '../src/procs.mjs';
+import { PROCS_ID, PROCS_NOW } from '../src/procs.mjs';
 import { ID } from '../src/ids.mjs';
-import { SCHEMA, MAX_FILE_BYTES, MAX_KEEP, LIVE_STATES, cleanEntry } from '../src/journal.mjs';
+import { SCHEMA, MAX_FILE_BYTES, MAX_KEEP, LIVE_STATES, cleanEntry, hasUnknownState } from '../src/journal.mjs';
 
 export const id = 'job-journal';
 export const title = 'Job journal';
@@ -23,6 +24,11 @@ export const intervalMs = 4000;
 const DEFAULT_KEEP = 100;
 const EXTRA_FILES = 50; // read more files than `keep`: the live entries among them are shown on top of the finished ones
 const PID_TOLERANCE_MS = 5000; // a process started this close to the entry's `pidStart` is the entry's process
+const OUTPUT_BYTES = 512 * 1024; // the script stops printing after this much (`!more`)
+const HEADER_BYTES = 64; // of that, kept for the `now=` line and the `!more` line
+const TIME_MS = 1500; // Windows: the script stops reading files after this long
+const TIME_SECONDS = 2; // POSIX: the awk that reads the files is ended by `timeout` after this long, where there is a `timeout`
+const EMPTY_POLLS = 2; // a file that is empty this many polls in a row is a bad file, not one being replaced
 
 export function validate(options) {
   const errors = [];
@@ -46,6 +52,9 @@ const keepOf = (options) => options.keep ?? DEFAULT_KEEP;
 // Lists the newest `keep` + 50 files by name, descending (a scheduler's ids sort by time), and prints for each
 //   >name<TAB>the file's text on one line     !big name (over 16 KB)     !read name (could not be read now)
 // after `now=<epoch ms>`. A missing folder prints !nodir. A file with a line break is joined into one line.
+// The read has a budget: after OUTPUT_BYTES of output (or TIME_MS on Windows, TIME_SECONDS under `timeout` on POSIX) it prints
+// `!more` and stops; the files it did not reach are not listed. A file over 16 KB is never read in full: Windows checks the
+// length of the open file, POSIX asks `find` for the big ones before awk reads anything.
 export function script(osName, options, h) {
   const dir = h.pathArg(osName, options.dir);
   const count = keepOf(options) + EXTRA_FILES;
@@ -54,35 +63,54 @@ export function script(osName, options, h) {
 $d = ${dir}
 'now=' + [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
 if (-not [IO.Directory]::Exists($d)) { '!nodir'; return }
-$names = @([IO.Directory]::GetFiles($d, '*.json') | ForEach-Object { [IO.Path]::GetFileName($_) } | Where-Object { $_ -match '^[A-Za-z0-9._-]+\\.json$' })
+$names = @([IO.Directory]::GetFiles($d, '*.json') -replace '^.*[\\\\/]', '')
+$names = @($names -cmatch '^[A-Za-z0-9._-]+\\.json$')
 [Array]::Sort($names, [StringComparer]::Ordinal)
 [Array]::Reverse($names)
+$sw = [Diagnostics.Stopwatch]::StartNew()
+$sent = ${HEADER_BYTES}
 foreach ($n in ($names | Select-Object -First ${count})) {
+if ($sw.ElapsedMilliseconds -gt ${TIME_MS}) { '!more'; break }
 try {
 $fs = [IO.File]::Open((Join-Path $d $n), 'Open', 'Read', 'ReadWrite,Delete')
 try {
-if ($fs.Length -gt ${MAX_FILE_BYTES}) { "!big $n" } else { $t = (New-Object IO.StreamReader($fs, [Text.Encoding]::UTF8)).ReadToEnd() -replace '[\\r\\n]+', ' '; ">$n$([char]9)$t" }
+if ($fs.Length -gt ${MAX_FILE_BYTES}) { $out = "!big $n" } else { $t = (New-Object IO.StreamReader($fs, [Text.Encoding]::UTF8)).ReadToEnd() -replace '[\\r\\n]+', ' '; $out = ">$n$([char]9)$t" }
 } finally { $fs.Dispose() }
-} catch { "!read $n" }
+} catch { $out = "!read $n" }
+$sent += [Text.Encoding]::UTF8.GetByteCount($out) + 1
+if ($sent -gt ${OUTPUT_BYTES}) { '!more'; break }
+$out
 }
 `;
   }
+  // One stream into awk: "B name" for each file over the limit (found by size, not read), then "N name" for the newest names.
   return `
 d=${dir}
 echo "now=$(date +%s)000"
 cd "$d" 2>/dev/null || { echo '!nodir'; exit 0; }
-LC_ALL=C ls -1r | grep -E '^[A-Za-z0-9._-]+\\.json$' | head -n ${count} | awk -v max=${MAX_FILE_BYTES} '{ f = $0; line = ""; n = 0; big = 0; while ((r = (getline l < f)) > 0) { n += length(l) + 1; if (n > max) { big = 1; break } line = line l " " } close(f); if (r < 0) print "!read " f; else if (big) print "!big " f; else print ">" f "\\t" line }'
+LC_ALL=C; export LC_ALL
+mm_awk() {
+if timeout -k 1 1 true >/dev/null 2>&1; then timeout -k 1 ${TIME_SECONDS} awk "$@"
+elif command -v timeout >/dev/null 2>&1 && timeout -t 1 true >/dev/null 2>&1; then timeout -t ${TIME_SECONDS} awk "$@"
+else awk "$@"
+fi
+}
+{ find -L . -maxdepth 1 -type f -name '*.json' -size +${MAX_FILE_BYTES}c 2>/dev/null | sed 's|^\\./|B |'; ls -1r | grep -E '^[A-Za-z0-9._-]+\\.json$' | head -n ${count} | sed 's/^/N /'; } | mm_awk -v max=${MAX_FILE_BYTES} -v cap=${OUTPUT_BYTES} -v total=${HEADER_BYTES} '$1 == "B" { big[$2] = 1; next } $1 == "N" { f = $2; if (f in big) out = "!big " f; else { line = ""; n = 0; big1 = 0; while ((r = (getline l < f)) > 0) { n += length(l) + 1; if (n > max) { big1 = 1; break } line = line l " " } close(f); if (r < 0) out = "!read " f; else if (big1) out = "!big " f; else out = ">" f "\\t" line } if (total + length(out) + 1 > cap) { print "!more"; fflush(); exit } total += length(out) + 1; print out; fflush() }'
+rc=$?
+if [ "$rc" = 124 ] || [ "$rc" = 137 ]; then echo '!more'; fi
 `;
 }
 
-// The output of script() -> { now, missing, files: [{ name, text } | { name, failed: true } | { name, big: true }] }
+// The output of script() -> { now, missing, more, files: [{ name, text } | { name, failed: true } | { name, big: true }] }
+// `more`: the script stopped at its budget, so the files after the last one are not listed.
 export function parseOutput(stdout) {
   const lines = String(stdout).split('\n');
   const head = /^now=(\d+)$/.exec((lines.shift() ?? '').trim());
   if (!head) throw new Error('unexpected output');
-  const out = { now: Number(head[1]), missing: false, files: [] };
+  const out = { now: Number(head[1]), missing: false, more: false, files: [] };
   for (const line of lines) {
     if (line === '!nodir') out.missing = true;
+    else if (line === '!more') out.more = true;
     else if (line.startsWith('!big ')) out.files.push({ name: line.slice(5), big: true });
     else if (line.startsWith('!read ')) out.files.push({ name: line.slice(6), failed: true });
     else if (line.startsWith('>')) {
@@ -93,23 +121,28 @@ export function parseOutput(stdout) {
   return out;
 }
 
-// Is the process an entry names still there? A pid with another start time is a recycled one. `ref` has its start in the monitor's clock.
-function alive(ref, byPid, at) {
-  if (!ref || ref.pid === undefined) return undefined;
+// Is the process an entry names still there (undefined: it cannot be told)? A pid with another start time is a recycled one.
+// `procsNow` is the clock the snapshot printed and `p.elapsedSec` was measured by, so `procsNow - elapsed` is when the process started
+// by the origin's clock; `ref.pidStart` is converted to the monitor's clock and `shift` brings it back (the time of the journal
+// section, which is read a moment after the snapshot, never enters). A start time the entry does not give is no proof of anything.
+function alive(ref, byPid, procsNow, shift) {
+  if (!ref || ref.pid === undefined || ref.pidStart === undefined) return undefined;
   const p = byPid.get(ref.pid);
   if (!p) return false;
-  return ref.pidStart === undefined || Math.abs(at - ref.pidStart - p.elapsedSec * 1000) < PID_TOLERANCE_MS;
+  return Math.abs(procsNow - p.elapsedSec * 1000 - (ref.pidStart - shift)) < PID_TOLERANCE_MS;
 }
 
 export function parse(stdout, options, ctx) {
-  const { now, missing, files } = parseOutput(stdout);
+  const { now, missing, more, files } = parseOutput(stdout);
   const keep = keepOf(options);
   const names = options.machines || {};
   const conv = { time: (t) => ctx.now - Math.round(now - t), machine: (name) => (Object.hasOwn(names, name) ? names[name] : name) };
   const memory = ctx.memory ?? {};
   const seen = memory.seen ?? new Map(); // file name -> the last good parsed file: a file that cannot be read now keeps its last copy
+  const wasEmpty = memory.empty ?? new Map(); // file name -> polls in a row it was empty
   memory.seen = new Map();
-  const skipped = { unknownSchema: 0, bad: 0, big: 0 };
+  memory.empty = new Map();
+  const skipped = { unknownSchema: 0, bad: 0, big: 0, more: more ? 1 : 0 };
   const entries = [];
   for (const f of files) {
     if (f.big) {
@@ -118,7 +151,16 @@ export function parse(stdout, options, ctx) {
     }
     let raw;
     if (f.failed || !f.text) {
-      raw = seen.get(f.name); // held for a moment, or empty while it is replaced
+      if (!f.failed) {
+        // A file is empty for a moment while it is replaced by a writer that does not swap whole files; one that stays empty is broken.
+        const polls = (wasEmpty.get(f.name) ?? 0) + 1;
+        memory.empty.set(f.name, polls);
+        if (polls >= EMPTY_POLLS) {
+          skipped.bad++;
+          continue;
+        }
+      }
+      raw = seen.get(f.name); // held for a moment
       if (!raw) continue;
     } else {
       try {
@@ -127,7 +169,7 @@ export function parse(stdout, options, ctx) {
         skipped.bad++;
         continue;
       }
-      if (raw && typeof raw === 'object' && !Array.isArray(raw) && raw.schema !== SCHEMA) {
+      if (raw && typeof raw === 'object' && !Array.isArray(raw) && (raw.schema !== SCHEMA || hasUnknownState(raw))) {
         skipped.unknownSchema++;
         continue;
       }
@@ -141,25 +183,28 @@ export function parse(stdout, options, ctx) {
     entries.push(entry);
   }
   const procs = ctx.shared[PROCS_ID];
-  const byPid = procs?.length ? new Map(procs.map((p) => [p.pid, p])) : null;
+  const procsNow = ctx.shared[PROCS_NOW];
+  const byPid = procs?.length && procsNow !== undefined ? new Map(procs.map((p) => [p.pid, p])) : null;
   if (byPid) {
+    const shift = ctx.now - now; // the origin's clock -> the monitor's clock, as the times were converted
     for (const e of entries) {
-      if (!LIVE_STATES.has(e.state)) continue;
-      e.originAlive = alive(e.origin, byPid, ctx.now);
-      e.ownerAlive = alive(e.owner, byPid, ctx.now);
+      // Only this machine's own processes can be looked up in its snapshot: an entry of another origin says nothing here.
+      if (!LIVE_STATES.has(e.state) || e.origin.machine !== ctx.machine) continue;
+      e.originAlive = alive(e.origin, byPid, procsNow, shift);
+      e.ownerAlive = alive(e.owner, byPid, procsNow, shift);
     }
   }
   // The live entries, and the newest `keep` finished ones (by their end).
   const finished = entries.filter((e) => !LIVE_STATES.has(e.state)).sort((a, b) => (b.times.ended ?? b.updated ?? 0) - (a.times.ended ?? a.updated ?? 0)).slice(0, keep);
   const shown = new Set(finished);
   const result = { journal: { origin: ctx.machine, entries: entries.filter((e) => LIVE_STATES.has(e.state) || shown.has(e)), skipped } };
-  const total = skipped.unknownSchema + skipped.bad + skipped.big;
+  const total = skipped.unknownSchema + skipped.bad + skipped.big + skipped.more;
   if (missing || total) {
     result.notes = [{
       id: 'job-journal',
       label: 'Job journal',
       value: missing ? 'folder not found' : `${total} file${total === 1 ? '' : 's'} skipped`,
-      detail: missing ? undefined : [['unknown schema', skipped.unknownSchema], ['unreadable', skipped.bad], ['over 16 KB', skipped.big]].filter(([, n]) => n).map(([what, n]) => `${n} ${what}`).join(', '),
+      detail: missing ? undefined : [['unknown schema', skipped.unknownSchema], ['unreadable', skipped.bad], ['over 16 KB', skipped.big], ['older ones not read (time or size limit)', skipped.more]].filter(([, n]) => n).map(([what, n]) => `${n} ${what}`).join(', '),
       tone: 'orange',
     }];
   }

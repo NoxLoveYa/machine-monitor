@@ -99,7 +99,7 @@ async function serve(values) {
     poller.start();
     const reloader = createReloader({ file, registry, poller, config, log: console.log });
     reloader.watch({ since });
-    getState = () => ({ ...reloader.view(), machines: poller.snapshot(), journal: poller.journal() });
+    getState = () => ({ ...reloader.view(), ...poller.state() });
     getHistory = () => poller.history();
     stop = () => {
       reloader.stop();
@@ -141,7 +141,8 @@ async function check(values) {
   console.log(`collectors: ${[...registry.keys()].join(', ')}`);
   const poller = new Poller(config.machines, registry);
   await Promise.all(poller.machines.filter((m) => !m.cfg.paused).map((m) => poller.pollOnce(m)));
-  return reportCheck(poller.snapshot(), console.log, poller.journal().sources);
+  const { machines, journal } = poller.state();
+  return reportCheck(machines, console.log, journal.sources);
 }
 
 // Prints one line per machine, then one per job the job policy flags, then one per job journal; the exit code is 1 when a machine is
@@ -163,7 +164,7 @@ export function reportCheck(snapshot, log = console.log, journals = []) {
     }
   }
   for (const j of journals) {
-    const skipped = j.skipped.unknownSchema + j.skipped.bad + j.skipped.big;
+    const skipped = j.skipped.unknownSchema + j.skipped.bad + j.skipped.big + (j.skipped.more ?? 0);
     log(`  ${j.machine.padEnd(16)} job-journal${j.name && j.name !== 'job-journal' ? ` (${j.name})` : ''}: ${j.ok ? `${j.entries} entries, ${j.live} live, ${skipped} skipped` : `no data (${j.error})`}`);
   }
   return bad ? 1 : 0;

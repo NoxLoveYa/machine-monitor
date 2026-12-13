@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { helpers } from '../src/quote.mjs';
 import { normalizeResult } from '../src/normalize.mjs';
 import * as journal from '../collectors/job-journal.mjs';
-import { NOW, OFFSET, ago, inMonitorClock, finished, live, line, listing, proc } from './support/journal-fixtures.mjs';
+import { NOW, OFFSET, ORIGIN_NOW, ago, inMonitorClock, finished, live, line, listing, proc } from './support/journal-fixtures.mjs';
 
 const ctx = (extra = {}) => ({ os: 'windows', machine: 'main', memory: {}, shared: {}, now: NOW, ...extra });
 const read = (lines, options = { dir: 'C:\\jobs\\journal' }, c = ctx()) => journal.parse(listing(lines), options, c);
@@ -41,7 +41,7 @@ test('parse: good entries come back cleaned, in the monitor\'s clock, whatever t
   const { journal: j, notes } = read([line(finished('20261213140211123-4242-a3f')), line(live('20261213140311456-4242-b4e'))]);
   assert.equal(notes, undefined);
   assert.equal(j.origin, 'main');
-  assert.deepEqual(j.skipped, { unknownSchema: 0, bad: 0, big: 0 });
+  assert.deepEqual(j.skipped, { unknownSchema: 0, bad: 0, big: 0, more: 0 });
   assert.equal(j.entries.length, 2);
   const [done, running] = j.entries;
   assert.deepEqual(done.times, { requested: inMonitorClock(100_000), started: inMonitorClock(95_000), ended: inMonitorClock(30_000) });
@@ -86,10 +86,10 @@ test('parse: corrupt, big, other-schema and misnamed files are skipped and count
   ];
   const { journal: j, notes } = read(lines);
   assert.deepEqual(j.entries.map((e) => e.id), ['good']);
-  assert.deepEqual(j.skipped, { unknownSchema: 1, bad: 5, big: 1 });
+  assert.deepEqual(j.skipped, { unknownSchema: 2, bad: 4, big: 1, more: 0 });
   assert.equal(notes.length, 1);
   assert.equal(notes[0].value, '7 files skipped');
-  assert.match(notes[0].detail, /1 unknown schema, 5 unreadable, 1 over 16 KB/);
+  assert.match(notes[0].detail, /2 unknown schema, 4 unreadable, 1 over 16 KB/);
 });
 
 test('parse: unknown fields are dropped, text is cut, a wrong type is left out', () => {
@@ -136,7 +136,7 @@ test('parse: an owner that is gone, alive, or a recycled pid (another start time
     line(live('adopted', { pid: 100, startedAgo: 120_000, owner: { pid: 400, pidStart: ago(30_000) } })),
   ];
   const procs = [proc(100, 1, 'pwsh.exe', 'pwsh job.ps1', 121), proc(300, 1, 'pwsh.exe', 'pwsh other.ps1', 20), proc(400, 1, 'pwsh.exe', 'pwsh job.ps1 -Attach', 33)];
-  const by = Object.fromEntries(read(lines, { dir: '/j' }, ctx({ shared: { _procs: procs } })).journal.entries.map((e) => [e.id, e]));
+  const by = Object.fromEntries(read(lines, { dir: '/j' }, ctx({ shared: { _procs: procs, _procsNow: ORIGIN_NOW } })).journal.entries.map((e) => [e.id, e]));
   assert.deepEqual([by.alive.originAlive, by.alive.ownerAlive], [true, true], 'within 5 s of the start');
   assert.deepEqual([by.gone.originAlive, by.gone.ownerAlive], [false, false]);
   assert.deepEqual([by.recycled.originAlive, by.recycled.ownerAlive], [false, false], 'pid 300 exists but started 20 s ago, not an hour');
@@ -146,13 +146,100 @@ test('parse: an owner that is gone, alive, or a recycled pid (another start time
   assert.deepEqual([none.originAlive, none.ownerAlive], [undefined, undefined], 'no process snapshot: no claim');
 });
 
+test('parse: liveness uses the snapshot\'s clock: a journal section read 8 s after the processes does not shift the start times', () => {
+  // the process started 120 s before the snapshot; the journal section prints its clock 8 s after the snapshot's
+  const procs = [proc(100, 1, 'pwsh.exe', 'pwsh job.ps1', 120)];
+  const shared = { _procs: procs, _procsNow: ago(8000) };
+  const [e] = read([line(live('a1', { pid: 100, startedAgo: 128_000 }))], { dir: '/j' }, ctx({ shared })).journal.entries;
+  assert.deepEqual([e.originAlive, e.ownerAlive], [true, true]);
+  // the same process, but the entry says it started 130 s before the snapshot: not that process
+  const [other] = read([line(live('a2', { pid: 100, startedAgo: 138_000 }))], { dir: '/j' }, ctx({ shared })).journal.entries;
+  assert.deepEqual([other.originAlive, other.ownerAlive], [false, false]);
+});
+
+test('parse: no start time, no snapshot clock, or another origin machine: liveness is not claimed', () => {
+  const procs = [proc(100, 1, 'pwsh.exe', 'pwsh job.ps1', 120)];
+  const noStart = live('nostart', { pid: 100 });
+  delete noStart.origin.pidStart;
+  delete noStart.owner.pidStart;
+  const gone = live('nostart-gone', { pid: 999 });
+  delete gone.origin.pidStart;
+  delete gone.owner.pidStart;
+  const other = live('other-origin', { pid: 100 });
+  other.origin.machine = 'laptop';
+  const by = Object.fromEntries(read([line(noStart), line(gone), line(other), line(live('plain', { pid: 100 }))], { dir: '/j' }, ctx({ shared: { _procs: procs, _procsNow: ORIGIN_NOW } })).journal.entries.map((e) => [e.id, e]));
+  assert.deepEqual([by.nostart.originAlive, by.nostart.ownerAlive], [undefined, undefined], 'a pid alone proves nothing');
+  assert.deepEqual([by['nostart-gone'].originAlive, by['nostart-gone'].ownerAlive], [undefined, undefined]);
+  assert.deepEqual([by['other-origin'].originAlive, by['other-origin'].ownerAlive], [undefined, undefined], 'its pid is of another machine');
+  assert.deepEqual([by.plain.originAlive, by.plain.ownerAlive], [true, true], 'the same pid with a start time is checked');
+  // a snapshot with no clock (a custom shared section) is no snapshot to compare with
+  const blind = read([line(live('plain', { pid: 100 }))], { dir: '/j' }, ctx({ shared: { _procs: procs } })).journal.entries[0];
+  assert.deepEqual([blind.originAlive, blind.ownerAlive], [undefined, undefined]);
+});
+
+test('parse: a file that stays empty for 2 polls is counted as bad; one empty for a poll keeps its last copy', () => {
+  const c = ctx();
+  read([line(live('a1'))], { dir: '/j' }, c);
+  const first = read(['>a1.json\t'], { dir: '/j' }, c);
+  assert.deepEqual([first.journal.entries.length, first.journal.skipped.bad], [1, 0]);
+  const second = read(['>a1.json\t'], { dir: '/j' }, c);
+  assert.deepEqual([second.journal.entries.length, second.journal.skipped.bad], [0, 1]);
+  assert.match(second.notes[0].detail, /1 unreadable/);
+  const back = read([line(live('a1'))], { dir: '/j' }, c);
+  assert.deepEqual([back.journal.entries.length, back.journal.skipped.bad], [1, 0]);
+  const reset = read(['>a1.json\t'], { dir: '/j' }, c);
+  assert.equal(reset.journal.skipped.bad, 0, 'the count starts again after a good read');
+  const never = read(['>zz.json\t'], { dir: '/j' }, ctx());
+  assert.equal(never.journal.skipped.bad, 0, 'the first empty poll of a file never seen is quiet');
+});
+
+test('parse: a script that stopped at its budget (!more) is counted and noted', () => {
+  const out = journal.parseOutput(`${listing([line(finished('a1'))])}\n!more\n`);
+  assert.deepEqual([out.more, out.files.length], [true, 1]);
+  const r = journal.parse(`${listing([line(finished('a1'))])}\n!more`, { dir: '/j' }, ctx());
+  assert.deepEqual(r.journal.skipped, { unknownSchema: 0, bad: 0, big: 0, more: 1 });
+  assert.equal(r.notes[0].value, '1 file skipped');
+  assert.match(r.notes[0].detail, /1 older ones not read/);
+  assert.equal(journal.parseOutput(listing([])).more, false);
+});
+
+test('parse: a known schema with a state this reader does not know counts as unknown schema, not as unreadable', () => {
+  const r = read([line(finished('s1', { state: 'paused' })), line(finished('s2', { state: 7 })), line(finished('s3', { state: undefined }))]);
+  assert.deepEqual(r.journal.skipped, { unknownSchema: 1, bad: 2, big: 0, more: 0 });
+});
+
+test('script: Windows keeps names case-sensitively and stops at its budget; POSIX asks find for the big files first and runs under timeout', () => {
+  const win = journal.script('windows', { dir: 'C:\\jobs' }, helpers);
+  assert.match(win, /\$names -cmatch '\^\[A-Za-z0-9\._-\]\+\\\.json\$'/);
+  assert.doesNotMatch(win, /Where-Object/);
+  assert.match(win, /Stopwatch\]::StartNew\(\)/);
+  assert.match(win, /ElapsedMilliseconds -gt 1500\) \{ '!more'; break \}/);
+  assert.match(win, /\$sent -gt 524288\) \{ '!more'; break \}/);
+  const sh = journal.script('linux', { dir: '/jobs' }, helpers);
+  assert.match(sh, /^LC_ALL=C; export LC_ALL$/m);
+  assert.match(sh, /find -L \. -maxdepth 1 -type f -name '\*\.json' -size \+16384c/);
+  assert.match(sh, /timeout -k 1 2 awk/);
+  assert.match(sh, /cap=524288/);
+});
+
+test('cleanEntry: a pid is 1 or more; an attempt outcome this reader does not know is left out, not "running"', () => {
+  const e = live('p1', { pid: 0 });
+  e.owner.pid = -4;
+  e.attempts[0].outcome = 'exploded';
+  const [out] = read([line(e)]).journal.entries;
+  assert.equal(out.origin.pid, undefined);
+  assert.equal(out.owner.pid, undefined);
+  assert.equal(out.attempts[0].outcome, undefined);
+  assert.equal(read([line(live('p2', { pid: 1 }))]).journal.entries[0].origin.pid, 1);
+});
+
 test('parse: a file that cannot be read for a moment keeps its last copy; a deleted one is gone', () => {
   const c = ctx();
   const first = read([line(live('a1')), line(live('a2'))], { dir: '/j' }, c);
   assert.equal(first.journal.entries.length, 2);
   const second = read(['!read a1.json', '>a2.json\t'], { dir: '/j' }, c);
   assert.deepEqual(second.journal.entries.map((e) => e.id), ['a1', 'a2'], 'a failed read and an empty file keep the last copy');
-  assert.deepEqual(second.journal.skipped, { unknownSchema: 0, bad: 0, big: 0 });
+  assert.deepEqual(second.journal.skipped, { unknownSchema: 0, bad: 0, big: 0, more: 0 });
   const third = read([line(live('a1'))], { dir: '/j' }, c);
   assert.deepEqual(third.journal.entries.map((e) => e.id), ['a1'], 'a2 is no longer listed');
   const fourth = read(['!read a2.json'], { dir: '/j' }, c);
@@ -178,11 +265,28 @@ test('normalizeResult: a journal result is bounded again, and a custom collector
   const { journal: j } = normalizeResult({ journal: { origin: 'main', entries, skipped: { bad: 2, big: 'x' } } }, 'main');
   assert.equal(j.entries.length, 230);
   assert.equal('rogue' in j.entries[0], false);
-  assert.deepEqual(j.skipped, { unknownSchema: 0, bad: 2, big: 0 });
+  assert.deepEqual(j.skipped, { unknownSchema: 0, bad: 2, big: 0, more: 0 });
   assert.equal(j.origin, 'main');
   assert.equal(normalizeResult({ journal: 'x' }, 'main').journal, undefined);
   const dup = normalizeResult({ journal: { origin: 'main', entries: [entries[0], entries[0]] } }, 'main').journal.entries;
   assert.equal(dup.length, 1, 'an id is one entry');
+});
+
+test('normalizeResult: a result over the cap loses finished entries, never live ones', () => {
+  const entries = [];
+  for (let i = 0; i < 300; i++) entries.push(read([line(finished(`e${i}`))]).journal.entries[0]);
+  for (const id of ['l1', 'l2', 'l3']) entries.push(read([line(live(id))]).journal.entries[0]);
+  const out = normalizeResult({ journal: { origin: 'main', entries } }, 'main').journal.entries;
+  assert.equal(out.length, 230);
+  assert.deepEqual(out.filter((e) => e.state === 'running').map((e) => e.id).sort(), ['l1', 'l2', 'l3']);
+  assert.equal(out.filter((e) => e.state === 'done').length, 227);
+});
+
+test('normalizeResult: a job\'s ancestor pids are numbers, at most 16, and only a list', () => {
+  const ancestors = (v) => normalizeResult({ jobs: [{ label: 'j', ancestorPids: v }] }).jobs[0].ancestorPids;
+  assert.deepEqual(ancestors([10, 'x', -1, 11]), [10, 11]);
+  assert.equal(ancestors(Array.from({ length: 40 }, (_, i) => i)).length, 16);
+  assert.equal(ancestors('10'), undefined);
 });
 
 test('normalizeResult: a job\'s pids are numbers, at most 64, and only a list', () => {

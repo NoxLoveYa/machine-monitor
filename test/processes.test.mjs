@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseProcs, addCpu, parseClock, buildTree, PROCS_ID } from '../src/procs.mjs';
+import { parseProcs, parseProcsNow, procsScript, addCpu, parseClock, buildTree, PROCS_ID } from '../src/procs.mjs';
 import * as processes from '../collectors/processes.mjs';
 import * as top from '../collectors/top.mjs';
 import { compile, hasNestedQuantifier } from '../src/template.mjs';
@@ -59,6 +59,31 @@ test('tree: descendants and ancestors, a recycled parent pid is ignored', () => 
   assert.deepEqual(tree.ancestors(tree.byPid.get(201)).map((p) => p.pid), [200, 100, 4]);
   const odd = buildTree(parseProcs(row(10, 20, 'a.exe', 1, 1, 100, '', '') + '\n' + row(20, 1, 'b.exe', 1, 1, 5, '', ''), 'windows'));
   assert.deepEqual(odd.ancestors(odd.byPid.get(10)), []);
+});
+
+test('the snapshot prints its own clock first; the parser skips that line and parseProcsNow reads it', () => {
+  for (const os of ['windows', 'linux', 'macos']) {
+    const script = procsScript(os);
+    const lines = script.trim().split('\n');
+    assert.match(lines.find((l) => /now=/.test(l)), os === 'windows' ? /^'now=' \+ \$clock\.ToUnixTimeMilliseconds\(\)$/ : /^echo "now=\$\(date \+%s\)000"$/, os);
+  }
+  assert.match(procsScript('windows'), /\$now = \$clock\.UtcDateTime/);
+  assert.match(procsScript('windows'), /\$_\.CreationDate\.ToUniversalTime\(\)/, 'both times in UTC: a change of the clock\'s offset does not shift an elapsed time');
+  assert.equal(parseProcsNow(`now=1800000000123\n${WINDOWS}`), 1_800_000_000_123);
+  assert.equal(parseProcsNow(UNIX), undefined);
+  assert.equal(parseProcsNow(''), undefined);
+  assert.equal(parseProcs(`now=1800000000123\n${WINDOWS}`, 'windows').length, 8);
+  assert.equal(parseProcs(`now=1800000000123\n${UNIX}`, 'linux').length, 5);
+});
+
+test('a job knows its ancestors: nearest first, at most 16', () => {
+  const jobs = jobsFrom(WINDOWS, 'windows');
+  assert.deepEqual(jobs.find((j) => j.id === 'proc-200').ancestorPids, [100, 4]);
+  const chain = [];
+  for (let i = 0; i < 30; i++) chain.push(row(1000 + i, i ? 999 + i : 1, i === 29 ? 'cargo.exe' : 'sh.exe', '1.00', 1000, 1000 - i, '', i === 29 ? 'cargo build' : 'sh'));
+  const deep = jobsFrom(chain.join('\n'), 'windows').find((j) => j.id === 'proc-1029');
+  assert.equal(deep.ancestorPids.length, 16);
+  assert.deepEqual(deep.ancestorPids.slice(0, 2), [1028, 1027]);
 });
 
 function jobsFrom(text, os, options = {}) {

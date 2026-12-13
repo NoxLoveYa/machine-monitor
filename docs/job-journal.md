@@ -131,21 +131,27 @@ The entry's `project` (a configured project id) sets the `projectId` of its jobs
 into the worktree label of that project's pattern (`app-wt-docs` becomes `docs`), so a journal job groups with the `processes`
 rows of the same worktree.
 
-The collector runs on Windows, macOS and Linux, every 4 s, and reads the newest `keep + 50` file names (descending). A file over
-16 KB is skipped as "big", a file that cannot be read for a moment keeps its last copy, and the machine's pane gets a note when
-files were skipped or the folder is missing.
+The collector runs on Windows, macOS and Linux, every 4 s, and reads the newest `keep + 50` file names (descending); only names
+that end in a lower-case `.json` count. A file over 16 KB is skipped as "big" and never read in full, a file that cannot be read
+for a moment keeps its last copy, and a file that is empty for 2 polls in a row is counted as bad. One read prints at most
+512 KB and takes at most about 1.5 s (Windows) or 2 s (where `timeout` exists): then it stops, the older files are not read
+(counted as `more`) and the pane's note says so. The machine's pane gets a note when files were skipped or the folder is missing.
+A `state` the reader does not know is counted as "unknown schema", like a newer writer's schema.
 
 **Dispatcher alive.** On the origin the collector checks the shared process snapshot for the process of every live entry:
 `originAlive` and `ownerAlive` are `true` when a process with that pid started within 5 s of `pidStart`, `false` when it is
-gone or the pid belongs to a newer process. An entry that is live with `ownerAlive: false` is served with `dispatcherGone: true`.
+gone or the pid belongs to a newer process. The start is compared by the snapshot's own clock (it prints it first), not by
+the moment the journal was read. An entry with no `pidStart`, or whose `origin.machine` (after the `machines` map) is not
+the machine of the collector, has no answer (`undefined`): nothing folds and it is never "dispatcher gone". An entry that is
+live with `ownerAlive: false` is served with `dispatcherGone: true`.
 
 ## What the server adds
 
 `/api/state` gets `journal: { entries, sources }`.
 
-- `sources`: one item per `job-journal` entry of a machine: `{ machine, name, ok, error?, entries, live, skipped: { unknownSchema, bad, big } }`.
+- `sources`: one item per `job-journal` entry of a machine: `{ machine, name, ok, error?, entries, live, skipped: { unknownSchema, bad, big, more } }`.
 - `entries`: every entry (newest first), cleaned, with:
-  - `key`: `<origin machine id>/<id>`, unique across several origins; `originMachine` and `originStatus` (the monitor machine that read it, and its state);
+  - `key`: `<origin machine id>/<collector entry name>/<id>`, unique across several origins and several collector entries of one machine (the name is `job-journal` unless the entry has another); `originMachine` and `originStatus` (the monitor machine that read it, and its state);
   - `projectId` and `worktree` as above;
   - `ranOn`: the monitor machine id of the newest attempt's machine, or `null` (no attempt yet, a group, a machine the monitor does not know); `ranOnStatus`: that machine's state;
   - `links: [{ machine, jobId }]`: the process rows that **are** this job (below);
@@ -155,7 +161,8 @@ gone or the pid belongs to a newer process. An entry that is live with `ownerAli
 
 **Linking.** Each attempt lists `link` strings, such as the run id the scheduler's runner got. For a live entry whose newest attempt is
 `running` on a machine that answers, the server links the running jobs of that machine whose command chain (the process's
-command line and its parents') contains a `link` string, as plain text. The job then has `journalId: <key>` in `/api/state`.
+command line and its parents') contains a `link` string, as plain text and as a whole word: the characters just before and
+after it must not be letters, digits, `.`, `_` or `-`, so the link `build-1` does not tie a row that carries `build-12`. The job then has `journalId: <key>` in `/api/state`.
 The machine needs a `processes` rule for the process; a command that no rule matches is not a row, and the entry shows
 without live numbers.
 
@@ -163,6 +170,10 @@ without live numbers.
 entry's `origin` or `owner` is that entry's dispatcher: the job has `foldedInto: <key>`, and the page shows the entry in
 its place. A row that holds a gate and the jobs it started folds into the job (the more specific entry) first. The pid has to
 be alive in the sense above, so a recycled pid never folds an unrelated process.
+
+**Rows below a dispatcher.** A process that writes its own entry may start a helper whose command line carries no link string
+(`hidden-run.js` writes its entry itself). A job row whose parents (up to 16 levels) hold the pid of a live entry's `origin` or
+`owner` is linked to that entry too: `journalId`, the entry's `links` and its verdict.
 
 **Job policy.** A linked or folded row takes its [job policy](../README.md#job-policy) verdict from the entry: a placement of
 `fallback` or `owner` reads as a fallback with the entry's reason, and any other placement gives no verdict, because the

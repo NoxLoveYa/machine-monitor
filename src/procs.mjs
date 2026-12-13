@@ -1,16 +1,21 @@
 // The shared process snapshot: the script that lists processes, its parser, CPU deltas and the process tree.
 
 export const PROCS_ID = '_procs'; // not a valid collector id, so it cannot clash with one
+export const PROCS_NOW = '_procsNow'; // the key of `shared` that holds the snapshot's own clock (epoch ms)
 
+// The first line is `now=<epoch ms>`: the machine's clock when the snapshot was taken. A start time (`now` - elapsed) is only
+// comparable with another time of the same clock read at that moment, not with the clock of a later part of the poll.
 export function procsScript(os) {
   if (os === 'windows') {
     return `
-$now = Get-Date
+$clock = [DateTimeOffset]::UtcNow
+$now = $clock.UtcDateTime
+'now=' + $clock.ToUnixTimeMilliseconds()
 $inv = [Globalization.CultureInfo]::InvariantCulture
 Get-CimInstance Win32_Process | ForEach-Object {
 $cpu = ([double]$_.KernelModeTime + [double]$_.UserModeTime) / 1e7
 $el = 0
-if ($_.CreationDate) { $el = [int]($now - $_.CreationDate).TotalSeconds }
+if ($_.CreationDate) { $el = [int]($now - $_.CreationDate.ToUniversalTime()).TotalSeconds }
 $cmd = ''
 if ($_.CommandLine) { $cmd = $_.CommandLine -replace '[\\t\\r\\n]+', ' ' }
 if ($cmd.Length -gt 1500) { $cmd = $cmd.Substring(0, 400) + ' ... ' + $cmd.Substring($cmd.Length - 1000) }
@@ -19,7 +24,8 @@ if ($cmd.Length -gt 1500) { $cmd = $cmd.Substring(0, 400) + ' ... ' + $cmd.Subst
 `;
   }
   // A very long command line (a Java class path can be 90 KB) keeps its start and its end, where the arguments are.
-  return `ps axww -o pid=,ppid=,rss=,time=,etime=,args= | awk '{ if (length($0) > 1500) print substr($0, 1, 400) " ... " substr($0, length($0) - 999); else print }'`;
+  return `echo "now=$(date +%s)000"
+ps axww -o pid=,ppid=,rss=,time=,etime=,args= | awk '{ if (length($0) > 1500) print substr($0, 1, 400) " ... " substr($0, length($0) - 999); else print }'`;
 }
 
 // "[[dd-]hh:]mm:ss[.cc]" -> seconds
@@ -36,6 +42,12 @@ export function baseName(p) {
 function finish(p) {
   p.base = p.name.replace(/\.exe$/i, '').toLowerCase();
   return p;
+}
+
+// The machine's clock the snapshot printed (epoch ms), or undefined when the output has none.
+export function parseProcsNow(text) {
+  const m = /^now=(\d+)\s*$/m.exec(String(text));
+  return m ? Number(m[1]) : undefined;
 }
 
 // Parses the output of procsScript(os) into [{ pid, ppid, name, base, exe, cmd, cpuSec, rssBytes, elapsedSec }].

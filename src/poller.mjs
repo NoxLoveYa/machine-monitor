@@ -2,7 +2,7 @@
 
 import { helpers } from './quote.mjs';
 import { combine, newNonce, splitSections } from './script.mjs';
-import { PROCS_ID, procsScript, parseProcs, addCpu } from './procs.mjs';
+import { PROCS_ID, PROCS_NOW, procsScript, parseProcs, parseProcsNow, addCpu } from './procs.mjs';
 import { normalizeResult, mergeResults } from './normalize.mjs';
 import { applyPolicy, compilePolicy } from './policy.mjs';
 import { chainFacts, keepChains, joinJournal } from './journal.mjs';
@@ -181,7 +181,10 @@ export class Poller {
     const shared = {};
     if (needProcs) {
       const s = out[PROCS_ID];
-      if (s && s.complete) shared[PROCS_ID] = addCpu(parseProcs(s.text, os), m.memory, finished);
+      if (s && s.complete) {
+        shared[PROCS_ID] = addCpu(parseProcs(s.text, os), m.memory, finished);
+        shared[PROCS_NOW] = parseProcsNow(s.text); // the clock the elapsed times of the rows were measured by
+      }
     }
     for (const c of due) {
       if (broken.has(c.key)) continue;
@@ -230,16 +233,21 @@ export class Poller {
       const base = { name: c.name ?? c.id, projectId: c.project };
       const data = c.result?.data?.journal;
       if (data) out.push({ ...base, ...data, ok: true });
-      else if (c.id === 'job-journal' && c.result?.error) out.push({ ...base, origin: m.cfg.id, entries: [], skipped: { unknownSchema: 0, bad: 0, big: 0 }, ok: false, error: c.result.error });
+      else if (c.id === 'job-journal' && c.result?.error) out.push({ ...base, origin: m.cfg.id, entries: [], skipped: { unknownSchema: 0, bad: 0, big: 0, more: 0 }, ok: false, error: c.result.error });
     }
     return out;
   }
 
   // What GET /api/state serves as `journal`: { entries, sources } (docs/job-journal.md). Entries are joined with the process rows of
   // the machines that answer; the rows themselves are marked by snapshot().
-  journal() {
-    const { entries, sources } = joinJournal(this.machines);
-    return { entries, sources };
+  journal(join = joinJournal(this.machines)) {
+    return { entries: join.entries, sources: join.sources };
+  }
+
+  // What GET /api/state serves of the machines: { machines, journal }. The join is worked out once for both.
+  state() {
+    const join = joinJournal(this.machines);
+    return { machines: this.snapshot(join), journal: this.journal(join) };
   }
 
   // What GET /api/history serves: { generatedAt, machines: { id: [[t, cpu, mem, gpu], …] } } for the last 5 minutes.
@@ -248,9 +256,9 @@ export class Poller {
     return { generatedAt: now, windowS: WINDOW_MS / 1000, machines: this.samples.export(now) };
   }
 
-  snapshot() {
+  snapshot(join = joinJournal(this.machines)) {
     const t = this.now();
-    const { patches } = joinJournal(this.machines);
+    const { patches } = join;
     return this.machines.map((m) => ({
       id: m.cfg.id,
       name: m.cfg.name,
