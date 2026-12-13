@@ -16,8 +16,7 @@
 //          keepFinishedHours (how long a done or failed row stays, default 24, 0 = never),
 //          processMatch (pattern for the analyser's command line, default "AnalyzeHeadless").
 
-import { PROCS_ID } from '../src/procs.mjs';
-import { baseName } from '../src/procs.mjs';
+import { PROCS_ID, baseName, buildTree, commandChain } from '../src/procs.mjs';
 import { compile } from '../src/template.mjs';
 import { processFacts, trackPeaks } from '../src/jobinfo.mjs';
 
@@ -373,6 +372,7 @@ export function parse(stdout, options, ctx) {
   const match = compile(options.processMatch || 'AnalyzeHeadless', 'processMatch');
   const keepSec = (options.keepFinishedHours ?? 24) * 3600;
   const runs = procs.filter((p) => /^javaw?$/.test(p.base) && match.test(p.cmd));
+  const tree = buildTree(procs);
   const jobs = [];
   const used = new Set();
   for (const p of runs) {
@@ -396,6 +396,7 @@ export function parse(stdout, options, ctx) {
       elapsedSec: p.elapsedSec,
       cpu: p.cpuPct,
       rssBytes: p.rssBytes,
+      policyText: commandChain(tree, p),
       quietSec: proj ? proj.ageSec : undefined,
       progress: proj ? runProgress(proj, phases, p.elapsedSec, memory) : undefined,
       log: proj ? logTail(proj.lines) : undefined,

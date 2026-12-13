@@ -8,7 +8,7 @@ import { h, setData, setText, setVar, setHidden, syncList } from './dom.js';
 import { agoShort, bytes, clockShort, duration, formatCores, formatStat, jobDot, jobTone, kindTone, OS_NAME, ratioOf, VERB } from './format.js';
 import { block, banner, factRows, headIcon, setTile, syncHistory, syncKv, syncLog, syncSections, tile } from './detail-parts.js';
 import { icon, kindIcon } from './icons.js';
-import { finishedAge, groupOfJob, isLive, jobSince, jobState, lastSeen, progressOf, sinceSec } from './model.js';
+import { finishedAge, groupOfJob, isLive, jobSince, jobState, lastSeen, policyOf, policyWords, progressOf, sinceSec } from './model.js';
 import { ticker } from './motion.js';
 
 const CODE_SHORT = 240;
@@ -135,6 +135,7 @@ export function mountJob() {
     setText(pill, stale ? `Unknown · ${name} ${status}` : stateWord(j));
     const away = m.status === 'offline' && !m.paused && m.updatedAt ? ` for ${agoShort(Math.max(0, (now - m.updatedAt) / 1000)).replace(' ago', '')}` : '';
     if (stale) failed.set(`${name} ${status}${away} · showing the last values; the job may have finished since.`, 'gray', 'warn');
+    else if (policyOf(m, j)) failed.set(policyWords(j, true), policyOf(m, j) === 'warn' ? 'orange' : 'gray', 'warn');
     else failed.set(j.state === 'failed' ? `Failed ${ago}${took !== null ? ` after ${duration(took)}` : ''}${j.detail ? ` · ${j.detail}` : ''}` : '', 'red', 'x');
 
     // The hero: the percentage when the collector knows a total. Without one there is no big number (the elapsed time has its own

@@ -19,6 +19,17 @@ const text = (v) => (typeof v === 'string' ? v : '');
 // A machine that answers: online or degraded, and not paused in the config.
 export const isLive = (m) => LIVE.has(m.status) && m.paused !== true;
 
+// What the job policy (src/policy.mjs) says about a job that runs now on a machine that answers: 'warn', 'fallback' or ''. A job of a
+// machine that does not answer is not known to run, so it says nothing.
+export const policyOf = (m, j) => (isLive(m) && (j.state === 'running' || j.state === 'degraded') && (j.policy?.state === 'warn' || j.policy?.state === 'fallback') ? j.policy.state : '');
+export const POLICY_WARN = 'should run on another machine';
+// The words that say it, short (a list row) or whole (the banner of the job's pane).
+export const policyWords = (j, whole = false) => {
+  if (j.policy.state === 'warn') return whole ? `This ${j.kind || 'job'} ${POLICY_WARN}` : POLICY_WARN;
+  const reason = j.policy.reason ? (whole ? ` — ${j.policy.reason}` : `: ${j.policy.reason}`) : '';
+  return `${whole ? 'Runs' : 'runs'} here as a fallback${reason}`;
+};
+
 // Seconds since the snapshot was taken, for a clock that reads `now` (ms). Never negative.
 export const sinceSec = (state, now) => (now === undefined ? 0 : Math.max(0, (now - state.generatedAt) / 1000));
 
@@ -114,6 +125,7 @@ export function fleetOf(state, now) {
       reason: m.error || (noData.length ? `no data: ${noData.join(', ')}` : ''),
       running: m.jobs.filter((j) => j.state === 'running' || j.state === 'degraded').length,
       failed: m.jobs.filter((j) => j.state === 'failed' && finishedAge(m, j, now, extra) < TILE_FAILED_SEC).length,
+      policy: m.jobs.filter((j) => policyOf(m, j) === 'warn').length,
       queue: queue ? `queue ${queue}` : '',
       power: hl.power || null,
     };

@@ -21,7 +21,7 @@
 // first), the linker, build scripts and test binaries running, the profile and target folder, CPU and memory of the whole tree,
 // and the peak memory across polls.
 
-import { PROCS_ID, buildTree } from '../src/procs.mjs';
+import { PROCS_ID, buildTree, commandChain } from '../src/procs.mjs';
 import { compile, test, fill } from '../src/template.mjs';
 import { checkProjectFields } from '../src/ids.mjs';
 import { processFacts, trackPeaks, stat } from '../src/jobinfo.mjs';
@@ -276,6 +276,7 @@ export function parse(stdout, options, ctx) {
       cpu: all.reduce((s, q) => s + (q.cpuPct || 0), 0),
       rssBytes: all.reduce((s, q) => s + q.rssBytes, 0),
       children: children.length,
+      policyText: commandChain(tree, p),
     };
     const base = processFacts(p, members, ctx.now);
     const facts = cargoFacts(p, members);

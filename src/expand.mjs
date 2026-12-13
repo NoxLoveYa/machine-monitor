@@ -15,6 +15,7 @@ import { ID, ENTRY_NAME, WORKTREE_MAX, isObj } from './ids.mjs';
 import { OSES, rootProblem, folderProblem } from './projectpaths.mjs';
 import { PRESETS, applyPreset, checkPreset, isPreset, presetEntryNames, presetNames } from './presets.mjs';
 import { detectOs } from './hostos.mjs';
+import { checkJobPolicy } from './policy.mjs';
 
 const DEFAULT_COLLECTORS = ['health', 'processes'];
 const escapeRegExp = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -316,6 +317,8 @@ function expandMachine(raw, i, ctx) {
   }
 
   const { root, inherit, ...rest } = m;
+  // The machine's own jobPolicy replaces the default as a whole (it is checked with the machine, by validateMachine).
+  if (rest.jobPolicy === undefined && defaults.jobPolicy !== undefined) rest.jobPolicy = structuredClone(defaults.jobPolicy);
   return { ...rest, projects: applied, collectors: kept, skipped };
 }
 
@@ -325,6 +328,9 @@ export function expand(raw, registry, hostOs = detectOs()) {
   if (raw.defaults !== undefined && !isObj(raw.defaults)) errors.push('defaults: must be an object');
   const defaults = { ...(isObj(raw.defaults) ? raw.defaults : {}) };
   defaults.roots = checkRoots(defaults.roots, 'defaults.roots', errors);
+  const policyProblems = checkJobPolicy(defaults.jobPolicy, 'defaults.jobPolicy');
+  errors.push(...policyProblems);
+  if (policyProblems.length) delete defaults.jobPolicy; // not inherited: each machine would repeat the same errors
   const projects = readProjects(raw.projects, errors);
   const projectIds = new Set(projects.map((p) => p.id).filter(Boolean));
   const defaultEntries = readEntries(defaults.collectors === undefined ? DEFAULT_COLLECTORS : defaults.collectors, 'defaults.collectors', projectIds, errors);

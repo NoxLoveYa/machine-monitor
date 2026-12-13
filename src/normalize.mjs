@@ -94,6 +94,8 @@ function job(j, machine) {
     cpu: num(j.cpu),
     rssBytes: num(j.rssBytes),
     children: num(j.children),
+    // Internal: the command lines the job policy is matched on (src/policy.mjs removes it before the job is served).
+    policyText: list(j.policyText, 17, (t) => str(t, 1600)),
     ...extras(j),
   };
 }

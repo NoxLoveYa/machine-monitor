@@ -4,6 +4,7 @@ import { helpers } from './quote.mjs';
 import { combine, newNonce, splitSections } from './script.mjs';
 import { PROCS_ID, procsScript, parseProcs, addCpu } from './procs.mjs';
 import { normalizeResult, mergeResults } from './normalize.mjs';
+import { applyPolicy, compilePolicy } from './policy.mjs';
 import { run as defaultRun } from './runner.mjs';
 import { createSamples, WINDOW_MS } from './history.mjs';
 
@@ -33,6 +34,7 @@ export class Poller {
     return {
       cfg: m,
       fingerprint: stableJson(m),
+      policy: compilePolicy(m.jobPolicy), // from the validated config; null when the machine has no policy
       stopped: false, // set when the machine is removed or replaced by apply(): its loop ends and an in-flight poll is dropped
       abort: new AbortController(), // aborted with `stopped`: the runner kills the poll process of this state
       status: m.paused ? 'paused' : 'connecting',
@@ -174,6 +176,7 @@ export class Poller {
       try {
         const r = await c.mod.parse(s ? s.text : '', c.options, { os, machine: m.cfg.id, memory: c.memory, shared, now: finished });
         const data = normalizeResult(r, m.cfg.id);
+        if (data.jobs) applyPolicy(data.jobs, m.policy);
         // An entry bound to a project gives its jobs that project; a projectId the collector set is never overwritten.
         if (c.project && data.jobs) data.jobs = data.jobs.map((j) => (j.projectId ? j : { ...j, projectId: c.project }));
         c.result = { data };

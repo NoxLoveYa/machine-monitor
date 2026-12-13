@@ -8,7 +8,7 @@ import { gapOf } from './history.js';
 import { machineIcon } from './icons.js';
 import { machineJobRows } from './list-model.js';
 import { createRow, updateRow } from './list-row.js';
-import { gpusOf, isLive } from './model.js';
+import { gpusOf, isLive, policyOf } from './model.js';
 
 const pct = (v) => (Number.isFinite(v) ? `${Math.round(v)}%` : '—');
 
@@ -108,7 +108,10 @@ export function mountMachine(host) {
             : noData.length
               ? `No data from: ${noData.join(', ')}`
               : '';
-    note.set(message, m.status === 'offline' ? 'gray' : 'orange');
+    // A machine that answers and runs jobs it should not (the job policy): said in words when nothing else needs the banner.
+    const unwanted = live ? m.jobs.filter((j) => policyOf(m, j) === 'warn').length : 0;
+    const policy = unwanted ? `${unwanted} ${unwanted === 1 ? 'job' : 'jobs'} running here should run on another machine` : '';
+    note.set(message || policy, m.status === 'offline' ? 'gray' : 'orange');
     setData(tiles, 'dim', live ? null : '');
 
     const cpu = hl.cpu || {};

@@ -46,7 +46,7 @@ error (exit 2), not ignored.
 |---|---|---|
 | `serve` (default) | Start the web page. A changed config file is applied within about 2 s (see [Hot reload](#hot-reload)). | `--port`, `--lan`, `--no-browser`, `--demo` |
 | `init` | Write a starter config (version 2, this machine only) if there is none. Never overwrites. | none |
-| `check` | Validate the config, load the collectors, poll every machine once and print what was found, plus config warnings. Exit code 1 if a machine is offline or degraded. | none |
+| `check` | Validate the config, load the collectors, poll every machine once and print what was found, plus config warnings. Exit code 1 if a machine is offline or degraded, or a job breaks a [job policy](#job-policy). | none |
 | `add <id>` | Add a machine to the config file. Keeps the previous file as `<file>.bak`. | `--ssh [user@]host` (an ssh machine; without it: this computer), `--ssh-port <n>`, `--key <file>`, `--os auto\|windows\|macos\|linux`, `--name <text>`, `--root <path>` (folder holding the project checkouts on that machine), `--paused`, `--no-probe` (do not ask the machine for its OS; needs `--os`), `--dry-run` |
 | `remove <id>` | Remove a machine from the config file (backup `<file>.bak`). A version 1 file keeps at least one machine. | `--dry-run` |
 | `list` | The machines, their projects and collectors. No ssh, no polling. | `--json` (for scripts) |
@@ -141,6 +141,7 @@ turned off). `node bin/machine-monitor.mjs expand desktop` prints exactly what a
 | `collectorPaths` | Folders with extra collector modules (`*.mjs`). `~` is your home folder. |
 | `defaults.collectors` | The collector entries every machine starts from. Default `["health", "processes"]`. |
 | `defaults.roots` | `{ "windows"?, "macos"?, "linux"? }`: the folder that holds the project checkouts, per OS. |
+| `defaults.jobPolicy` | The [job policy](#job-policy) of every machine that has none of its own. |
 | `projects` | List of projects (below). Optional. |
 | `machines` | List of machines (below). May be empty: the page then says how to add one. |
 
@@ -190,6 +191,7 @@ hand-written ones. Preset paths are relative to the project folder, written with
 | `intervalMs` | Poll interval. Default 3000 (local), **5000 for a local Windows machine** (every poll starts PowerShell, about half a second of CPU: at 3 s that is roughly 15 % of a core) and 5000 (ssh). The minimum is 1000 (local) and **5000 (ssh)**. |
 | `timeoutMs` | Hard timeout of one poll (default 10000 local, 8000 ssh). The process is killed after that. |
 | `paused` | `true`: not polled, shown as "Paused". |
+| `jobPolicy` | Which kinds of job should not run on this machine, see [Job policy](#job-policy). Replaces `defaults.jobPolicy` as a whole. |
 
 A machine starts from `defaults.collectors` (unless `inherit` is `false`), then gets the entries of every project it takes
 part in (`progress-log@app`, and `targetDirs` added to `processes`), then its own `collectors`. The short form
@@ -211,6 +213,49 @@ machine's OS are skipped; an entry in the machine's own list that does not run o
 project, then the built-in default pattern, which is kept only if the entry had no `projectPatterns` of its own (an explicit
 list replaces the defaults, as before). `targetDirs` are the entry's own plus the projects' globs, without duplicates. A machine
 with no `processes` entry gets a warning and nothing from its projects.
+
+### Job policy
+
+Builds and tests belong on the machines made for them. A **job policy** makes the monitor say so when one runs where it should
+not: on the machine you work on, for example. It reads the jobs the collectors already found and changes nothing on any machine.
+
+```json
+{
+  "version": 2,
+  "defaults": {
+    "jobPolicy": {
+      "warnKinds": ["build", "test"],
+      "allow": ["run-nightly\\.sh"],
+      "fallback": "--local\\s+\"(?<reason>[^\"]*)\""
+    }
+  },
+  "machines": [
+    { "id": "main", "name": "Main" },
+    { "id": "builder", "ssh": "alice@builder", "os": "linux", "jobPolicy": { "warnKinds": ["analysis"] } }
+  ]
+}
+```
+
+| Key | Meaning |
+|---|---|
+| `warnKinds` | Job kinds (`build`, `test`, `analysis`, or the `kind` your own collector sets; case does not matter) that should not run on this machine. Without it the policy does nothing. |
+| `allow` | Patterns (case-insensitive regular expressions, written like the `processes` rules, with the same safety check). A job is allowed, and shown as any other, when one matches its own command line **or the command line of any of its parent processes** (up to 16 levels). A job from a collector with no process (it only has a label and detail) is matched on that text. |
+| `fallback` | One pattern, matched in the same places. A match means the job runs here on purpose: it is not a warning but is marked "runs here as a fallback". A named group `(?<reason>...)` is shown as the reason. An `allow` match wins over `fallback`. |
+
+Only a job that is running (or degraded) on a machine that answers is judged. The reason for a fallback has to be in a command
+line, so let the program that starts the job put it there: in the example a launcher script run as
+`launch.sh --local "remote machines offline" cargo build` makes the build a fallback with that reason. The machine's own
+`jobPolicy` replaces the default as a whole (a machine with `"jobPolicy": {}` has none). A bad pattern is a config error that
+names the key (`machines[0].jobPolicy.allow[1]: invalid pattern ...`).
+
+Where a verdict shows:
+
+- **List and panes.** A warned job's row says "should run on another machine" with an amber corner dot, and the job is listed
+  under **Needs attention**. Its pane opens with an amber banner, and the machine's card and pane count such jobs. A fallback
+  row says "runs here as a fallback" (with the reason) in plain grey: it is not an alert. The Overview sentence counts the warnings.
+- **`check`** prints a line under the machine for each job with a verdict, and exits 1 if any job warns. A fallback is only printed.
+- **`/api/state`** carries it on the job as `policy`: `{ "state": "warn" }` or `{ "state": "fallback", "reason": "..." }`; jobs
+  with no verdict have no `policy` key. The command lines the patterns ran on are not in the state.
 
 ### Version 1 files
 
@@ -375,7 +420,7 @@ One floating window over a light-beam background (the beams come in at the windo
 - **Counters.** Running (and on how many machines), Queued, Failed in the last hour (and how long ago) and Machines healthy (`2/3`, with the machine in trouble and its reason). A click selects the first thing the counter counts. On a narrow screen they scroll sideways, and a fade marks the edge that has more.
 - **The list.** The arrow keys move the selection, a click selects, and typing a letter anywhere starts a search that filters it (no letter is a shortcut, so the first one is not lost). The sections, in this order (an empty one is left out):
   - **Overview**: one row, with no header of its own. It is what the pane shows until you select something else.
-  - **Needs attention**: jobs that failed in the last hour (counted from when their own machine reported, so an old failure of a machine that went offline long ago is not "new"), machines that are offline or degraded, and a config error or warnings. At most ten rows, then "+N more", which opens the whole list in the pane. A machine with a problem is listed here and under Machines.
+  - **Needs attention**: jobs that failed in the last hour (counted from when their own machine reported, so an old failure of a machine that went offline long ago is not "new"), machines that are offline or degraded, running jobs that break a [job policy](#job-policy), and a config error or warnings. At most ten rows, then "+N more", which opens the whole list in the pane. A machine with a problem is listed here and under Machines.
   - **Running**: running, degraded and queued jobs of the machines that answer, with a bar and percent where the collector knows a total.
   - **Machines**: every machine with its CPU.
   - **Projects**: one row per project and worktree, then label groups and "Unassigned", with a sentence ("building on Desktop · failed on Mac 3m ago").
@@ -462,6 +507,7 @@ src/            the monitor, in modules:
                                                       polling (with apply on reload), the 5-minute ring of loads behind /api/history, local/ssh runner, script combiner, quoting, helper program paths
                   normalize.mjs, jobinfo.mjs, cargo.mjs, procs.mjs, format.mjs
                                                       job schema cleaning, job facts, cargo command-line parsing, process snapshot, byte formatting
+                  policy.mjs                          the job policy: checking, matching and the verdict on a job
                   leakcheck.mjs                       leak scan
 collectors/     the built-in collectors, one file each
 public/         the page, plain ES modules, no build:

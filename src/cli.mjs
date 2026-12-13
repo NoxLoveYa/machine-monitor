@@ -144,13 +144,22 @@ async function check(values) {
   return reportCheck(poller.snapshot());
 }
 
-// Prints one line per machine; the exit code is 1 when a machine is offline or degraded (a poll that only partly worked).
+// Prints one line per machine, then one per job the job policy flags; the exit code is 1 when a machine is offline or degraded
+// (a poll that only partly worked) or a job warns that it should run on another machine. A job on its fallback is only listed.
 export function reportCheck(snapshot, log = console.log) {
   let bad = 0;
   for (const s of snapshot) {
     const errs = Object.entries(s.collectorErrors).map(([id, e]) => `${id}: ${e}`);
     if (s.status === 'offline' || s.status === 'degraded') bad++;
     log(`  ${s.id.padEnd(16)} ${s.status.padEnd(8)} jobs ${s.jobs?.length ?? 0}, queues ${s.queues?.length ?? 0}, notes ${s.notes?.length ?? 0}${s.error ? `  (${s.error})` : ''}${errs.length ? `  [${errs.join('; ')}]` : ''}`);
+    for (const j of s.jobs || []) {
+      if (j.policy?.state === 'warn') {
+        bad++;
+        log(`    policy: ${j.kind} "${j.label}" should run on another machine`);
+      } else if (j.policy?.state === 'fallback') {
+        log(`    policy: ${j.kind} "${j.label}" runs here as a fallback${j.policy.reason ? ` (${j.policy.reason})` : ''}`);
+      }
+    }
   }
   return bad ? 1 : 0;
 }

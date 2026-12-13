@@ -118,3 +118,7 @@ export function buildTree(list) {
   };
   return { byPid, descendants, ancestors };
 }
+
+// The command lines the job policy is matched on: the process's own, then its parents' (up to POLICY_DEPTH).
+const POLICY_DEPTH = 16;
+export const commandChain = (tree, p) => [p, ...tree.ancestors(p, POLICY_DEPTH)].map((q) => q.cmd).filter(Boolean);

@@ -10,7 +10,7 @@
 
 import { agoShort, jobDot, jobTone, kindTone, machineDot, OS_NAME, STATUS } from './format.js';
 import { kindIcon, machineIcon } from './icons.js';
-import { FAILED_FRESH_SEC, finishedAge, groupJobs, groupOfJob, groupSentence, isLive, jobSince, jobState, lastSeen, progressOf, sinceSec } from './model.js';
+import { FAILED_FRESH_SEC, finishedAge, groupJobs, groupOfJob, groupSentence, isLive, jobSince, jobState, lastSeen, policyOf, POLICY_WARN, policyWords, progressOf, sinceSec } from './model.js';
 import { fuzzy } from './palette.js';
 import { jobKey } from './url.js';
 
@@ -48,17 +48,18 @@ function jobRow(section, state, m, j, now) {
   const where = groupOfJob(j, state.projects) || j.summary || '';
   const shown = jobState(m, j);
   const stale = shown === 'stale';
+  const policy = stale ? '' : policyOf(m, j); // the job policy's verdict: a warning is a corner dot and words, never colour alone
   const row = {
     key: `${section}:${jobSel(m.id, j.id)}`,
     sel: jobSel(m.id, j.id),
     type: 'job',
     title: j.label || j.id,
-    sub: [where, m.name || m.id].filter(Boolean).join(' · '),
+    sub: [where, m.name || m.id, policy ? policyWords(j) : ''].filter(Boolean).join(' · '),
     tone: stale ? 'gray' : jobTone(j),
     // the icon is the kind of job (its tint too: build blue, test green, analysis violet); the state is the dot in its corner
     icon: kindIcon(j.kind),
     iconTone: stale || j.state === 'queued' ? 'gray' : kindTone(j.kind),
-    st: jobDot(j.state, stale),
+    st: policy === 'warn' ? 'warn' : jobDot(j.state, stale),
     state: shown,
     kind: j.kind,
     dim: !isLive(m),
@@ -70,7 +71,7 @@ function jobRow(section, state, m, j, now) {
     phase: p.label,
     accText: '',
     accTone: '',
-    search: `${j.label || ''} ${j.kind || ''} ${j.state} ${m.name || m.id} ${where}`,
+    search: `${j.label || ''} ${j.kind || ''} ${j.state} ${m.name || m.id} ${where}${policy ? ` ${policyWords(j)}` : ''}`,
   };
   if (stale) row.accText = lastSeen(m, now);
   else if (j.state === 'running' || j.state === 'degraded') {
@@ -201,11 +202,12 @@ export function fleetText({ running, failed, queued = 0, healthy, total }) {
 
 // The two lines at the top of the Overview pane, from buildList's counts: one bright fact ("4 jobs running on 2 machines.", or "All
 // quiet.") and the rest muted ("1 failed, Build Box is degraded."). `lo` is a list of pieces, the failed count is `bad` (red).
-export function fleetLede({ running, runningOn, queued, failed, trouble, total, healthy = total }) {
+export function fleetLede({ running, runningOn, queued, failed, policy = 0, trouble, total, healthy = total }) {
   const hi = running ? `${running} ${running === 1 ? 'job' : 'jobs'} running on ${runningOn} ${runningOn === 1 ? 'machine' : 'machines'}.` : queued ? `${queued} queued, none running.` : 'All quiet.';
   const parts = [];
   if (failed) parts.push({ text: `${failed} failed`, bad: true });
   if (trouble) parts.push({ text: `${trouble.name} is ${trouble.status}` });
+  if (policy) parts.push({ text: `${policy} ${policy === 1 ? 'job' : 'jobs'} ${POLICY_WARN}` });
   if (queued && running) parts.push({ text: `${queued} queued` });
   // Quiet: the second line adds a fact the first does not have (how many machines are there and listening), never "nothing is running" again.
   const quiet = !total ? 'No machines' : healthy < total ? `${healthy} of ${total} ${total === 1 ? 'machine answers' : 'machines answer'}` : `${total} ${total === 1 ? 'machine' : 'machines'} idle`;
@@ -239,7 +241,9 @@ function freshFailures(state, now) {
 }
 
 const troubledMachines = (state) => state.machines.filter((m) => !m.paused && (m.status === 'offline' || m.status === 'degraded'));
-const attentionAll = (state, now, failures) => [...failures.map(({ m, j }) => jobRow('attention', state, m, j, now)), ...troubledMachines(state).map((m) => machineRow('attention', state, m, true)), ...noticeRows(state)];
+// The running jobs the job policy flags (a kind that should not run on that machine), as [{ m, j }].
+const policyWarnings = (state) => state.machines.flatMap((m) => m.jobs.filter((j) => policyOf(m, j) === 'warn').map((j) => ({ m, j })));
+const attentionAll = (state, now, failures) => [...failures.map(({ m, j }) => jobRow('attention', state, m, j, now)), ...policyWarnings(state).map(({ m, j }) => jobRow('attention', state, m, j, now)), ...troubledMachines(state).map((m) => machineRow('attention', state, m, true)), ...noticeRows(state)];
 
 // Everything under Needs attention, uncapped (what the "+N more" row opens).
 export const attentionRows = (state, now) => attentionAll(state, now, freshFailures(state, now));
@@ -287,6 +291,7 @@ export function buildList(state, now, { query = '', filter = '' } = {}) {
     runningOn: new Set(running.filter(({ j }) => j.state !== 'queued').map(({ m }) => m.id)).size,
     queued: running.filter(({ j }) => j.state === 'queued').length,
     failed: freshFailed.length,
+    policy: policyWarnings(state).length,
     failedAgoSec: freshFailed[0] ? freshFailed[0].age : null,
     healthy: state.machines.filter((m) => m.status === 'online' && !m.paused).length,
     total: state.machines.length,

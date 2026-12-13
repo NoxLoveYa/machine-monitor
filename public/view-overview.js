@@ -8,7 +8,7 @@ import { agoShort, coarse, machineDot, OS_NAME, pctTone, ratioOf, STATUS } from 
 import { gapOf } from './history.js';
 import { icon, machineIcon, setIcon } from './icons.js';
 import { fleetLede, jobSel, overviewJobRows } from './list-model.js';
-import { finishedAge, fleetOf, isStale, lastSeen, sinceSec } from './model.js';
+import { finishedAge, fleetOf, isStale, lastSeen, POLICY_WARN, sinceSec } from './model.js';
 import { ticker } from './motion.js';
 import { createSpark } from './sparkline.js';
 
@@ -59,10 +59,10 @@ function updateCard(el, f, m, now, past) {
     setData(meter.bar, 'tone', shown ? pctTone(v) : 'gray');
     meter.value.set(shown ? `${Math.round(v)}%` : '-');
   });
-  const trouble = f.live ? [f.reason, f.failed ? `${f.failed} failed` : '', f.queue].filter(Boolean).join(' · ') : f.paused ? 'Paused in the config' : f.reason ? `${f.reason} · ${lastSeen(m, now)}` : ['Offline', lastSeen(m, now)].join(' · ');
+  const trouble = f.live ? [f.reason, f.failed ? `${f.failed} failed` : '', f.policy ? `${f.policy} ${f.policy === 1 ? 'job' : 'jobs'} ${POLICY_WARN}` : '', f.queue].filter(Boolean).join(' · ') : f.paused ? 'Paused in the config' : f.reason ? `${f.reason} · ${lastSeen(m, now)}` : ['Offline', lastSeen(m, now)].join(' · ');
   setText(p.why, trouble);
   setHidden(p.why, !trouble);
-  setData(p.why, 'tone', f.live ? (f.reason ? 'orange' : null) : 'gray');
+  setData(p.why, 'tone', f.live ? (f.reason || f.policy ? 'orange' : null) : 'gray');
 }
 
 // One job card: kind icon, name and where, the percentage (or what it is doing when it has no total), a bar and the time.

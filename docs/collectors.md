@@ -153,8 +153,12 @@ A job is a row in the page's list (and in the pane of its machine and of its pro
   ],
   log: ['the last lines', 'of a log'],                         // at most 12 lines, shown in monospace
   history: [{ at: 1700000000000, text: 'started' }],           // timestamped events, at most 16 (at is epoch ms)
+
+  policyText: ['cargo test', 'bash run-tests.sh'],             // optional: the command lines the machine's job policy is matched on (below)
 }
 ```
+
+**Job policy.** A machine's `jobPolicy` (README, [Job policy](../README.md#job-policy)) matches its `allow` and `fallback` patterns on a job's `policyText`: the command line of the job's process first, then those of its parents, nearest first (at most 17 lines of 1600 characters). A collector that finds jobs among processes should fill it, as `processes` and `ghidra` do; `commandChain(tree, p)` in `src/procs.mjs` builds it from the shared snapshot. A job without `policyText` is matched on its `label` and `detail` text. The server uses the field and drops it: it is never in `/api/state`, which carries the verdict as `job.policy` (`{ state: 'warn' }` or `{ state: 'fallback', reason? }`; a collector must not set it, the server overwrites it).
 
 The page shows a row's state as the percent (or `running`) while it runs and as the state word or the time when it is `queued`, `done`, `failed` or `degraded`. Selecting the row (a click, or the arrow keys) opens its pane, which shows what the row has itself (project, elapsed, CPU, memory, children), your `stats`, `sections`, `log` and `history`. Which job is selected survives polls and a reload: the page writes it into the address (`#sel=job:<machine id>/<job id>`, by `history.replaceState`, so no history entries) and reads it back when it loads. A job of a machine that is offline or paused is shown as "last seen …", grey, whatever its `state` was in the last report.
 

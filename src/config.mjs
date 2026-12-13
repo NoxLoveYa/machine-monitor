@@ -7,6 +7,7 @@ import { ID, isObj } from './ids.mjs';
 import { detectOs } from './hostos.mjs';
 import { expand, resolveMachine } from './expand.mjs';
 import { jsonProblem } from './jsonproblem.mjs';
+import { checkJobPolicy } from './policy.mjs';
 
 export const DEFAULT_PORT = 8787;
 export const LIMITS = {
@@ -98,6 +99,9 @@ function validateMachine(m, i, registry, errors, seen, v2 = false) {
   out.timeoutMs = m.timeoutMs === undefined ? lim.timeout : m.timeoutMs;
   if (!Number.isFinite(out.intervalMs) || out.intervalMs < lim.minInterval) errors.push(`${at}.intervalMs: at least ${lim.minInterval} for ${m.transport} machines`);
   if (!Number.isFinite(out.timeoutMs) || out.timeoutMs < 1000 || out.timeoutMs > 60000) errors.push(`${at}.timeoutMs: between 1000 and 60000`);
+  const policyErrors = checkJobPolicy(m.jobPolicy, `${at}.jobPolicy`);
+  errors.push(...policyErrors);
+  if (m.jobPolicy !== undefined && !policyErrors.length) out.jobPolicy = m.jobPolicy;
   if (m.transport === 'ssh') {
     const s = m.ssh;
     if (typeof s === 'string') { /* a malformed "[user@]host": resolveMachine already said so */ }
