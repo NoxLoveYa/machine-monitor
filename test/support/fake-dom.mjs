@@ -279,6 +279,12 @@ export class Dialog extends El {
     this.#before = this.doc.activeElement;
   }
 
+  // The non-modal form (the alert panel): open, the page stays usable.
+  show() {
+    this.open = true;
+    this.#before = this.doc.activeElement;
+  }
+
   close() {
     if (!this.open) return;
     this.open = false;

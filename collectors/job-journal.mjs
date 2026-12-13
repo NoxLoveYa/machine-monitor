@@ -31,6 +31,7 @@ const HEADER_BYTES = 64; // of that, kept for the `now=` line and the `!more` li
 const TIME_MS = 1500; // Windows: the script stops reading files after this long
 const TIME_SECONDS = 2; // POSIX: the awk that reads the files is ended by `timeout` after this long, where there is a `timeout`
 const EMPTY_POLLS = 2; // a file that is empty this many polls in a row is a bad file, not one being replaced
+const SNAPSHOT_LAG_MS = 30_000; // the journal is read in the same frame, at most this long after the process snapshot
 const START_PAST_MS = 365 * 86_400_000; // a `pidStart` older than the snapshot's clock by more than this is not epoch milliseconds (ticks, seconds...)
 const START_FUTURE_MS = 86_400_000; // nor is one that far ahead of it
 const HOLD_POLLS = 1; // a poll without a complete process snapshot keeps the last liveness answers for this many polls
@@ -141,7 +142,12 @@ function badStart(ref, procsNow, shift) {
 function alive(ref, byPid, procsNow, shift) {
   if (!ref || ref.pid === undefined || ref.pidStart === undefined || badStart(ref, procsNow, shift)) return undefined;
   const p = byPid.get(ref.pid);
-  if (!p) return false;
+  if (!p) {
+    // A process that started after the snapshot was taken is not in it, and its entry is already on disk when the journal is read a
+    // moment later in the same frame: that is "not seen yet", not "gone". The next snapshot tells.
+    const started = ref.pidStart - shift;
+    return started >= procsNow - PID_TOLERANCE_MS && started <= procsNow + SNAPSHOT_LAG_MS ? undefined : false;
+  }
   return Math.abs(procsNow - p.elapsedSec * 1000 - (ref.pidStart - shift)) < PID_TOLERANCE_MS;
 }
 

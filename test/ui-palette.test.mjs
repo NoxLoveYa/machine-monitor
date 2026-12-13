@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { fuzzy, buildIndex, search, parseQuery, pieces } from '../public/palette.js';
 import { keyAction } from '../public/keys.js';
 import { normalizeState } from '../public/model.js';
+import { deriveAlerts } from '../public/notify-model.js';
 
 const T = 1_000_000_000_000;
 
@@ -108,21 +109,30 @@ test('parseQuery: a prefix picks one kind of item', () => {
   assert.deepEqual(parseQuery('plain'), { type: '', text: 'plain' });
 });
 
-test('search: results by score, then type; prefixes narrow; the empty query lists what needs attention first', () => {
-  const index = buildIndex(state(), T);
+test('search: results by score, then type; prefixes narrow; the empty query lists the unread alerts first', () => {
+  const s = state();
+  const alerts = deriveAlerts(s, T).map((alert) => ({ alert, read: false }));
+  assert.ok(alerts.length > 0, 'the state has something to alert on');
+  const index = buildIndex(s, T, { alerts });
   const titles = (q) => search(index, q).map((r) => r.item.title);
   assert.equal(titles('cargo')[0], 'cargo test');
   assert.deepEqual(search(index, 'dsk')[0].ranges, [[0, 1], [2, 4]], 'ranges cover the title only');
   assert.deepEqual(titles('@'), ['Desktop', 'Laptop']);
   assert.equal(titles('!old')[0], 'old', 'the best title match first; jobs only');
   assert.ok(search(index, '!old').every((r) => r.item.type === 'job'));
-  assert.ok(titles('>').every((t) => /shortcut|animation|Keyboard/.test(t)));
+  assert.ok(titles('>').every((t) => /shortcut|animation|Keyboard|alerts|read/.test(t)));
   assert.deepEqual(titles('#wt'), ['App / wt-x']);
   assert.deepEqual(titles('zzzz'), []);
   const empty = search(index, '').map((r) => r.item.id);
-  assert.ok(empty.indexOf('machine:laptop') < empty.indexOf('view:projects') && empty.indexOf('job:desktop/old') < empty.indexOf('view:projects'), 'offline machine and a fresh failure before the views');
-  assert.ok(!empty.includes('job:laptop/docs') && !empty.includes('job:desktop/cargo test'), 'a finished job from hours ago and a running one are not attention');
+  assert.deepEqual(empty.slice(0, alerts.length), alerts.map((a) => `alert:${a.alert.id}`), 'the unread alerts, in their order, before the views');
+  assert.ok(empty.indexOf('view:projects') >= alerts.length);
+  assert.ok(!empty.some((id) => id.startsWith('machine:') || id.startsWith('job:')), 'a machine or a job is no attention item of its own any more: its alert is');
   assert.ok(empty.includes('filter:running'));
+  assert.equal(empty.includes('filter:attention'), false, '"Show attention" is gone: Open alerts replaces it');
+  const read = buildIndex(s, T, { alerts: alerts.map((a) => ({ ...a, read: true })) });
+  assert.equal(search(read, '').some((r) => r.item.id.startsWith('alert:')), false, 'read alerts are not listed under the empty query');
+  assert.equal(search(index, '>alerts')[0].item.title, 'Open alerts');
+  assert.equal(search(index, '>mark')[0].item.title, 'Mark all read');
 });
 
 test('search: a query written out as typed drops the matches that only scatter its letters over three words or more ("background animation off" is not "cargo test")', () => {
@@ -171,8 +181,11 @@ test('keyAction: Ctrl/Cmd K always, single keys only outside fields and when on'
   assert.equal(keyAction(key('?', { shiftKey: true })), 'help');
   assert.deepEqual(['1', '2', '3'].map((k) => keyAction(key(k))), ['view:projects', 'view:machines', 'view:activity']);
   assert.equal(keyAction(key('Escape')), 'escape');
-  // No letter is a shortcut: the first character of a search typed from the list ("job") must reach the search field.
-  for (const letter of 'jkabcdefghilmnopqrstuvwxyz') assert.equal(keyAction(key(letter)), null, letter);
+  // No letter is a shortcut but the alert keys: the first character of a search typed from the list ("job") must reach the search field.
+  for (const letter of 'jkabcdefghilmopqstuvwxyz') assert.equal(keyAction(key(letter)), null, letter);
+  assert.deepEqual([keyAction(key('n')), keyAction(key('r')), keyAction(key('R', { shiftKey: true }))], ['alerts', 'read', 'read-all'], 'n opens the alerts; r and Shift+R read (the page answers them only while the panel is open)');
+  assert.deepEqual(['n', 'r'].map((k) => keyAction(key(k), { keysOn: false })), [null, null], 'the single-key switch covers them');
+  assert.deepEqual(['n', 'r'].map((k) => keyAction(key(k), { typing: true })), [null, null], 'and a field');
   assert.equal(keyAction(key('1'), { typing: true }), null);
   assert.equal(keyAction(key('1', { altKey: true })), null);
   assert.equal(keyAction(key('1', { ctrlKey: true })), null);

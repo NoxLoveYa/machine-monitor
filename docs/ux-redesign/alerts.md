@@ -27,9 +27,9 @@ The severities are `critical`, `error`, `warning` and `info`. Only `warning` and
 | Job failed | error | `isFailure(e)` (not expected, not fixed since); a process row `failed` | `fail:<project>/<worktree>/<commandKey(e)>` | **Fixed since** (a later `ok` of the same key) |
 | Gate failed | error | A group entry fails. Its failing jobs are **items of this alert**, not alerts of their own | `gate:<project>/<worktree>/<commandKey(gate)>` | The gate is fixed since |
 | Hang or limit | error | An attempt has outcome `limit` or a reason that matches `hung` | as Job failed | as Job failed |
-| Long wait | warning at ≥ 10 min (`WAIT_ALERT_MS`); **error** at ≥ 60 min (`DESKTOP_WAIT_MS`) | A live entry has waited that long | `wait:<machine of the first wait reason>:<reasonKind>`, or `wait:none` | No job in the group still waits that long |
+| Long wait | warning at ≥ 10 min (`WAIT_ALERT_MS`); **error** at ≥ the steering limit (`desktopWaitMs()`, 60 min by default, 60:00 itself included) | A live entry has waited that long | `wait:<machine of the first wait reason>:<reasonKind>`, or `wait:none` | No job in the group still waits that long |
 | Idle while waiting | warning | `idleSignals(…, IDLE_ALERT_MS)` | `idle:<machine>` | The machine is busy, or nothing waits |
-| Dispatcher gone | warning | A live entry has `dispatcherGone` for ≥ 2 min | `gone:<origin machine>/<origin pid>` (all of its entries) | The entries end or are marked stopped |
+| Dispatcher gone | warning | A live entry has `dispatcherGone` and was last written ≥ 2 min ago (`updated`: a dispatcher that is alive keeps writing it) | `gone:<origin machine>/<origin pid>` (all of its entries) | The entries end or are marked stopped |
 | Policy | warning | The job policy flags `warn` | `policy:<machine>` | No flagged job runs there |
 | Fail-first run passed | warning | `isFailPassed(e)` | `failpass:<project>/<worktree>/<commandKey>` | Expires (24 h) |
 | Desktop used on a short estimate | warning | `desktopUse` verdict `short` | `desk:<day>` | Expires (24 h) |
@@ -58,7 +58,7 @@ These are all the kinds. A failure that "failed as expected" never raises an ale
 | open, unread | yes (warning and above) | yes (top 3) | yes | yes | — |
 | open, read | no | no | no | yes, muted | — |
 | resolved (fixed since, back, started) | no | no | no | no | yes, with how it ended |
-| expired (24 h after `lastAt`, still open, never resolved) | no | no | no | no | yes, "expired" |
+| expired (8 h after `lastAt` for a failure, a gate or a hang; 24 h for the notes marked "Expires (24 h)"; still open, never resolved) | no | no | no | no | yes, "expired" |
 
 - **Read** means any one of these:
   - a click on the alert (it opens its target);
@@ -67,8 +67,8 @@ These are all the kinds. A failure that "failed as expected" never raises an ale
   - selecting the alert's target in the list or the palette.
 
   Seeing the panel is not reading.
-- **Unread again:** a read alert becomes unread when its `lastAt` passes the `lastAt` it had when read (a new
-  occurrence), or when its severity rises (a wait crosses 60 min).
+- **Unread again:** a read alert becomes unread when its `lastAt` passes the `lastAt` it had when read by more than 5 s (a new
+  occurrence; a machine's "finished N s ago" jitters by a second or two), or when its severity rises (a wait crosses 60 min).
 - **Toast:** a new or re-opened `critical` or `error` alert shows a toast at the bottom right for 8 s. Several arriving
   together make one toast: "3 new alerts". It is announced through `announce.js`, as now, at most one message per 5 s.
   A toast never marks anything read. Reduced motion keeps the toast and drops its slide.
@@ -79,7 +79,7 @@ These are all the kinds. A failure that "failed as expected" never raises an ale
 
 **Recommended: per browser, in `localStorage`.**
 
-- The key is `mm.alerts.v1`, holding `{ v: 1, read: { [id]: { at, lastAt, sev } }, log: [...] }`.
+- The key is `mm.alerts.v1`, holding `{ v: 1, read: { [id]: { at, lastAt, sev } }, log: [...], open: { [key]: { id, firstAt, lastAt, sev, kind, title } } }`. `open` is the memory of the episodes (ids, and the first time of what the data does not date).
 - `log` holds the History records:
   `{ id, key, sev, kind, title, firstAt, lastAt, endedAt, end: 'fixed' | 'resolved' | 'expired' | 'read', ref }`.
   It keeps at most 300 records, none older than 7 days, and under 100 KB.

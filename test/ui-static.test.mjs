@@ -402,7 +402,7 @@ test('style.css: text on the window glass and on a tile reaches 4.5:1 even over 
   assert.match(css, /\.chip\[data-zero\] b \{ color: var\(--text-3\); \}/);
   assert.match(css, /\.row \.tx\[data-tone="muted"\] \{ color: var\(--text-3\); \}/);
   assert.match(read('view-glance.js'), /setData\(chips\.running\.el, 'zero', running === 0/);
-  assert.match(read('view-glance.js'), /setData\(chips\.failed\.el, 'zero', failed === 0/);
+  assert.match(read('view-glance.js'), /setData\(chips\.alerts\.el, 'zero', alerts\.count === 0/);
   assert.doesNotMatch(read('view-glance.js'), /chips\.fleet\.el, 'zero'/, 'the machines ratio (3/3) is a fact, not a zero');
   // the footer is amber only while the server does not answer: --amber on the footer film over the glass (no spill reaches that far down)
   assert.match(css, /html\[data-stale\] \.foot \.l #fstat \{ color: var\(--amber\); \}/);

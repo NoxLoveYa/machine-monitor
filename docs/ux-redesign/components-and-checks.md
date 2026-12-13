@@ -52,7 +52,7 @@ Alerts:
 9. A fail-first run that failed gives no alert. A fail-first run that passed gives a warning.
 10. A machine offline for one poll gives no alert. After 2 polls and 30 s it gives a `critical` alert, which resolves
     when the machine answers.
-11. An unread error whose `lastAt` is more than 24 h old is not open. History holds it with `end: 'expired'`.
+11. An unread error whose `lastAt` is more than 8 h old is not open. History holds it with `end: 'expired'`.
 12. The bell count equals the number of rows in the Unread tab with severity `warning` or above.
 13. `deriveAlerts` returns the same list, in the same order, for the same `(state, now)`.
 14. When `mm.alerts.v1` holds invalid JSON, the page renders, the store resets, and no error reaches the console.

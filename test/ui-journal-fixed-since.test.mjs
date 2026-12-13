@@ -3,10 +3,11 @@ import assert from 'node:assert/strict';
 import { badgesOf, commandKey, fixedSinceOf, fixedWords, splitStats, statsOf } from '../public/journal-model.js';
 import { buildList, resolveSelection } from '../public/list-model.js';
 import { fleetOf, groupJobs, mood, normalizeState, runFailures, runsOf } from '../public/model.js';
+import { deriveAlerts } from '../public/notify-model.js';
 import { installDom } from './support/fake-dom.mjs';
 
-// "Fixed since": a failure that a later run of the same command in the same worktree (and project) passed leaves Needs attention and the
-// red counts, and stays in Recently finished with a neutral badge. Small invented entries; the journal-100 fixture is not touched.
+// "Fixed since": a failure that a later run of the same command in the same worktree (and project) passed has no alert and is no
+// part of the red counts, and stays in Recently finished with a neutral badge. Small invented entries; the journal-100 fixture is not touched.
 
 const MIN = 60_000;
 const NOW = 1_800_000_000_000;
@@ -30,7 +31,8 @@ function entry(id, ago, over = {}) {
 const passed = (id, ago, over = {}) => entry(id, ago, { state: 'done', outcome: 'ok', exit: 0, attempts: [{ n: 1, machine: 'builder', outcome: 'ok', exit: 0, link: [] }], ...over });
 const stateOf = (entries) => normalizeState({ generatedAt: NOW, config: { version: 2 }, projects: [], machines: MACHINES, journal: { entries, sources: [{ machine: 'main', name: 'job-journal', ok: true, entries: entries.length, live: 0, skipped: {} }] } });
 
-const attention = (state) => buildList(state, NOW).sections.find((s) => s.id === 'attention')?.rows.map((r) => r.sel) ?? [];
+// what an open alert is about: the runs of its alerts
+const attention = (state) => deriveAlerts(state, NOW).flatMap((a) => a.items);
 const sel = (id) => `run:main/job-journal/${id}`;
 const fixedIds = (entries) => [...fixedSinceOf(entries)].map(([e, p]) => `${e.id}<${p.id}`);
 
@@ -140,7 +142,7 @@ test('an expect "fail" entry is unchanged: failed as expected, or a warning when
   assert.deepEqual(fixedIds([bad, surprise]), []);
   const warn = stateOf([bad, surprise]);
   assert.deepEqual(attention(warn).sort(), [sel('bad'), sel('surprise')]);
-  const sr = buildList(warn, NOW).sections.find((s) => s.id === 'attention').rows.find((r) => r.sel === sel('surprise'));
+  const sr = buildList(warn, NOW).sections.find((s) => s.id === 'recent').rows.find((r) => r.sel === sel('surprise'));
   assert.deepEqual(sr.badges, [{ text: 'fail-first run passed', tone: 'orange' }]);
   assert.equal(buildList(warn, NOW).counts.failed, 1);
 
@@ -179,7 +181,8 @@ test('a gate with one fixed child (and nothing failing for real) is fixed since:
 
 test('a gate is not fixed while a child still fails; its own later pass of the same command fixes it', () => {
   const real = stateOf([GATE(), child('c1', 29), fix('c1', 5), child('c2', 28)]);
-  assert.deepEqual(attention(real), [sel('c2')], 'the child is the failure, the gate is not listed again');
+  assert.deepEqual(attention(real), [sel('g1'), sel('c2')], 'one alert, the gate\'s, with the failing child as an item (not an alert of its own)');
+  assert.equal(deriveAlerts(real, NOW).length, 1);
   assert.equal(runsOf(real).find((r) => r.e.id === 'g1').fixedBy, null);
   assert.equal(buildList(real, NOW).counts.failed, 1);
   // children gone from the window: the gate's own later pass is what fixes it

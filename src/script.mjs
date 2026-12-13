@@ -87,7 +87,10 @@ export function remoteScript(os, script, timeoutMs) {
   if (os === 'windows') {
     return `$w=[PowerShell]::Create();$null=$w.AddScript('Start-Sleep ${n};taskkill /pid '+$PID+' /t /f').BeginInvoke()\n${script}`;
   }
-  return `( sleep ${n}; kill -KILL 0 ) >/dev/null 2>&1 & w=$!\n${script.endsWith('\n') ? script : `${script}\n`}kill $w\n`;
+  // The subshell waits on its own `sleep` and takes it down with it on TERM: `kill $w` alone would leave that sleep behind every poll.
+  // (The same pattern as the frame watchdog of streamScript. A script that ends within a millisecond or two of the subshell's start can
+  // still send its TERM before the trap exists and leave the sleep: measured about 1 run in 250 of such a script; a real one takes far longer.)
+  return `( sleep ${n} & s=$!; trap 'kill $s 2>/dev/null; exit 0' TERM; wait $s; kill -KILL 0 ) >/dev/null 2>&1 & w=$!\n${script.endsWith('\n') ? script : `${script}\n`}kill $w\n`;
 }
 
 // What ssh runs and sends: { command, stdin }. `command` holds only base64 characters and fixed words; `stdin` is a line to

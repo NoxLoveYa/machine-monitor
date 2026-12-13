@@ -20,7 +20,7 @@ it will have waited. Per class (the by-class table: median, total, p90, over 5m)
 
 A job that waits has no machine yet: it is in its class's figure and in no machine's. A waiting entry whose dispatcher process is gone
 (`ownerAlive: false`) or whose dispatcher machine does not answer waits for nobody: no figure, alert or idle signal counts it (its running
-attempts still count as load). The steering block, the by-class table and Needs attention all work from the same entries.
+attempts still count as load). The steering block, the by-class table and the alerts all work from the same entries.
 
 ## Idle while jobs wait
 
@@ -46,7 +46,7 @@ attention after 10.
 
 ## Wait alerts
 
-A live job (`queued` or `waiting`) that has waited 10 minutes or more is in Needs attention, whatever the reason, with the reason the
+A live job (`queued` or `waiting`) that has waited 10 minutes or more is an alert, whatever the reason, with the reason the
 journal gives: "waiting 31m (held): Laptop held for a gate · Mac slot taken". With no `wait` in the entry it says "no reason in the
 journal". Past an hour the row adds "the desktop should take it". An entry whose dispatcher is gone has no wait row: its "dispatcher
 gone" row says it.

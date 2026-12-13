@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { installDom } from './support/fake-dom.mjs';
 import { coarse, duration } from '../public/format.js';
+import { jobTitle } from '../public/label.js';
 
 // The Jobs pane, a journal job's pane, the Overview line and the machine line: public/app.js run against the fake DOM on the shared
 // 100-entry fixture (invented names), at the width of a desktop window (1440 px) and of a phone (360 px: the small-screen layout).
@@ -376,16 +377,16 @@ test('a gate lists its jobs; a job of it links back to the gate', async () => {
   for (const e of entries) e.parent = null;
   child.parent = gate.id;
   const p = await boot({ hash: `#sel=run%3A${encodeURIComponent(gate.key)}`, state: raw(now, { entries }) });
-  assert.equal(p.title(), gate.label);
+  assert.equal(p.title(), 'gate', 'a gate is "gate": its branch and flags are in the lines under it');
   const kids = p.pane().querySelectorAll('.jl .row');
   assert.equal(kids.length, 1);
-  assert.equal(kids[0].querySelector('.t').textContent, child.label);
+  assert.equal(kids[0].querySelector('.t').textContent, jobTitle(child));
   const q = await boot({ hash: `#sel=run%3A${encodeURIComponent(child.key)}`, state: raw(now, { entries }) });
   const parent = q.els.detail.querySelector('.why .link');
-  assert.equal(parent.textContent, gate.label);
+  assert.equal(parent.textContent, 'gate');
   assert.equal(parent.hidden, false);
   parent.click();
-  assert.equal(q.title(), gate.label);
+  assert.equal(q.title(), 'gate');
 });
 
 test('"dispatcher gone" is a banner in words and an amber row; a dispatcher that cannot be told is "not known", never "gone"', async () => {
@@ -406,7 +407,7 @@ test('"dispatcher gone" is a banner in words and an amber row; a dispatcher that
   const row = p.row(`run:${gone.key}`);
   assert.equal(p.acc(row), 'dispatcher gone');
   assert.equal(row.querySelector('.tx').dataset.tone, 'orange');
-  assert.ok(p.els.list.querySelectorAll('.row').some((r) => r.dataset.key.startsWith('attention:') && r.parts.row.sel === `run:${gone.key}`), 'and it is under Needs attention');
+  assert.equal(p.els.list.querySelectorAll('.row').some((r) => r.dataset.key.startsWith('attention:')), false, 'it is no list section: the alert is behind the bell');
   const q = await boot({ hash: `#sel=run%3A${encodeURIComponent(unknown.key)}`, state: raw(now, { entries }) });
   assert.equal(q.els.detail.querySelector('.banner').hidden, true, 'no banner for an unknown dispatcher');
   assert.match(q.els.detail.querySelectorAll('.why dd')[2].textContent, /dispatcher not known$/);

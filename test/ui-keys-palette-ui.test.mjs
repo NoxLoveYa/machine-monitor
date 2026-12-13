@@ -250,14 +250,14 @@ test('palette: an empty query lists under headings, a prefix lists one kind, a t
   p.host.items = [{ ...entry('m1', 'Alpha'), attention: true, icon: 'server', tone: 'orange', right: 'Linux' }, { ...entry('v1', 'Projects', 'view'), key: '1', icon: 'branch', right: 'view' }, entry('f1', 'Show running only', 'filter')];
   p.palette.open();
   const heads = () => p.list.children.filter((k) => k.classes.has('sec')).map((k) => k.textContent);
-  assert.deepEqual(heads(), ['Needs attention', 'Go to', 'Show']);
+  assert.deepEqual(heads(), ['Unread alerts', 'Go to', 'Show']);
   assert.equal(p.list.children.filter((k) => k.attrs.role === 'option').length, 3, 'headings are not options');
   const first = p.list.children.find((k) => k.attrs.role === 'option');
   assert.ok(first.querySelector('.ico svg'), 'an icon');
   // A listbox holds options only: the headings are hidden from assistive technology and each option below one is described by it.
   for (const k of p.list.children.filter((k) => k.attrs.role !== 'option')) assert.equal(k.attrs['aria-hidden'], 'true');
   const described = p.list.children.filter((k) => k.attrs.role === 'option').map((k) => p.list.children.find((x) => x.attrs.id === k.attrs['aria-describedby'])?.textContent);
-  assert.deepEqual(described, ['Needs attention', 'Go to', 'Show']);
+  assert.deepEqual(described, ['Unread alerts', 'Go to', 'Show']);
   assert.equal(first.querySelector('.ico').dataset.tone, 'orange');
   assert.equal(first.querySelector('.type').textContent, 'Linux');
   assert.equal(p.list.children.find((k) => k.textContent.startsWith('Projects')).querySelector('.type').textContent, '1', 'a view shows its key');
@@ -267,7 +267,7 @@ test('palette: an empty query lists under headings, a prefix lists one kind, a t
   assert.deepEqual(heads(), [], 'a typed query lists by match, without headings');
   assert.equal(p.list.children.some((k) => 'aria-describedby' in k.attrs), false, 'and no option points at a heading');
   p.type('');
-  assert.deepEqual(heads(), ['Needs attention', 'Go to', 'Show'], 'and back');
+  assert.deepEqual(heads(), ['Unread alerts', 'Go to', 'Show'], 'and back');
 });
 
 test('palette: the host is asked to hold the background still while it is open, and to let it go when it closes; a typed text marks the list so titles dim and the match stands out', async () => {

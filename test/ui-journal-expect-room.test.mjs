@@ -4,6 +4,7 @@ import { cleanEntry } from '../src/journal.mjs';
 import { badgesOf, filterEntries, isExpectedFail, isFailure, needWords, NO_FILTER, outcomeTone, outcomeWords, peakOverNeed, roomWords, shortOutcome, splitStats, timelineOf } from '../public/journal-model.js';
 import { buildList } from '../public/list-model.js';
 import { fleetOf, groupJobs, normalizeState, runFailures } from '../public/model.js';
+import { deriveAlerts } from '../public/notify-model.js';
 import { installDom } from './support/fake-dom.mjs';
 
 // Fail-first runs (`expect: "fail"`) and the figures of need, room and peak: the entry cleaner, the lists and counts, the job's pane.
@@ -58,12 +59,12 @@ test('cleanEntry: expect is "fail" or nothing; need, room, threads and peakMemMb
   assert.deepEqual(cleanEntry({ ...base, placement: { need: { memGb: 'six', threads: 4, exclusive: 'yes' } } }).placement.need, { memGb: undefined, threads: 4, exclusive: undefined });
 });
 
-test('expected failure: not in Needs attention, not in the failed counters, in Recently finished, with a neutral badge', () => {
+test('expected failure: no alert, not in the failed counters, in Recently finished, with a neutral badge', () => {
   const state = stateOf(ALL);
   const list = buildList(state, NOW);
   const sel = (section) => list.sections.find((s) => s.id === section)?.rows.map((r) => r.sel) ?? [];
-  assert.deepEqual(sel('attention').sort(), ['run:main/job-journal/plain', 'run:main/job-journal/surprise'], 'the plain failure and the fail-first run that passed');
-  assert.deepEqual(sel('recent').sort(), ['run:main/job-journal/expected', 'run:main/job-journal/fine']);
+  assert.deepEqual(deriveAlerts(state, NOW).map((a) => a.items[0]).sort(), ['run:main/job-journal/plain', 'run:main/job-journal/surprise'], 'the plain failure and the fail-first run that passed: an expected failure raises no alert');
+  assert.deepEqual(sel('recent').sort(), ['run:main/job-journal/expected', 'run:main/job-journal/fine', 'run:main/job-journal/plain', 'run:main/job-journal/surprise']);
   assert.equal(list.counts.failed, 1, 'the glance chip and the Overview count the plain failure only');
   assert.equal(list.sections.find((s) => s.id === 'fleet').rows[0].sub.includes('1 failed'), true);
   assert.equal(fleetOf(state, NOW).find((f) => f.id === 'builder').failed, 1, 'the fleet tile');
@@ -91,7 +92,7 @@ test('a gate with one expected-fail child is no failure: not in runFailures, not
   assert.deepEqual(runFailures(state, NOW, 3600), []);
   const list = buildList(state, NOW);
   assert.equal(list.counts.failed, 0);
-  assert.equal(list.sections.find((s) => s.id === 'attention'), undefined);
+  assert.deepEqual(deriveAlerts(state, NOW), [], 'no alert either');
   assert.equal(fleetOf(state, NOW).find((f) => f.id === 'builder').failed, 0);
   assert.equal(groupJobs(state).reduce((n, g) => n + g.counts.failed, 0), 0, 'the project groups count no failed job');
   const row = list.sections.find((s) => s.id === 'recent').rows.find((r) => r.sel === 'run:main/job-journal/g1');
@@ -117,10 +118,10 @@ test('a fail-first run that could not start (exit 126, 127) is a failure; one th
   assert.equal(buildList(stateOf([entry('x', { expect: 'fail', exit: 127 })]), NOW).counts.failed, 1);
 });
 
-test('an entry without the field behaves as before: a failure is red, in Needs attention and in the totals', () => {
+test('an entry without the field behaves as before: a failure is red, an error alert, and in the totals', () => {
   const state = stateOf([PLAIN]);
   const list = buildList(state, NOW);
-  assert.deepEqual(list.sections.find((s) => s.id === 'attention').rows.map((r) => r.sel), ['run:main/job-journal/plain']);
+  assert.deepEqual(deriveAlerts(state, NOW).map((a) => [a.sev, a.items]), [['error', ['run:main/job-journal/plain']]]);
   assert.equal(list.counts.failed, 1);
   assert.equal(outcomeTone(PLAIN), 'red');
   assert.equal(outcomeWords(PLAIN), 'Failed · exit 101');
@@ -129,21 +130,23 @@ test('an entry without the field behaves as before: a failure is red, in Needs a
   assert.equal(outcomeTone(entry('slow', { expect: 'fail', outcome: 'limit' })), 'red');
 });
 
-test('fail-first run that passed: a warning in Needs attention for the last hour, amber, with its own words', () => {
+test('fail-first run that passed: a warning alert for a day, amber in its row, with its own words', () => {
   const state = stateOf([SURPRISE]);
   const list = buildList(state, NOW);
-  const row = list.sections.find((s) => s.id === 'attention').rows[0];
+  const row = list.sections.find((s) => s.id === 'recent').rows[0];
   assert.equal(row.sel, 'run:main/job-journal/surprise');
-  assert.match(row.sub, /fail-first run passed/);
   assert.equal(row.accTone, 'orange');
   assert.deepEqual(row.badges, [{ text: 'fail-first run passed', tone: 'orange' }]);
   assert.equal(list.counts.failed, 0, 'a warning is not a failure');
   assert.equal(outcomeWords(SURPRISE), 'Fail-first run passed');
   assert.equal(outcomeTone(SURPRISE), 'orange');
-  // old news after the hour: back in Recently finished, with its badge
+  const [alert] = deriveAlerts(state, NOW);
+  assert.deepEqual([alert.sev, alert.kind, alert.sub], ['warning', 'failpass', 'the new test did not catch the bug']);
+  // old news after the hour: still in Recently finished, with its badge; its alert lasts 24 hours from the run
   const later = buildList(state, NOW + 3 * 3600_000);
-  assert.equal(later.sections.find((s) => s.id === 'attention'), undefined);
   assert.equal(later.sections.find((s) => s.id === 'recent').rows[0].sel, 'run:main/job-journal/surprise');
+  assert.equal(deriveAlerts(state, NOW + 3 * 3600_000).length, 1);
+  assert.equal(deriveAlerts(state, NOW + 25 * 3600_000).length, 0, 'expired');
 });
 
 test('expected failure: words, tone, timeline and the failed filter', () => {

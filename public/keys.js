@@ -8,8 +8,10 @@ const VIEW_KEYS = { 1: 'projects', 2: 'machines', 3: 'activity' };
 // Is the target a place where typing is text (so a letter is not a shortcut)?
 export const isTyping = (el) => Boolean(el) && (/^(input|textarea|select)$/i.test(el.tagName || el.tag || '') || el.isContentEditable === true);
 
-// A key event -> one of 'palette-toggle', 'palette', 'help', 'escape', `view:<name>`, or null. The letters are not shortcuts: a
-// letter typed from the list starts a search, so its first character must reach the field (the arrow keys move the selection).
+// A key event -> one of 'palette-toggle', 'palette', 'help', 'escape', 'alerts', 'read', 'read-all', `view:<name>`, or null. The
+// letters are not shortcuts, except the alert keys (n opens the panel; r and Shift+R read, which the page answers only while the
+// panel is open, so that "run" still starts a search): a letter typed from the list starts a search, so its first character must
+// reach the field (the arrow keys move the selection).
 // `paletteOpen`: the dialog has the keyboard, so only its own toggle key counts here.
 export function keyAction(e, { keysOn = true, paletteOpen = false, typing = false } = {}) {
   const key = String(e.key);
@@ -20,6 +22,9 @@ export function keyAction(e, { keysOn = true, paletteOpen = false, typing = fals
   if (e.ctrlKey || e.altKey || e.metaKey || typing || !keysOn) return null;
   if (key === '/') return 'palette';
   if (key === '?') return 'help';
+  if (key === 'n') return 'alerts';
+  if (key === 'r') return 'read';
+  if (key === 'R') return 'read-all';
   if (key in VIEW_KEYS) return `view:${VIEW_KEYS[key]}`;
   return null;
 }
