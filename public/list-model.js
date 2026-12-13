@@ -10,7 +10,7 @@
 
 import { agoShort, jobDot, jobTone, kindTone, machineDot, OS_NAME, STATUS } from './format.js';
 import { kindIcon, machineIcon } from './icons.js';
-import { finishedAge, groupJobs, groupOfJob, groupSentence, isLive, jobSince, jobState, lastSeen, progressOf, sinceSec } from './model.js';
+import { FAILED_FRESH_SEC, finishedAge, groupJobs, groupOfJob, groupSentence, isLive, jobSince, jobState, lastSeen, progressOf, sinceSec } from './model.js';
 import { fuzzy } from './palette.js';
 import { jobKey } from './url.js';
 
@@ -28,7 +28,6 @@ export const SECTIONS = [
 export const VIEW_SECTION = { overview: 'fleet', projects: 'projects', machines: 'machines', activity: 'recent' };
 export const FILTER_SECTION = { running: 'running', attention: 'attention' };
 
-const FAILED_FRESH_SEC = 3600;
 const RECENT_LIMIT = 6;
 const ATTENTION_LIMIT = 10; // more than this many rows under Needs attention: the rest are one "+N more" row
 const RUNNING_SORT = { running: 0, degraded: 1, queued: 2 };

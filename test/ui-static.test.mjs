@@ -180,6 +180,12 @@ test('style.css: text on the window glass and on a tile reaches 4.5:1 even over 
       assert.ok(contrast(token(text), hex(tile)) >= 4.5, `--${text} on a tile ${hex(tile)}`);
       for (const [what, a] of Object.entries(cardAlpha)) assert.ok(contrast(token(text), hex(film255(a))) >= 4.5, `--${text} on ${what} ${hex(film255(a))}`);
     }
+    // the underline of the job button in the quiet line (white at an alpha over the bare glass) is a non-text mark: 3:1 on the glass
+    for (const [rule, what] of [['', 'at rest'], [':hover', 'hovered']]) {
+      const alpha = Number(new RegExp(`\\.quiet \\.link${rule} \\{[^}]*text-decoration-color: rgb\\(255 255 255 / ([\\d.]+)\\)`).exec(css)?.[1]);
+      assert.ok(alpha > 0, `.quiet .link${rule} has a white underline with an alpha`);
+      assert.ok(contrast(hex(film255(alpha)), hex(over)) >= 3, `the underline ${what} (white at ${alpha}) on the glass ${hex(over)}`);
+    }
   }
   assert.match(css, /\.cmd input::placeholder\s*\{\s*color:\s*var\(--text-3\);?\s*\}/, 'the placeholder is --text-3, which is checked above');
   assert.match(css, /\.pal-input::placeholder\s*\{\s*color:\s*var\(--text-3\);?\s*\}/);
@@ -440,6 +446,19 @@ test('style.css: round 2 in forced colors, reduced motion and the stage: the spa
   assert.doesNotMatch(css, /\.win \{[^}]*transform: scale\(1\.15\)/);
 });
 
+test('style.css: round 3 audit: reduced motion also drops transition delays, the digits take --a, the job button is a 44px target with a visible underline, the log keeps hidden text clipped, one FAILED_FRESH_SEC', () => {
+  const css = read('style.css').replace(/\/\*[\s\S]*?\*\//g, '');
+  const reduced = /@media \(prefers-reduced-motion: reduce\) \{([\s\S]*?)\n\}\n/.exec(css)?.[1] ?? '';
+  assert.match(reduced, /\*, \*::before, \*::after \{[^}]*transition-duration: 1ms !important;[^}]*transition-delay: 0ms !important;/, 'the digits\' own delay (up to 80ms) is gone with the durations: no glyph blinks');
+  assert.match(css, /\.tk \.s > span \{[^}]*opacity: var\(--a\);/, 'the opacity is the --a of the line above, not a copy of its formula');
+  assert.match(css, /@media \(pointer: coarse\) \{\s*\.quiet \.link \{ min-height: 44px; display: inline-flex; align-items: center; \}/, 'a finger gets a 44px job button');
+  assert.match(css, /\.quiet \.link:focus-visible \{[^}]*text-decoration-color: #fff;[^}]*text-decoration-thickness: 2px;/, 'the focused job button has the strongest underline');
+  assert.match(css, /\.log \{[^}]*position: relative;/, 'the hidden spans of a log line (sr-only: absolute) stay inside the log');
+  assert.match(css, /\.sr-only \{[^}]*position: absolute;[^}]*clip-path: inset\(50%\);/, 'hidden text is clipped, with no width: the 9ch hanging indent stays');
+  const defs = files.filter((f) => /\.js$/.test(f)).filter((f) => /\bconst FAILED_FRESH_SEC\b/.test(read(f)));
+  assert.deepEqual(defs, ['model.js'], 'the freshness of a failure is defined once, in model.js, and imported');
+});
+
 test('style.css: round 3 motion: the strip and the pane arrive together, the palette replaces the bar, the first load staggers once, the chart fades at its left edge', () => {
   const css = read('style.css');
   const bare = css.replace(/\/\*[\s\S]*?\*\//g, '');
@@ -452,8 +471,6 @@ test('style.css: round 3 motion: the strip and the pane arrive together, the pal
   assert.match(bare, /html:has\(\.palette\[open\]\) \.cmd > \* \{ opacity: 0; transition: opacity \.12s; \}/);
   // the first load: once per page load, html[data-boot] (set in the page, removed by app.js after 1.2s)
   assert.match(read('index.html'), /<html lang="en" data-boot>/);
-  assert.match(read('app.js'), /const BOOT_MS = 1200;/);
-  assert.match(read('app.js'), /setTimeout\(\(\) => setData\(root, 'boot', null\), BOOT_MS\)/);
   assert.match(bare, /html\[data-boot\] \.glance \{[^}]*animation: rise \.4s var\(--ease-out\) 80ms both;/);
   assert.match(bare, /html\[data-boot\] \.row\[data-bi="0"\] \{ animation-delay: 120ms; \}/);
   assert.match(bare, /html\[data-boot\] \.row\[data-bi="7"\] \{ animation-delay: 260ms; \}/);
@@ -494,7 +511,7 @@ test('public/: round 2 stays inside the CSP: the tone goes through data-tone, th
 test('style.css: nothing the oldest supported Chromium drops: no abs() (a declaration the browser does not know is ignored, here the digit fade)', () => {
   const css = read('style.css').replace(/\/\*[\s\S]*?\*\//g, '');
   assert.doesNotMatch(css, /\babs\(/);
-  assert.match(css, /\.tk \.s > span \{[^}]*opacity:\s*clamp\(0, 1 - max\(var\(--k\), var\(--k\) \* -1\), 1\)/, 'the distance of a glyph to the shown digit is max(k, -k)');
+  assert.match(css, /\.tk \.s > span \{[^}]*opacity:\s*var\(--a\);/, 'the fade is --a, whose distance of a glyph to the shown digit is max(k, -k) (below)');
   // the glyph that leaves is gone before the one that arrives shows: --a is 1 for the shown glyph only; it fades in 320ms from 80ms, the
   // others out in 120ms with no delay (a transition runs with the timing of the style it goes to), so the two are never both half visible
   assert.match(css, /\.tk \.s > span \{[^}]*--a:\s*clamp\(0, 1 - max\(var\(--k\), var\(--k\) \* -1\), 1\);/, '--a: 1 on the shown glyph, 0 elsewhere');

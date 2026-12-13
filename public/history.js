@@ -1,10 +1,10 @@
 // The short past of every machine: CPU, memory and GPU load as [time, percent] points, for the sparklines. In memory only; no timers
 // of its own. Two sources, one ring: seed() takes the server's last 5 minutes (GET /api/history, once at load and after a reconnect),
-// record() takes the live state after each good poll. A point is placed by the machine's own report time (`updatedAt`, the server's
-// clock), so the two sources agree: a sample is inserted in time order and the same report twice (live and from the history) is one
+// record() takes the live state after each good poll. A point is placed by the machine's report time (`updatedAt`: the monitor's
+// clock at the end of the poll), so the two sources agree: a sample is inserted in time order and the same report twice (live and from the history) is one
 // point. A sample is taken only when the machine reported anew and while it answers, so a render between polls, a repeated poll and an
-// offline or paused machine add nothing. Points older than WINDOW_MS before the newest leave; a machine that left the state is
-// forgotten. Each series counts its own points (`n`), the revision of its chart: a series that took nothing this time (a machine with no
+// offline or paused machine add nothing. Points older than WINDOW_MS before the newest leave (and a report that far before the newest
+// is a clock that went back: the machine's line starts over); a machine that left the state is forgotten. Each series counts its own points (`n`), the revision of its chart: a series that took nothing this time (a machine with no
 // GPU report) is not redrawn.
 
 import { gpusOf, isLive } from './model.js';
@@ -31,9 +31,14 @@ const empty = () => ({ at: 0, n: { cpu: 0, mem: 0, gpu: 0 }, cpu: [], mem: [], g
 export function createHistory() {
   const rings = new Map(); // machine id -> { at, n: { cpu, mem, gpu }, cpu: [[t, v], …], mem, gpu } (each in time order)
 
-  // Puts the point [t, v] in its place in `ring[key]`; false when that time is already there. Then prunes the window and the count.
+  // The newest time the machine's ring knows, of any series (live or seeded).
+  const newestOf = (ring) => Math.max(ring.at, ...SERIES.map((key) => ring[key].at(-1)?.[0] ?? 0));
+
+  // Puts the point [t, v] in its place in `ring[key]`; false (and no revision) when that time is already there or is already outside the
+  // window of the newest point. Then prunes the window and the count.
   function put(ring, key, t, v) {
     const list = ring[key];
+    if (t < newestOf(ring) - WINDOW_MS) return false;
     let i = list.length;
     while (i > 0 && list[i - 1][0] > t) i--;
     if (i > 0 && list[i - 1][0] === t) return false;
@@ -57,6 +62,15 @@ export function createHistory() {
         let ring = rings.get(m.id);
         if (!ring) rings.set(m.id, (ring = empty()));
         if (ring.at === m.updatedAt) continue;
+        if (m.updatedAt < newestOf(ring) - WINDOW_MS) {
+          // The server's clock went back by more than the window: what is here belongs to a time that will not come again and would pin
+          // the window in the future. The line starts over (the revisions move on, so every chart is drawn again, empty).
+          for (const key of SERIES) {
+            ring[key].length = 0;
+            ring.n[key]++;
+          }
+          ring.at = 0;
+        }
         ring.at = Math.max(ring.at, m.updatedAt);
         const sample = sampleOf(m);
         for (const key of SERIES) if (sample[key] !== null) put(ring, key, m.updatedAt, sample[key]);

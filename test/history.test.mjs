@@ -23,7 +23,6 @@ test('createSamples: a ring per machine of the last 5 minutes, in time order, bo
   s.record('a', 1000, { cpu: { pct: 10 } });
   s.record('a', 2000, { cpu: { pct: 20 }, mem: { used: 1, total: 4 } });
   s.record('a', 2000, { cpu: { pct: 99 } }); // the same report twice
-  s.record('a', 1500, { cpu: { pct: 99 } }); // older than the newest
   s.record('a', 3000, {}); // nothing to chart
   s.record('a', NaN, { cpu: { pct: 1 } });
   assert.deepEqual(s.export(3000).a, [[1000, 10, null, null], [2000, 20, 25, null]]);
@@ -36,6 +35,25 @@ test('createSamples: a ring per machine of the last 5 minutes, in time order, bo
   const rows = dense.export(1000 + (MAX_SAMPLES + 50) * 10).a;
   assert.equal(rows.length, MAX_SAMPLES, 'the count is bounded whatever the interval');
   assert.equal(rows.at(-1)[0], 1000 + (MAX_SAMPLES + 49) * 10, 'the oldest leave first');
+});
+
+test('createSamples: a clock that steps back drops the samples of the future that did not happen, so the chart does not freeze', () => {
+  const H = { cpu: { pct: 50 }, mem: { used: 1, total: 2 } };
+  const s = createSamples();
+  const base = 10_000_000;
+  for (let i = 0; i < 10; i++) s.record('a', base + i * 5000, H);
+  // ten minutes back
+  const back = base - 600_000;
+  for (let i = 0; i < 10; i++) s.record('a', back + i * 5000, { cpu: { pct: i } });
+  const rows = s.export(back + 45_000).a;
+  assert.deepEqual(rows.map((r) => r[0]), Array.from({ length: 10 }, (_, i) => back + i * 5000), 'the new times, and none of the old future');
+  assert.equal(rows.at(-1)[1], 9, 'the newest point is the one just taken');
+  // a small step back (a second) drops only the samples after it
+  s.record('a', back + 44_000, { cpu: { pct: 77 } });
+  assert.deepEqual(s.export(back + 45_000).a.at(-2).slice(0, 2), [back + 40_000, 8]);
+  assert.deepEqual(s.export(back + 45_000).a.at(-1).slice(0, 2), [back + 44_000, 77]);
+  s.record('a', back + 44_000, { cpu: { pct: 1 } });
+  assert.equal(s.export(back + 45_000).a.at(-1)[1], 77, 'the same time twice is still one sample');
 });
 
 test('createSamples.keep: a machine that is not in the list any more is forgotten', () => {
@@ -76,6 +94,23 @@ test('Poller: every good poll adds a sample of the machine\'s own report time; /
   // 5 minutes later the old ones are out of what is served
   clock += WINDOW_MS + 1;
   assert.deepEqual(poller.history().machines.a, [], 'out of the window: nothing');
+});
+
+test('Poller: a poll where the collector that has the health did not run adds no sample (the old health is not a new measurement)', async () => {
+  const other = { id: 'other', title: 'Other', os: ['windows'], script: () => 'echo other', parse: () => ({ jobs: [] }) };
+  const both = new Map([...reg, ['other', { mod: other }]]);
+  const cfg = validateConfig({ version: 2, defaults: { collectors: [{ id: 'fake', intervalMs: 60_000 }, { id: 'other' }] }, machines: [{ id: 'a', os: 'windows' }] }, both, { hostOs: 'windows' }).machines;
+  let clock = 3_000_000;
+  const poller = new Poller(cfg, both, { runner: async (m, script) => answer(script), now: () => clock });
+  const [a] = poller.machines;
+  await poller.pollOnce(a);
+  clock += 5000; // the health collector asks every 60 s: only the other one is due
+  await poller.pollOnce(a);
+  assert.equal(a.updatedAt, 3_005_000, 'the poll itself is a fresh report');
+  assert.deepEqual(poller.history().machines.a.map((r) => r[0]), [3_000_000], 'but the health in it is the old one: no point');
+  clock += 55_000; // due again
+  await poller.pollOnce(a);
+  assert.deepEqual(poller.history().machines.a.map((r) => r[0]), [3_000_000, 3_060_000]);
 });
 
 test('Poller: a failed poll adds no sample', async () => {

@@ -3,10 +3,9 @@
 
 import { agoShort, duration, jobDot, kindTone, machineDot, OS_NAME, STATUS } from './format.js';
 import { kindIcon, machineIcon } from './icons.js';
-import { finishedAge, groupJobs, groupSentence, isLive, isStale, jobSince, lastSeen, progressOf } from './model.js';
+import { FAILED_FRESH_SEC, finishedAge, groupJobs, groupSentence, isLive, isStale, jobSince, lastSeen, progressOf } from './model.js';
 
 const MAX_RESULTS = 50;
-const FAILED_FRESH_SEC = 3600; // a failure this fresh is "attention" in the empty list
 const WORD_START = new Set([' ', '/', '-', '_', '·', '.']);
 const MAX_SKIP_PENALTY = 20;
 const TYPE_ORDER = { action: 0, view: 1, filter: 1, machine: 2, group: 3, job: 4 };

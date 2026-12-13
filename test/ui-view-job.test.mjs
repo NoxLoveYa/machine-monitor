@@ -53,18 +53,33 @@ test('the facts list holds what the header does not say: no project, machine, ki
   assert.equal(bare.el.querySelector('.kv').parent.hidden, true, 'no facts: no block');
 });
 
-test('a log line is anatomy: the time (HH:MM:SS, the whole stamp as the tooltip) and the level are quiet spans, the message is the rest; a line without a time is the message alone', async () => {
-  const view = await mount({ id: 'g', kind: 'build', label: 'x', state: 'running', elapsedSec: 5, log: ['2026-01-02 03:04:01 INFO  (Analyzer) Applied archive', '2026-01-02 03:04:02 WARN slow disk', '03:04:03 ERROR boom', '[03:04:04.250] plain message', 'no time here', '12:00:00'] });
+test('a log line is anatomy: the time (HH:MM:SS, the whole stamp as the tooltip) and the level are quiet spans, the message is the rest; nothing is lost from the text; a line without a time is the message alone', async () => {
+  const log = ['2026-01-02 03:04:01 INFO  (Analyzer) Applied archive', '2026-01-02 03:04:02 WARN slow disk', '03:04:03 ERROR boom', '[03:04:04.250] plain message', 'no time here', '12:00:00', '2026-01-02T03:04:05Z done', '03:04:06 ERROR: boom', '[03:04:07] [INFO] bracketed', '03:04:08\tDEBUGGING x', '03:04:09 INFO'];
+  const view = await mount({ id: 'g', kind: 'build', label: 'x', state: 'running', elapsedSec: 5, log });
   const lines = view.el.querySelectorAll('.log > div');
-  const anatomy = (d) => ({ ts: d.querySelector('.ts')?.textContent, title: d.querySelector('.ts')?.attrs.title, lv: d.querySelector('.lv')?.textContent, level: d.querySelector('.lv')?.dataset.level, text: d.textContent });
-  assert.deepEqual(anatomy(lines[0]), { ts: '03:04:01', title: '2026-01-02 03:04:01', lv: 'INFO', level: 'info', text: '03:04:01 INFO (Analyzer) Applied archive' });
+  const shown = (el) => (el ? el.children.filter((n) => !n.classes.has('sr-only')).map((n) => n.textContent).join('') : undefined);
+  const anatomy = (d) => ({ ts: shown(d.querySelector('.ts')), title: d.querySelector('.ts')?.attrs.title, lv: shown(d.querySelector('.lv')), level: d.querySelector('.lv')?.dataset.level });
+  assert.deepEqual(lines.map((d) => d.textContent), log, 'copied or read out, a line is the line as it was written: date, fraction, zone, brackets, blanks and all');
+  assert.deepEqual(anatomy(lines[0]), { ts: '03:04:01', title: '2026-01-02 03:04:01', lv: 'INFO', level: 'info' });
   assert.equal(anatomy(lines[1]).level, 'warn');
   assert.deepEqual([anatomy(lines[2]).ts, anatomy(lines[2]).title, anatomy(lines[2]).lv], ['03:04:03', undefined, 'ERROR']);
   assert.equal(lines[2].classes.has('err'), true, 'an error line keeps .err');
-  assert.deepEqual([anatomy(lines[3]).ts, anatomy(lines[3]).lv, anatomy(lines[3]).text], ['03:04:04', undefined, '03:04:04 plain message'], 'a time with no level');
-  assert.deepEqual([anatomy(lines[4]).ts, anatomy(lines[4]).text], [undefined, 'no time here']);
+  assert.deepEqual([anatomy(lines[3]).ts, anatomy(lines[3]).title, anatomy(lines[3]).lv], ['03:04:04', '03:04:04.250', undefined], 'a time with no level; its fraction is in the tooltip and in the hidden text');
+  assert.equal(anatomy(lines[4]).ts, undefined);
   assert.equal(anatomy(lines[5]).ts, undefined, 'a bare time with no message is left alone');
-  assert.equal(lines.every((d) => d.querySelector('.ts') === null || d.children.every((c) => c.tag !== 'script')), true);
+  assert.equal(anatomy(lines[6]).title, '2026-01-02T03:04:05Z');
+  assert.deepEqual(lines[7].children.map((n) => n.textContent), ['03:04:06', ' ', 'ERROR', ': boom'], 'the colon belongs to the message: no space is added after the level');
+  assert.deepEqual([anatomy(lines[8]).ts, anatomy(lines[8]).title, anatomy(lines[8]).lv, anatomy(lines[8]).level], ['03:04:07', undefined, 'INFO', 'info'], '[INFO] is a level too; the brackets are hidden text');
+  assert.equal(lines[8].querySelector('.lv').children.filter((n) => n.classes.has('sr-only')).length, 2);
+  assert.equal(anatomy(lines[9]).lv, undefined, 'DEBUGGING is a word, not a level');
+  assert.deepEqual([anatomy(lines[10]).ts, anatomy(lines[10]).lv], ['03:04:09', 'INFO'], 'a level with no message');
+  // markup in a log line is text: the line holds only spans and text, and says what it was given
+  const hostile = '03:04:01 <img src=x onerror=1>';
+  const view2 = await mount({ id: 'g', kind: 'build', label: 'x', state: 'running', elapsedSec: 5, log: [hostile] });
+  const line = view2.el.querySelectorAll('.log > div')[0];
+  assert.equal(line.textContent, hostile);
+  assert.deepEqual(line.children.filter((c) => c.tag !== '#text').map((c) => c.tag), ['span'], 'no element but the time\'s span');
+  assert.equal(line.querySelectorAll('img').length, 0);
 });
 
 test('the tiles: the machine is "Machine" with one short line, the CPU says "of 16 cores"', async () => {

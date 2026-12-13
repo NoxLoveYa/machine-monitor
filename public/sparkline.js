@@ -77,13 +77,18 @@ export function createSpark(height = 52) {
       const { line: l, area: a } = sparkPaths(points, height, { gapMs });
       setAttr(line, 'd', l);
       setAttr(area, 'd', a);
-      if (glide) glide.cancel();
-      glide = null;
       const before = newest;
       newest = points.length >= 2 ? points[points.length - 1][0] : null;
+      // Older points only (the server's history arriving): the right edge has not moved, so a glide in progress goes on untouched.
+      if (glide && newest !== null && newest === before) return;
+      // A glide that is cut short leaves the line `left` units from its place: the next one starts from there, so nothing jumps.
+      const ct = glide?.anim.currentTime;
+      const left = glide && Number.isFinite(ct) ? Math.max(0, glide.ms - ct) / 1000 : 0;
+      glide?.anim.cancel();
+      glide = null;
       const dt = before !== null && newest !== null ? newest - before : 0;
       if (dt > 0 && dt <= gapMs && typeof group.animate === 'function' && !reduced() && !hiddenNow()) {
-        glide = group.animate([{ transform: `translateX(${round(dt / 1000)}px)` }, { transform: 'translateX(0)' }], { duration: dt, easing: 'linear' });
+        glide = { anim: group.animate([{ transform: `translateX(${round(dt / 1000 + left)}px)` }, { transform: 'translateX(0)' }], { duration: dt, easing: 'linear' }), ms: dt };
       }
     },
     tone(tone) {

@@ -153,19 +153,26 @@ export function syncLog(root, lines) {
   if (follow) pin(root);
 }
 
-// A leading timestamp ("2026-01-02 03:04:01", "[03:04:01.250]", an ISO one with a zone) and a level word.
-const LOG_LINE = /^\[?((?:\d{4}-\d{2}-\d{2}[ T])?(\d{2}:\d{2}:\d{2})(?:[.,]\d+)?(?:Z|[+-]\d{2}:?\d{2})?)\]?[ \t]+(?:(TRACE|DEBUG|INFO|NOTICE|WARN|WARNING|ERROR|FATAL|SEVERE)\b[ \t]*)?/;
+// A leading timestamp ("2026-01-02 03:04:01", "[03:04:01.250]", an ISO one with a zone) and a level word ("INFO", "[WARN]"), each in
+// pieces so that the line can be put back together exactly: [1] what comes before the clock (bracket, date), [2] HH:MM:SS, [3] what
+// follows it (fraction, zone, bracket), [4] the blanks, then [5] [6] [7] [8]: the level with its brackets and the blanks after it.
+const LOG_LINE = /^(\[?(?:\d{4}-\d{2}-\d{2}[ T])?)(\d{2}:\d{2}:\d{2})((?:[.,]\d+)?(?:Z|[+-]\d{2}:?\d{2})?\]?)([ \t]+)(?:(\[?)(TRACE|DEBUG|INFO|NOTICE|WARN|WARNING|ERROR|FATAL|SEVERE)\b(\]?)([ \t]*))?/;
+
+// Text that is only for copying and for a screen reader (clipped, no width): the line keeps every character it was given.
+const hiddenText = (text) => (text ? h('span', { class: 'sr-only', text }) : null);
 
 // One log line: the time (`.ts`, shown as HH:MM:SS, the whole stamp in its tooltip) and the level (`.lv`) are quiet, the message is the
-// bright part. A line that does not start with a time is the message alone. Every piece is a text node or a span with text.
+// bright part. What the quiet parts do not show (date, fraction, zone, brackets) is there as hidden text, so the line's textContent is
+// the line as it was written. A line that does not start with a time is the message alone. Every piece is a text node or a span with text.
 function logLine(text) {
   const m = LOG_LINE.exec(text);
   const err = /error|fail|panic|fatal/i.test(text);
   if (!m) return h('div', { class: err ? 'err' : '', text: text || ' ' });
-  const [head, stamp, clock, level] = m;
-  const kids = [h('span', { class: 'ts', text: clock, title: stamp === clock ? null : stamp }), ' '];
-  if (level) kids.push(h('span', { class: 'lv', 'data-level': /^WARN/.test(level) ? 'warn' : level.toLowerCase(), text: level }), ' ');
-  kids.push(text.slice(head.length) || ' ');
+  const [head, before, clock, after, blank, open, level, close, blank2] = m;
+  const stamp = `${before}${clock}${after}`.replace(/^\[|\]$/g, '');
+  const kids = [h('span', { class: 'ts', title: stamp === clock ? null : stamp }, hiddenText(before), clock, hiddenText(after)), blank];
+  if (level) kids.push(h('span', { class: 'lv', 'data-level': /^WARN/.test(level) ? 'warn' : level.toLowerCase() }, hiddenText(open), level, hiddenText(close)), blank2);
+  kids.push(text.slice(head.length));
   return h('div', { class: err ? 'err' : '' }, ...kids);
 }
 

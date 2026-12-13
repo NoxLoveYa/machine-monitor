@@ -6,7 +6,7 @@ import { jobKey } from './url.js';
 
 const LIVE = new Set(['online', 'degraded']);
 const RUNNING_LIKE = new Set(['running', 'degraded', 'queued']);
-const FAILED_FRESH_SEC = 3600; // "failed on Mac 3m ago" and the Attention filter
+export const FAILED_FRESH_SEC = 3600; // a failure this fresh is "failed on Mac 3m ago", "attention" in the lists and the palette
 const TILE_FAILED_SEC = 900; // the red "1 failed" on a fleet tile
 const MOOD_FAILED_SEC = 900;
 const SENTENCE_CLAUSES = 3;

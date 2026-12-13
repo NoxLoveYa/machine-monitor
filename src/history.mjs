@@ -1,5 +1,5 @@
 // The short past of every machine's load, kept by the server so a freshly opened page draws full charts at once: per machine a ring of
-// { t, cpu, mem, gpu } (t: the machine's own report time, ms; the loads in percent, null for a series it does not report) for the last
+// { t, cpu, mem, gpu } (t: the monitor's own clock at the end of the poll that got the report, ms; the loads in percent, null for a series it does not report) for the last
 // WINDOW_MS, from successful polls only. In memory; the count is bounded (MAX_SAMPLES per machine) whatever the poll interval is.
 
 export const WINDOW_MS = 300_000;
@@ -21,15 +21,18 @@ export function sampleOf(health) {
 export function createSamples({ windowMs = WINDOW_MS, max = MAX_SAMPLES } = {}) {
   const rings = new Map(); // machine id -> [{ t, cpu, mem, gpu }] oldest first
   return {
-    // One good poll of machine `id` that reported at `t`. A sample older than the newest one (or the same report twice) is ignored; a
-    // report with no number at all is not a sample. The ring drops what is older than the window and, at the count, the oldest.
+    // One good poll of machine `id` that ended at `t`. The same time twice is ignored; a report with no number at all is not a sample.
+    // A time before the newest one means the clock went back (a step, not a late answer: the polls of a machine run one after the
+    // other): the samples from `t` on belong to a future that did not happen and go, so the chart does not freeze until the clock
+    // catches up. The ring drops what is older than the window and, at the count, the oldest.
     record(id, t, health) {
       if (!Number.isFinite(t)) return;
       const s = sampleOf(health);
       if (s.cpu === null && s.mem === null && s.gpu === null) return;
       let ring = rings.get(id);
       if (!ring) rings.set(id, (ring = []));
-      if (ring.length && ring.at(-1).t >= t) return;
+      if (ring.length && ring.at(-1).t === t) return;
+      while (ring.length && ring.at(-1).t > t) ring.pop();
       ring.push({ t, ...s });
       while (ring.length && (ring[0].t < t - windowMs || ring.length > max)) ring.shift();
     },

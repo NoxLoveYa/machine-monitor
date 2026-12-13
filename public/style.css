@@ -75,7 +75,7 @@ code { font-size: inherit; }
 .tk > .u { color: var(--text-3); font-weight: var(--w-med); }
 .tk .d { overflow: hidden; }
 .tk .s { display: grid; }
-.tk .s > span { --k: calc(var(--i, 0) - var(--d, 0)); --a: clamp(0, 1 - max(var(--k), var(--k) * -1), 1); grid-area: 1 / 1; height: 1.12em; opacity: clamp(0, 1 - max(var(--k), var(--k) * -1), 1);
+.tk .s > span { --k: calc(var(--i, 0) - var(--d, 0)); --a: clamp(0, 1 - max(var(--k), var(--k) * -1), 1); grid-area: 1 / 1; height: 1.12em; opacity: var(--a);
   transform: translateY(calc(clamp(-1, var(--k), 1) * .3em * clamp(0, 3 - max(var(--k), var(--k) * -1), 1)));
   transition: opacity calc(.12s + var(--a) * .2s) var(--ease-out) calc(var(--a) * 80ms), transform .35s var(--ease-out); } /* --a is 1 for the glyph that is shown: the one that leaves is gone in 120ms, the one that arrives starts at 80ms and takes 320, so the two never show together (the transition runs with the values of the style it goes to) */
 .tk .s > span:nth-child(2) { --i: 1; } .tk .s > span:nth-child(3) { --i: 2; } .tk .s > span:nth-child(4) { --i: 3; } .tk .s > span:nth-child(5) { --i: 4; } .tk .s > span:nth-child(6) { --i: 5; }
@@ -332,7 +332,7 @@ html[data-boot] .dv > :nth-child(2) { animation-delay: 220ms; } html[data-boot] 
 .kv > * { padding: 6px 0; font-size: var(--fs-2); line-height: var(--lh-3); min-width: 0; }
 .kv dt { color: var(--text-3); padding-right: 24px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .kv dd { margin: 0; color: var(--text-2); font-weight: var(--w-text); overflow-wrap: anywhere; } .kv dd[data-num] { color: var(--text); }
-.log { margin: 0; padding: 14px 16px; border-radius: var(--r-2); background: rgba(0, 0, 0, .4); box-shadow: inset 0 0 0 1px rgb(255 255 255 / .06), inset 0 1px 6px rgb(0 0 0 / .3); font: var(--w-text) var(--fs-2)/20px var(--font); color: #c9c9d3; max-height: 340px; overflow: auto; }
+.log { position: relative; margin: 0; padding: 14px 16px; border-radius: var(--r-2); background: rgba(0, 0, 0, .4); box-shadow: inset 0 0 0 1px rgb(255 255 255 / .06), inset 0 1px 6px rgb(0 0 0 / .3); font: var(--w-text) var(--fs-2)/20px var(--font); color: #c9c9d3; max-height: 340px; overflow: auto; }
 .log div { white-space: pre-wrap; overflow-wrap: anywhere; } /* a long line wraps at any character; the block never scrolls sideways */
 .log div:has(> .ts) { padding-left: 9ch; text-indent: -9ch; } /* and a line with a time hangs after it (HH:MM:SS and a space: 9 characters) */
 .log div:last-child { color: #fff; }
@@ -408,7 +408,7 @@ html[data-boot] .dv > :nth-child(2) { animation-delay: 220ms; } html[data-boot] 
 .quiet .i { width: 16px; height: 16px; color: var(--text-3); }
 .quiet .say { color: var(--text-2); overflow-wrap: anywhere; }
 .quiet .last { color: var(--text-3); overflow-wrap: anywhere; }
-.quiet .link { color: var(--text-2); font: inherit; padding: 0; text-decoration-color: rgb(255 255 255 / .14); } .quiet .link:hover { color: var(--text); text-decoration-color: rgb(255 255 255 / .4); } /* the underline is under the text's own descenders: faint enough for --text-2 to hold 4.5:1 on it (probe2.mjs, real pixels) */
+.quiet .link { color: var(--text-2); font: inherit; padding: 0; text-decoration-color: rgb(255 255 255 / .55); text-underline-offset: 3px; } .quiet .link:hover { color: var(--text); text-decoration-color: rgb(255 255 255 / .85); } .quiet .link:focus-visible { text-decoration-color: #fff; text-decoration-thickness: 2px; } /* the underline is what says "button": 3:1 on the glass (a test models it); it skips the descenders (skip-ink), so the text keeps its own contrast */
 .quiet[data-long] { padding: 12px 16px; border-radius: var(--r-2); box-shadow: inset 0 0 0 1px rgb(255 255 255 / .06); }
 
 /* a job of a machine that is offline or paused: grey, no motion, but every value stays readable */
@@ -592,9 +592,12 @@ html[data-hidden] *, html[data-hidden] *::before, html[data-hidden] *::after { a
   .kbtn > .i { display: block; color: var(--text-2); }
   .kbtn > span, .kbtn .kbd { display: none; }
 }
+@media (pointer: coarse) {
+  .quiet .link { min-height: 44px; display: inline-flex; align-items: center; } /* a finger target of its own height */
+}
 
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation-duration: 1ms !important; animation-iteration-count: 1 !important; animation-delay: 0ms !important; transition-duration: 1ms !important; }
+  *, *::before, *::after { animation-duration: 1ms !important; animation-iteration-count: 1 !important; animation-delay: 0ms !important; transition-duration: 1ms !important; transition-delay: 0ms !important; } /* the digits' own transition-delay (.tk) would keep a glyph invisible for up to 80ms */
   .bar[data-running] > i::after, .conn .dot::after { animation: none !important; display: none; }
   .dv > *, html[data-boot] .glance, html[data-boot] .row[data-bi] { animation-name: fade; } /* a pane (and the first load) only fades: no travel */
   html:has(.palette[open]) .stage { transform: none; }

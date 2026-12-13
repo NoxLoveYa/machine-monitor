@@ -43,11 +43,12 @@ function glStub() {
 
 // phone: the small-screen layout (max-width query matches); no reduced motion. gl: the page has a background canvas with a stub
 // WebGL context, and "reduce motion" is on for it, so a changed uniform is drawn at once (p.gl.uniforms).
-async function boot({ hash = '', state = raw(JOBS()), keys = {}, phone = false, gl = false } = {}) {
+async function boot({ hash = '', state = raw(JOBS()), keys = {}, phone = false, gl = false, firstLoad = false } = {}) {
   for (const fn of restore.reverse()) fn(); // a test may boot more than once
   restore = [];
   mock.timers.reset();
   dom = installDom();
+  if (firstLoad) dom.document.documentElement.dataset.boot = ''; // the page as index.html serves it: html[data-boot]
   restore.push(() => dom.restore());
   mock.timers.enable({ apis: ['setTimeout'] });
   const { document, document: { body } } = dom;
@@ -894,6 +895,46 @@ test('the server\'s history is asked once at load and once after a reconnect, me
   await settle();
   assert.equal(p.calls.history, 3);
   assert.equal(p.root.dataset.stale, undefined);
+});
+
+test('a tab hidden for longer than 10 s asks for the server\'s history when it is shown again, even though it never saw a silence (a hidden page does not render); a short absence does not', async () => {
+  const p = await boot();
+  await settle();
+  assert.equal(p.calls.history, 1);
+  const realNow = Date.now;
+  const t = realNow();
+  restore.push(() => { Date.now = realNow; });
+  const clock = { at: 0 };
+  const away = async (ms) => {
+    Date.now = () => t + clock.at;
+    dom.document.hidden = true;
+    dom.fire('visibilitychange');
+    clock.at += ms - 500;
+    await p.poll(); // throttled, but it answers: the page is never "stale"
+    clock.at += 500;
+    dom.document.hidden = false;
+    dom.fire('visibilitychange');
+    await settle();
+  };
+  await away(4000);
+  assert.equal(p.calls.history, 1, 'a short absence: the polls that ran kept the charts whole');
+  await away(10_000);
+  assert.equal(p.calls.history, 1, 'exactly 10 s is still short');
+  await away(11_000);
+  assert.equal(p.root.dataset.stale, undefined, 'the page did not see a reconnect');
+  assert.equal(p.calls.history, 2, 'a long absence: the history is asked once, after the poll');
+  assert.equal(p.calls.fetch >= 4, true);
+});
+
+test('the first-load entrance (html[data-boot]) is over after 1.2 s and never comes back', async () => {
+  const p = await boot({ firstLoad: true });
+  assert.equal(p.root.dataset.boot, '', 'the page starts in its first-load state');
+  mock.timers.tick(1199);
+  assert.equal(p.root.dataset.boot, '', 'still staggering');
+  mock.timers.tick(1);
+  assert.equal('boot' in p.root.dataset, false, 'the entrance is over');
+  await p.poll();
+  assert.equal('boot' in p.root.dataset, false, 'and a later render does not bring it back');
 });
 
 test('the footer does not tick: the fleet line is the same text from poll to poll, and no write happens in a steady render', async () => {

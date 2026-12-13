@@ -108,6 +108,35 @@ test('createSpark: a new point glides over the time since the one before, linear
   assert.deepEqual(calls.at(-1).options, { duration: 40_000, easing: 'linear' });
 });
 
+test('createSpark: a glide cut short hands its remaining offset to the next one, and older points arriving do not touch the glide in progress', () => {
+  motion.matches = false;
+  const calls = [];
+  const spark = createSpark(52);
+  spark.el.children[1].animate = (frames, options) => {
+    const call = { frames, options, cancelled: false, currentTime: 0 };
+    calls.push(call);
+    return { get currentTime() { return call.currentTime; }, cancel: () => { call.cancelled = true; } };
+  };
+  spark.set(pts([0, 1], [5, 2]), 1);
+  spark.set(pts([0, 1], [5, 2], [10, 3]), 2);
+  assert.deepEqual(calls[0].frames[0], { transform: 'translateX(5px)' });
+  calls[0].currentTime = 2000; // 2 of the 5 s have gone: 3 units are left
+  spark.set(pts([0, 1], [5, 2], [10, 3], [12, 4]), 3);
+  assert.equal(calls[0].cancelled, true);
+  assert.deepEqual(calls[1].frames, [{ transform: 'translateX(5px)' }, { transform: 'translateX(0)' }], '2 units for the new point and the 3 that were left: the line is where it was drawn, it does not jump');
+  assert.deepEqual(calls[1].options, { duration: 2000, easing: 'linear' });
+  calls[1].currentTime = 500;
+  spark.set(pts([-60, 9], [0, 1], [5, 2], [10, 3], [12, 4]), 4); // the history of the server: only older points
+  assert.equal(calls.length, 2, 'no new glide');
+  assert.equal(calls[1].cancelled, false, 'and the one in progress is not cancelled: no jump');
+  calls[1].currentTime = 2000; // finished: nothing is left
+  spark.set(pts([-60, 9], [0, 1], [5, 2], [10, 3], [12, 4], [14, 5]), 5);
+  assert.deepEqual(calls[2].frames[0], { transform: 'translateX(2px)' }, 'a finished glide leaves nothing over');
+  calls[2].currentTime = null; // not started yet (or already cancelled)
+  spark.set(pts([-60, 9], [0, 1], [5, 2], [10, 3], [12, 4], [14, 5], [16, 6]), 6);
+  assert.deepEqual(calls[3].frames[0], { transform: 'translateX(2px)' }, 'an unknown position counts as nothing left');
+});
+
 test('zoomOf and the spotlight: the pointer position is divided by the zoom the element is drawn at (currentCSSZoom, else drawn over layout size)', () => {
   assert.equal(zoomOf({ currentCSSZoom: 1.15, offsetWidth: 100 }, { width: 100 }), 1.15);
   assert.equal(zoomOf({ currentCSSZoom: 1, offsetWidth: 100 }, { width: 100 }), 1);

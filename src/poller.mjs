@@ -192,7 +192,10 @@ export class Poller {
     m.status = partial ? 'degraded' : 'online';
     m.error = partial;
     m.updatedAt = finished;
-    if (!m.stopped && !this.stopped) this.samples.record(m.cfg.id, finished, m.view.health); // a machine removed while its poll was parsing leaves no sample behind
+    // A point only when a collector that ran in this poll brought health: a poll where only a slower collector was due would otherwise
+    // record the last health again as new. A machine removed while its poll was parsing leaves no sample behind.
+    const measured = due.some((c) => !broken.has(c.key) && c.result?.data?.health);
+    if (measured && !m.stopped && !this.stopped) this.samples.record(m.cfg.id, finished, m.view.health);
   }
 
   // What GET /api/history serves: { generatedAt, machines: { id: [[t, cpu, mem, gpu], …] } } for the last 5 minutes.

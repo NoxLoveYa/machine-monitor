@@ -121,6 +121,37 @@ test('history.seed: a bad answer changes nothing and throws nothing: wrong shape
   assert.equal(big.get('a').cpu.length, MAX_SAMPLES, 'a long answer is bounded');
 });
 
+test('history: a server clock that steps back by more than the window starts the line over; a point outside the window takes no revision', () => {
+  const T = 10_000_000;
+  const cpu = (t, v) => machine('a', t, { health: { cpu: { pct: v } } });
+  const h = createHistory();
+  h.record(state(cpu(T, 10)));
+  h.record(state(cpu(T + 5000, 11)));
+  const n = h.get('a').n.cpu;
+  // ten minutes back: the line is the new time's, not frozen until the old future comes
+  h.record(state(cpu(T - 600_000, 20)));
+  h.record(state(cpu(T - 595_000, 21)));
+  assert.deepEqual(h.get('a').cpu, [[T - 600_000, 20], [T - 595_000, 21]]);
+  assert.ok(h.get('a').n.cpu > n, 'a new revision: the chart is drawn again');
+  assert.deepEqual([h.get('a').n.mem > 0, h.get('a').gpu.length], [true, 0], 'every series starts over');
+  // a step back inside the window is only an older point, put in its place
+  h.record(state(cpu(T - 597_000, 22)));
+  assert.deepEqual(times(h.get('a').cpu), [T - 600_000, T - 597_000, T - 595_000]);
+  // a future point (a server clock that was ahead) in a seeded answer does not hide the live ones: the next report starts over
+  const f = createHistory();
+  f.seed({ machines: { a: [[T + 3_600_000, 10, null, null]] } });
+  for (let i = 0; i < 5; i++) f.record(state(cpu(T + i * 5000, 20 + i)));
+  assert.deepEqual(values(f.get('a').cpu), [20, 21, 22, 23, 24]);
+  // put: outside the window of the newest point is refused and counts for nothing
+  const g = createHistory();
+  g.record(state(cpu(T, 10)));
+  const before = JSON.stringify(g.get('a'));
+  g.seed({ machines: { a: [[T - WINDOW_MS - 1, 5, 5, 5]] } });
+  assert.equal(JSON.stringify(g.get('a')), before, 'a row older than the window: no point, no revision');
+  g.seed({ machines: { a: [[T - WINDOW_MS, 5, null, null]] } });
+  assert.equal(g.get('a').cpu.length, 2, 'exactly at the edge it is still inside');
+});
+
 test('gapOf: a silence of three intervals (at least 10 s) breaks the chart', () => {
   assert.equal(gapOf({ intervalMs: 5000 }), 15_000);
   assert.equal(gapOf({ intervalMs: 1000 }), 10_000);

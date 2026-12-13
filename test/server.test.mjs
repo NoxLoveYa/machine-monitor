@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createServer, authorize, newToken, withoutToken } from '../src/server.mjs';
+import http from 'node:http';
+import { gunzipSync } from 'node:zlib';
+import { createServer, acceptsGzip, authorize, newToken, withoutToken } from '../src/server.mjs';
 import { demoState } from '../src/demo.mjs';
 import { createSamples } from '../src/history.mjs';
 
@@ -110,6 +112,56 @@ test('/api/history: { generatedAt, windowS, machines: { id: [[t, cpu, mem, gpu],
     }
   } finally {
     server.close();
+  }
+});
+
+test('/api/history is gzipped when the browser accepts it (and only then, and only when it is worth it), and says Vary', async () => {
+  const samples = createSamples();
+  const now = Date.now();
+  for (let i = 0; i < 300; i++) samples.record('a', now - 299_000 + i * 1000, { cpu: { pct: (i * 7.3) % 100 }, mem: { used: 1 + (i % 3), total: 4 }, gpus: [{ util: (i * 3.1) % 100 }] });
+  const history = { generatedAt: now, windowS: 300, machines: samples.export(now) };
+  const plainText = JSON.stringify(history);
+  const { server, base } = await listen({ getHistory: () => history });
+  const raw = (path, headers = {}, method = 'GET') => new Promise((resolve, reject) => {
+    const req = http.request(base + path, { method, headers }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => resolve({ res, body: Buffer.concat(chunks) }));
+    });
+    req.on('error', reject);
+    req.end();
+  });
+  try {
+    const zipped = await raw('/api/history', { 'accept-encoding': 'gzip, deflate' });
+    assert.equal(zipped.res.headers['content-encoding'], 'gzip');
+    assert.equal(zipped.res.headers.vary, 'Accept-Encoding');
+    assert.match(zipped.res.headers['content-type'], /^application\/json/);
+    assert.equal(zipped.res.headers['cache-control'], 'no-store');
+    assert.equal(zipped.body.toString('latin1', 0, 2), '\x1f\x8b', 'gzip magic');
+    assert.deepEqual(JSON.parse(gunzipSync(zipped.body).toString()), history, 'the same answer');
+    assert.ok(zipped.body.length < plainText.length / 2, `smaller: ${zipped.body.length} of ${plainText.length} bytes`);
+    for (const header of [undefined, 'identity', 'br', 'gzip;q=0', 'deflate']) {
+      const plain = await raw('/api/history', header === undefined ? {} : { 'accept-encoding': header });
+      assert.equal(plain.res.headers['content-encoding'], undefined, String(header));
+      assert.equal(plain.res.headers.vary, 'Accept-Encoding');
+      assert.equal(plain.body.toString(), plainText);
+    }
+    assert.equal((await raw('/api/history', { 'accept-encoding': 'br, gzip;q=0.5' })).res.headers['content-encoding'], 'gzip');
+    assert.equal((await raw('/api/history', { 'accept-encoding': 'gzip' }, 'HEAD')).res.headers['content-encoding'], undefined, 'HEAD has no body to compress');
+    assert.equal(acceptsGzip('*'), true);
+    assert.equal(acceptsGzip('GZIP'), true);
+    assert.equal(acceptsGzip('x-gzip'), false);
+    assert.equal((await raw('/api/state', { 'accept-encoding': 'gzip' })).res.headers['content-encoding'], undefined, 'only the history');
+  } finally {
+    server.close();
+  }
+  const tiny = await listen({});
+  try {
+    const res = await fetch(`${tiny.base}/api/history`, { headers: { 'accept-encoding': 'gzip' } });
+    assert.equal(res.headers.get('content-encoding'), null, 'a small answer is not worth compressing');
+    assert.deepEqual((await res.json()).machines, {});
+  } finally {
+    tiny.server.close();
   }
 });
 

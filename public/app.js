@@ -23,6 +23,7 @@ import { mount as mountList } from './view-list.js';
 
 const POLL_MS = 2000;
 const STALE_MS = 6000; // no answer for this long: "Reconnecting"
+const HIDDEN_RESEED_MS = 10_000; // a tab hidden for longer than this asks for the server's history when it is shown again
 const BOOT_MS = 1200; // how long html[data-boot] (the first-load entrance) stays
 const PHONE = '(max-width: 900px)'; // the list alone; the detail slides over it
 const NO_STATE = normalizeState({}); // what the palette indexes before the first data: the actions, views and filters
@@ -266,7 +267,9 @@ function start() {
     }
   }
 
-  async function poll() {
+  // reseed: also ask for the server's history after this poll (a tab that came back after a long time hidden: the throttled polls left
+  // a gap in the charts, and a hidden page never ran render(), so it cannot have seen the silence as a reconnect).
+  async function poll(reseed = false) {
     if (app.polling) return;
     app.polling = true;
     let reconnected = false;
@@ -282,7 +285,7 @@ function start() {
       app.polling = false;
     }
     render();
-    if (reconnected) seedHistory();
+    if (reconnected || reseed) seedHistory();
   }
 
   function toggleShader() {
@@ -379,12 +382,17 @@ function start() {
     render();
   });
   // A hidden tab pauses every animation (CSS, data-hidden) and is not drawn; polling goes on. Coming back: one silent render.
+  let hiddenAt = 0;
   document.addEventListener('visibilitychange', () => {
     setData(root, 'hidden', document.hidden ? '' : null);
-    if (!document.hidden) {
+    if (document.hidden) {
+      hiddenAt = Date.now();
+    } else {
+      const away = hiddenAt ? Date.now() - hiddenAt : 0;
+      hiddenAt = 0;
       app.returning = true;
       render();
-      poll(); // the data is as old as the tab was hidden: ask now, not at the next tick
+      poll(away > HIDDEN_RESEED_MS); // the data is as old as the tab was hidden: ask now, not at the next tick
     }
   });
 
@@ -411,7 +419,7 @@ function start() {
   anchorBeams();
   seedHistory();
   if (!app.state) poll();
-  setInterval(poll, POLL_MS);
+  setInterval(() => poll(), POLL_MS);
   setInterval(render, 1000);
 }
 
