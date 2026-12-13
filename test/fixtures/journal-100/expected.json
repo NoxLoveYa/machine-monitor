@@ -2,7 +2,12 @@
   "window": {
     "finished": 100,
     "live": 3,
-    "groups": 4
+    "groups": 4,
+    "waiting": 1,
+    "nowhere": {
+      "jobs": 3,
+      "infra": 3
+    }
   },
   "machines": {
     "builder": {
@@ -43,6 +48,7 @@
       },
       "fallbacks": 0,
       "failures": 0,
+      "nowhere": 0,
       "medianWaitMs": 2000
     },
     "compile": {
@@ -55,6 +61,7 @@
       },
       "fallbacks": 2,
       "failures": 3,
+      "nowhere": 1,
       "medianWaitMs": 20000
     },
     "gate": {
@@ -64,6 +71,7 @@
       "elsewhere": {},
       "fallbacks": 0,
       "failures": 1,
+      "nowhere": 0,
       "medianWaitMs": 3000
     },
     "heavy-test": {
@@ -75,6 +83,7 @@
       },
       "fallbacks": 2,
       "failures": 5,
+      "nowhere": 2,
       "medianWaitMs": 28000
     },
     "portable-test": {
@@ -86,6 +95,7 @@
       },
       "fallbacks": 0,
       "failures": 1,
+      "nowhere": 0,
       "medianWaitMs": 11000
     }
   }

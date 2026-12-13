@@ -338,6 +338,8 @@ test('style.css: text on the window glass and on a tile reaches 4.5:1 even over 
       assert.ok(contrast(token(name), hex(over(g, white, journalFilm))) >= 4.5, `--${name} on a split card ${hex(over(g, white, journalFilm))}`);
       assert.ok(contrast(token(name), hex(g)) >= 4.5, `--${name} on the glass (a badge, a word on the right of a row) ${hex(g)}`);
     }
+    // the bar's six layer colours, and the legend's dots of the same colours, are marks next to words that say the same: 3:1 on a split card
+    for (const name of ['blue', 'green', 'violet', 'cyan', 'amber', 'gray']) assert.ok(contrast(token(name), hex(over(g, white, journalFilm))) >= 3, `--${name} (a bar layer, a legend dot) on a split card ${hex(over(g, white, journalFilm))}`);
     glyph('the footer', over(over(g, white, footFilm), white, kbdTop));
     assert.ok(contrast(token('amber'), hex(over(g, white, footFilm))) >= 4.5, `--amber (the footer while the server does not answer) on the footer ${hex(over(g, white, footFilm))}`);
     assert.ok(contrast(token('text-3'), hex(over(g, white, footFilm))) >= 4.5, '--text-3 (the footer\'s fleet line) on the footer');
@@ -627,5 +629,5 @@ test('style.css and the journal modules: no loop; the bars glide once and end at
   for (const f of ['journal-model.js', 'view-jobs.js', 'view-run.js', 'list-model.js']) assert.doesNotMatch(read(f), /innerHTML|insertAdjacentHTML|outerHTML|\.style\.|setAttribute\('style'/, `${f} sets text, never HTML or an inline style`);
   // a new background is a film the model knows: the split card and the by-class row (a tile's film), the filter fields (a darkening)
   const bgs = [...journal.matchAll(/([^{}]+)\{([^{}]*\bbackground:[^{}]*)\}/g)].map((m) => m[1].replace(/\s+/g, ' ').trim());
-  assert.deepEqual(bgs, ['.jsel, .jq', '.jsel option', '.jm, .jt .jrow:not(.jhead)', '.jbar', '.jbar > i'], 'every background of the journal block is one the contrast test above knows or a darkening');
+  assert.deepEqual(bgs, ['.jsel, .jq', '.jsel option', '.jm, .jt .jrow:not(.jhead)', '.jbar', '.jbar > i', '.jdot'], 'every background of the journal block is one the contrast test above knows or a darkening');
 });

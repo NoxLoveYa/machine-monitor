@@ -26,9 +26,15 @@ export const WAIT_ALERT_MS = 10 * 60_000; // a wait that long with a machine unr
 // `<machine>/<source name>/<id>`, so a gate and its jobs share the front of it.)
 export const parentKey = (e) => (e.parent ? e.key.slice(0, e.key.length - e.id.length) + e.parent : null);
 
-// The machine an entry ran on: the scheduler's name (mapped to a monitor machine id by the collector's `machines` option) of its last
-// attempt; a group (a gate) has no attempt of its own and takes the machine it was placed on. null: it ran nowhere (yet).
-export const machineOf = (e) => (isGroup(e) ? e.placement?.machine ?? null : e.attempts.at(-1)?.machine ?? null);
+// The machine an entry ran on: the scheduler's name (mapped to a monitor machine id by the collector's `machines` option). A finished
+// job: the machine of its last attempt. A live job: the machine of its running attempt, and none between two attempts (the first was
+// dropped, the next is not placed yet). A group (a gate) has no attempt of its own and takes the machine it was placed on.
+// null: it ran nowhere (yet).
+export function machineOf(e) {
+  if (isGroup(e)) return e.placement?.machine ?? null;
+  if (!isLiveEntry(e)) return e.attempts.at(-1)?.machine ?? null;
+  return e.attempts.findLast((a) => a.outcome === 'running' && num(a.ended) === undefined)?.machine ?? null;
+}
 
 // The display name of a machine key: the monitor machine's name, else the scheduler's text.
 export function namer(machines) {
@@ -53,15 +59,20 @@ const bump = (o, k, n = 1) => {
   o[k] = (o[k] || 0) + n;
 };
 
-// The figures of a window of entries. -> { window: { finished, live, groups },
+// The figures of a window of entries. -> { window: { finished, live, groups, waiting, nowhere: { jobs, infra } },
 //   machines: { name: { jobs, busyMs, infraMs, fallbacks, owner, failures, infra, byClass: { class: busyMs }, classJobs: { class: n } } },
-//   classes:  { name: { preferred, total, ranThere, elsewhere: { machine: n }, fallbacks, failures, medianWaitMs } } }
+//   classes:  { name: { preferred, total, ranThere, elsewhere: { machine: n }, fallbacks, failures, nowhere, medianWaitMs } } }
+// Every entry of the window is in exactly one count: a gate (groups), a live job on no machine yet (waiting), a finished job that ran
+// on no machine (nowhere), or a job of a machine (machines[..].jobs), so finished + live = groups + waiting + nowhere.jobs + the jobs of the machines.
 export function splitStats(entries, keep = KEEP) {
   const w = windowOf(entries, keep);
   const machines = {};
   const classes = {};
   const waits = {};
+  const nowhere = { jobs: 0, infra: 0 };
+  let waiting = 0;
   const machine = (name) => (machines[name] ??= { jobs: 0, busyMs: 0, infraMs: 0, fallbacks: 0, owner: 0, failures: 0, infra: 0, byClass: {}, classJobs: {} });
+  const klass = (name) => (classes[name] ??= { preferred: null, total: 0, ranThere: 0, elsewhere: {}, fallbacks: 0, failures: 0, nowhere: 0, medianWaitMs: null });
   for (const e of w.all) {
     if (isGroup(e)) continue;
     const cls = e.class || 'other';
@@ -76,7 +87,16 @@ export function splitStats(entries, keep = KEEP) {
       bump(m.byClass, cls, ms);
     }
     const on = machineOf(e);
-    if (!on) continue; // it ran nowhere: it is in no figure
+    if (!on) {
+      // it is on no machine: a live one waits for a place; a finished one ran nowhere (an infra failure that never got a machine)
+      if (isLiveEntry(e)) waiting++;
+      else {
+        nowhere.jobs++;
+        if (isInfra(e)) nowhere.infra++;
+        klass(cls).nowhere++;
+      }
+      continue;
+    }
     const m = machine(on);
     m.jobs++;
     bump(m.classJobs, cls);
@@ -84,7 +104,7 @@ export function splitStats(entries, keep = KEEP) {
     if (e.placement?.kind === 'owner') m.owner++;
     if (isFailure(e)) m.failures++;
     if (isInfra(e)) m.infra++;
-    const c = (classes[cls] ??= { preferred: null, total: 0, ranThere: 0, elsewhere: {}, fallbacks: 0, failures: 0, medianWaitMs: null });
+    const c = klass(cls);
     c.preferred ??= e.placement?.preferred || null; // the newest entry that knows it (the window is newest first)
     c.total++;
     if (e.placement?.kind === 'fallback') c.fallbacks++;
@@ -103,7 +123,7 @@ export function splitStats(entries, keep = KEEP) {
     }
     c.medianWaitMs = medianOf(waits[name] || []);
   }
-  return { window: { finished: w.finished.length, live: w.live.length, groups: w.all.filter(isGroup).length }, machines, classes };
+  return { window: { finished: w.finished.length, live: w.live.length, groups: w.all.filter(isGroup).length, waiting, nowhere }, machines, classes };
 }
 
 // splitStats of one list of entries, worked out once per list (a new poll is a new list).
@@ -113,13 +133,31 @@ export function statsOf(entries) {
   return statsCache.get(entries);
 }
 
-// "last 100 · Laptop 61 · Mac 34 · Desktop 5 (3 fallback)": the split in a line (the Job split row, the Overview).
+// "last 100 finished + 3 live · Laptop 61 (3 fallback, 1 -Local) · Mac 34 · 3 ran nowhere · 1 waiting · 4 gates": the split in a line
+// (the Job split row, the Overview). The parts add up to the window: the machines' jobs, the jobs that ran nowhere, the live ones still
+// waiting for a machine, and the gates (which are no job of a machine).
 export function splitSentence(stats, nameOf) {
+  const w = stats.window;
   const rows = Object.entries(stats.machines).filter(([, m]) => m.jobs > 0).sort((a, b) => b[1].jobs - a[1].jobs || (a[0] < b[0] ? -1 : 1));
-  const total = stats.window.finished + stats.window.live;
-  if (!total) return 'No jobs recorded yet.';
-  if (!rows.length) return `last ${stats.window.finished} · no job has run yet`;
-  return [`last ${stats.window.finished}`, ...rows.map(([k, m]) => `${nameOf(k)} ${m.jobs}${m.fallbacks ? ` (${m.fallbacks} fallback)` : ''}`)].join(' · ');
+  if (!(w.finished + w.live)) return 'No jobs recorded yet.';
+  const head = `last ${w.finished} finished${w.live ? ` + ${w.live} live` : ''}`;
+  if (!rows.length) return `${head} · no job has run yet`;
+  const words = (m) => [m.fallbacks ? `${m.fallbacks} fallback` : '', m.owner ? `${m.owner} -Local` : ''].filter(Boolean).join(', ');
+  return [
+    head,
+    ...rows.map(([k, m]) => `${nameOf(k)} ${m.jobs}${words(m) ? ` (${words(m)})` : ''}`),
+    w.nowhere.jobs ? `${w.nowhere.jobs} ran nowhere` : '',
+    w.waiting ? `${w.waiting} waiting` : '',
+    w.groups ? `${w.groups} ${w.groups === 1 ? 'gate' : 'gates'}` : '',
+  ].filter(Boolean).join(' · ');
+}
+
+// "3 jobs ran nowhere (infra) · 4 gates": the jobs of the window that are in no machine's count, in words ('' when there are none).
+export function nowhereWords(stats) {
+  const { nowhere, groups } = stats.window;
+  const n = nowhere.jobs;
+  const why = nowhere.infra === n ? ' (infra)' : nowhere.infra ? ` (${nowhere.infra} infra)` : '';
+  return [n ? `${n} ${n === 1 ? 'job' : 'jobs'} ran nowhere${why}` : '', groups ? `${groups} ${groups === 1 ? 'gate' : 'gates'}` : ''].filter(Boolean).join(' · ');
 }
 
 // The machine pane's line: "Last 100: 61 jobs here, 1h 52m busy; win-run 40 · gate 12". '' when nothing ran there.

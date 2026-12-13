@@ -5,7 +5,7 @@ import { validateConfig } from '../src/config.mjs';
 import { Poller } from '../src/poller.mjs';
 import { reportCheck } from '../src/cli.mjs';
 import { journalVerdict } from '../src/policy.mjs';
-import { live, finished, line, listing, NOW, ORIGIN_NOW } from './support/journal-fixtures.mjs';
+import { ago, live, finished, line, listing, NOW, ORIGIN_NOW } from './support/journal-fixtures.mjs';
 
 const { registry } = await loadCollectors();
 
@@ -285,17 +285,50 @@ test('the served state has neither the command lines nor the process ids', async
   assert.ok(!text.includes('hidden-run.js'), 'the parents\' command lines are not served');
 });
 
-test('an offline target machine: the entry says so and links nothing; the rows of a machine that does not answer are not marked', async () => {
+test('an offline target machine: the entry says so and links nothing new; its rows keep the link of their last answer', async () => {
   const { poller } = await polled();
   poller.machines[1].status = 'offline';
   const entry = poller.journal().entries.find((e) => e.id === ID.job);
   assert.deepEqual([entry.ranOn, entry.ranOnStatus, entry.links], ['builder', 'offline', []]);
   const builder = poller.snapshot().find((m) => m.id === 'builder');
-  assert.ok(builder.jobs.every((j) => j.journalId === undefined));
+  assert.deepEqual(builder.jobs.filter((j) => j.journalId).map((j) => j.id), ['proc-12'], 'the linked row is still the entry\'s: it does not come back as a second row');
   assert.deepEqual(entry.folded, [{ machine: 'main', jobId: 'proc-4200' }], 'the dispatcher is on the origin, which answers');
   poller.machines[0].status = 'offline';
   const down = poller.journal().entries.find((e) => e.id === ID.job);
   assert.deepEqual([down.originStatus, down.folded], ['offline', []], 'nothing is folded on a machine that does not answer');
+});
+
+test('a machine that stops answering keeps the links and folds of its last answer, and no verdict; a row or an entry that is gone drops its link', async () => {
+  const { poller } = await polled();
+  const key = `main/job-journal/${ID.job}`;
+  const jobsOf = (id) => Object.fromEntries(poller.snapshot().find((m) => m.id === id).jobs.map((j) => [j.id, j]));
+  assert.equal(jobsOf('main')['proc-4200'].foldedInto, key);
+  assert.ok(jobsOf('main')['proc-5000'].policy, 'a stray cargo on a machine that answers has a verdict');
+  // the dispatcher's machine goes silent: its folded row stays folded, and its verdicts are not shown
+  poller.machines[0].status = 'offline';
+  const main = jobsOf('main');
+  assert.equal(main['proc-4200'].foldedInto, key, 'still the entry\'s row');
+  assert.equal(main['proc-5000'].policy, undefined, 'the verdict of a machine that does not answer is not a fact');
+  assert.equal(main['proc-5000'].foldedInto, undefined, 'a row nothing linked stays a row');
+  // the target machine goes silent too: its linked row stays linked
+  poller.machines[1].status = 'offline';
+  assert.equal(jobsOf('builder')['proc-12'].journalId, key);
+  // the row leaves the machine's last view: no link to remember
+  poller.machines[1].view = { ...poller.machines[1].view, jobs: poller.machines[1].view.jobs.filter((j) => j.id !== 'proc-12') };
+  assert.equal(jobsOf('builder')['proc-12'], undefined);
+  assert.deepEqual([...poller.lastPatches.get('builder').keys()], [], 'and nothing is kept for it');
+  // the entry leaves the journal: the folded row is a row again, and nothing is kept for it either
+  poller.machines[0].journals = [];
+  assert.equal(jobsOf('main')['proc-4200'].foldedInto, undefined);
+  assert.deepEqual([...poller.lastPatches.get('main').keys()], []);
+});
+
+test('a live entry between two attempts is on no machine; on the running attempt\'s machine otherwise', async () => {
+  const between = live('20261213140700000-4242-f6a', { state: 'waiting', attempts: [{ n: 1, machine: 'builder', started: ago(60_000), ended: ago(50_000), outcome: 'infra', exit: 3, runId: 'x-1', link: ['x-1'] }], times: { requested: ago(70_000), started: ago(60_000), ended: null }, wait: { since: ago(50_000), position: 1, of: 1, machines: [{ machine: 'builder', why: 'busy flag' }] } });
+  const { entry } = await polled({ journal: JOURNAL([line(between)]) });
+  assert.deepEqual([entry('20261213140700000-4242-f6a').ranOn, entry('20261213140700000-4242-f6a').ranOnStatus], [null, null], 'the machine that just dropped it is not its place');
+  assert.equal(entry(ID.job).ranOn, 'builder', 'a running attempt is');
+  assert.equal(entry('20261213130000000-4242-fff').ranOn, 'builder', 'a finished entry: the machine of its last attempt');
 });
 
 test('an unknown machine in an attempt is text, not a machine: nothing runs there and nothing links', async () => {

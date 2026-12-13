@@ -70,28 +70,10 @@ function cleanJournal(j) {
 // A process row the server linked to a journal entry (journalId) or folded into one (foldedInto: the dispatcher) is that entry's: the
 // entry is the row, the process row leaves the lists (it stays in the machine's own data).
 export const isMerged = (j) => Boolean(j.journalId || j.foldedInto);
-const COVER_MS = 45_000;
 
-// The process rows of finished jobs have no link (the server links only what runs): a finished row whose machine and kind match an
-// attempt of a journal entry that ended within COVER_MS of it is that attempt, and is not listed twice.
-const coverCache = new WeakMap();
-function coveredByJournal(state, m, j) {
-  if (!state.journal?.sources.length || (j.state !== 'done' && j.state !== 'failed') || !Number.isFinite(j.finishedAgoSec)) return false;
-  let index = coverCache.get(state);
-  if (!index) {
-    index = new Map();
-    for (const e of state.journal.entries) {
-      if (isGroup(e)) continue;
-      for (const a of e.attempts) if (a.machine && Number.isFinite(a.ended)) index.set(a.machine, [...(index.get(a.machine) || []), { kind: e.kind, ended: a.ended }]);
-    }
-    coverCache.set(state, index);
-  }
-  const endedAt = (m.updatedAt || state.generatedAt) - j.finishedAgoSec * 1000;
-  return (index.get(m.id) || []).some((x) => x.kind === j.kind && Math.abs(x.ended - endedAt) <= COVER_MS);
-}
-
-// The process rows of a machine that the lists show: not the ones that are a journal entry's.
-export const visibleJobs = (state, m) => m.jobs.filter((j) => !isMerged(j) && !coveredByJournal(state, m, j));
+// The process rows of a machine that the lists show: not the ones that are a journal entry's. (The server keeps the links of a machine
+// that stops answering, so its rows stay merged.)
+export const visibleJobs = (state, m) => m.jobs.filter((j) => !isMerged(j));
 
 // What an entry reads as in the job states of the page: running, queued (waiting), done, failed (infra and the time limit too), stopped.
 function jobStateOfEntry(e) {
@@ -115,6 +97,9 @@ export function runsOf(state) {
     const m = (e.ranOn && byId.get(e.ranOn)) || byId.get(e.originMachine) || none;
     const asOf = m.updatedAt || state.generatedAt;
     const link = e.links[0] ? byId.get(e.links[0].machine)?.jobs.find((x) => x.id === e.links[0].jobId) : undefined;
+    // Only a live entry depends on its dispatcher machine: the scheduler's own process (and its file) is what says it still runs.
+    const origin = byId.get(e.originMachine);
+    const originLive = !isLiveEntry(e) || !origin || isLive(origin);
     const since = Number.isFinite(e.times.started) ? e.times.started : Number.isFinite(e.attempts[0]?.started) ? e.attempts[0].started : e.times.requested;
     const ended = Number.isFinite(e.times.ended) ? e.times.ended : e.updated;
     const live = isLiveEntry(e);
@@ -125,7 +110,7 @@ export function runsOf(state) {
       if (Number.isFinite(since)) j.durationSec = Math.max(0, (ended - since) / 1000);
     }
     if (link?.progress) j.progress = link.progress;
-    return { e, m, j, link };
+    return { e, m, j, link, originLive };
   });
   runCache.set(state, out);
   return out;
@@ -259,7 +244,7 @@ export function groupJobs(state) {
   };
   // A process row (`run` undefined) or a journal entry (`run`: the entry, `job` its job-shaped copy) is one row of its group.
   const nowhere = { id: '', name: '', status: 'online', paused: false, jobs: [], updatedAt: state.generatedAt };
-  const place = (machine, job, index, run) => {
+  const place = (machine, job, index, run, originLive = true) => {
     // an entry that has not run anywhere yet (waiting) is on no machine: the sentence of a project never names the dispatcher
     const m = run && !run.ranOn ? nowhere : machine;
     let group;
@@ -271,7 +256,7 @@ export function groupJobs(state) {
     } else {
       group = add('\0unassigned', { type: 'unassigned', projectId: '', name: 'Unassigned', worktree: '' });
     }
-    const live = isLive(m);
+    const live = isLive(m) && originLive; // a running entry whose dispatcher machine is silent is not known to run
     const key = run ? `run:${run.key}` : jobKey(m.id, job.id);
     group.rows.push({ key, machineId: m.id, machineName: m.name || m.id, updatedAt: m.updatedAt, live, job, run, order: [STATE_ORDER[job.state] ?? 5, machineOrder.get(m.id) ?? 1e9, index] });
     // What "is running" says nothing about a machine that is not live: those rows are counted apart, as stale.
@@ -279,9 +264,9 @@ export function groupJobs(state) {
     else if (job.state in group.counts && job.state !== 'stale') group.counts[job.state]++;
     if ((m.name || m.id) && !group.machines.includes(m.name || m.id)) group.machines.push(m.name || m.id);
   };
-  for (const m of state.machines) m.jobs.forEach((job, index) => (isMerged(job) || coveredByJournal(state, m, job) ? undefined : place(m, job, index, undefined)));
+  for (const m of state.machines) m.jobs.forEach((job, index) => (isMerged(job) ? undefined : place(m, job, index, undefined)));
   // a gate (a group entry) is not a job of a project: the jobs it started are
-  runsOf(state).forEach(({ e, m, j }, index) => (isGroup(e) ? undefined : place(m, j, 1e6 + index, e)));
+  runsOf(state).forEach(({ e, m, j, originLive }, index) => (isGroup(e) ? undefined : place(m, j, 1e6 + index, e, originLive)));
   for (const g of groups.values()) {
     g.rows.sort((a, b) => a.order[0] - b.order[0] || a.order[1] - b.order[1] || a.order[2] - b.order[2]);
     for (const r of g.rows) delete r.order;

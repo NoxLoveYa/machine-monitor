@@ -97,7 +97,7 @@ shows the entry as "dispatcher gone".
 | `owner` | `{ pid, pidStart }`: the process that writes the file now. It differs from `origin` only after another process adopted the entry. |
 | `state` | `queued`, `waiting` (queued with a known reason in `wait`), `running`, `done`, `failed` or `stopped`. The first three are **live**. |
 | `wait` | `{ since, position, of, machines: [{ machine, why, downSince? }] }` or `null`. `why` is short text ("busy flag", "cpu 85 %", "slot taken", "unreachable"). |
-| `placement.kind` | `fastest` (best score among the free capable machines), `only` (the class has one machine that is not a fallback), `pinned` (the caller named the machines), `fallback` (a fallback machine took it after the others had been unreachable for a while), `owner` (the user asked for the dispatching machine), `direct` (a client that does no placement) or `fixed` (work that only one machine can do). |
+| `placement.kind` | `fastest` (best score among the free capable machines), `only` (the class has one machine that is not a fallback), `pinned` (the caller named the machines), `fallback` (a fallback machine took it after the others had been unreachable for a while), `owner` (the user asked for the dispatching machine: `-Local` in the example scheduler), `direct` (a client that does no placement) or `fixed` (work that only one machine can do). |
 | `placement.preferred` | The class's first-choice machine. |
 | `placement.reason` | One readable line, such as `"builder unreachable since 14:02:11"`. `skipped` lists the machines passed over and why. |
 | `times` | `requested`, `started`, `ended` (epoch ms; `null` until it happens). |
@@ -160,7 +160,7 @@ from sleep) can make a live dispatcher read as gone: its start by the new clock 
 - `entries`: every entry (newest first), cleaned, with:
   - `key`: `<origin machine id>/<collector entry name>/<id>`, unique across several origins and several collector entries of one machine (the name is `job-journal` unless the entry has another); `originMachine` and `originStatus` (the monitor machine that read it, and its state);
   - `projectId` and `worktree` as above;
-  - `ranOn`: the monitor machine id of the newest attempt's machine, or `null` (no attempt yet, a group, a machine the monitor does not know); `ranOnStatus`: that machine's state;
+  - `ranOn`: the monitor machine id the job runs or ran on, or `null` (no attempt yet, a group, a machine the monitor does not know); `ranOnStatus`: that machine's state. A live entry is on the machine of its `running` attempt (none between two attempts); a finished one on the machine of its newest attempt;
   - `links: [{ machine, jobId }]`: the process rows that **are** this job (below);
   - `folded: [{ machine, jobId }]`: the process rows of the dispatcher that started it (below);
   - `dispatcherGone`: a live entry whose owner process is gone;
@@ -172,6 +172,9 @@ command line and its parents') contains a `link` string, as plain text and as a 
 after it must not be letters, digits, `.`, `_` or `-`, so the link `build-1` does not tie a row that carries `build-12`. The job then has `journalId: <key>` in `/api/state`.
 The machine needs a `processes` rule for the process; a command that no rule matches is not a row, and the entry shows
 without live numbers.
+
+A machine that stops answering keeps the links of its last answer: its rows are served as they were, still with `journalId` or
+`foldedInto`, for as long as the row is in its last view and the entry in the journal, so the page never lists the row again beside the entry.
 
 **Folding.** On the origin machine, a process row whose process set (its root and descendants) holds the pid of a live
 entry's `origin` or `owner` is that entry's dispatcher: the job has `foldedInto: <key>`, and the page shows the entry in
@@ -199,9 +202,12 @@ Jobs pane with the split over the machines, and a pane per job with its timeline
 history report can follow to get the same numbers:
 
 - The window is the live entries and the newest 100 finished ones (by `times.ended`). Only leaf entries count; a `group` entry is a gate.
-- A leaf ran on the machine of its **last attempt**; a leaf with no attempt ran nowhere and is in no figure.
+- A finished leaf ran on the machine of its **last attempt**; a live leaf is on the machine of its **running attempt** (one that has
+  begun and not ended), and between two attempts on none. A finished leaf with no machine **ran nowhere**: it is counted apart
+  (`window.nowhere: { jobs, infra }`, and per class `nowhere`), in no machine's figure. A live leaf with no machine is `waiting`.
+- Every entry of the window is in one count: `finished + live = groups + waiting + nowhere.jobs + the jobs of the machines`.
 - Busy time sums the attempts that ended, on the machine of each attempt, infra attempts included (shown apart). A live attempt adds none.
-- A fallback is `placement.kind` `fallback`, `-Local` is `owner`. A failure is outcome `failed` or `limit`, an infra failure `infra`.
+- A fallback is `placement.kind` `fallback`, `owner` (`-Local` in the example scheduler) is `owner`. A failure is outcome `failed` or `limit`, an infra failure `infra`.
 - By class: the preferred machine is the newest `placement.preferred`; "ran there 34 of 36" is the entries that ran on it of those that
   ran anywhere; the median wait is of `times.started - times.requested` (two middle values: the mean, rounded down).
 

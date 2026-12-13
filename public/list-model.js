@@ -110,8 +110,12 @@ const waitShort = (e, nameOf, now) => waitWords(e, nameOf, now).split(' · ').sl
 export function runRow(section, state, r, now, text = '') {
   const { e, m, j } = r;
   const nameOf = nameOfIn(state);
-  const base = jobRow(section, state, m, j, now);
   const live = isLiveEntry(e);
+  // A live entry is the scheduler's own word that it runs: when the machine that dispatched it does not answer, nothing says so any more.
+  const originDown = live && r.originLive === false;
+  const shown = jobRow(section, state, m, j, now);
+  const targetDown = shown.state === 'stale';
+  const base = originDown && !targetDown ? { ...shown, state: 'stale', dim: true, ratio: null, pct: null, etaSec: null, elapsedSec: null, iconTone: 'gray', st: jobDot(j.state, true) } : shown;
   const on = machineOf(e);
   const ranName = on ? nameOf(on) : '';
   const stale = base.state === 'stale';
@@ -119,8 +123,12 @@ export function runRow(section, state, r, now, text = '') {
   const parts = [ranName || (live ? 'waiting' : ''), e.class, waiting ? waitShort(e, nameOf, now) : placementWords(e)].filter(Boolean);
   let accText = base.accText;
   let accTone = base.accTone;
-  if (stale) accText = on && m.id === e.ranOn ? `${ranName} not answering` : lastSeen(m, now);
-  else if (live && e.dispatcherGone) {
+  if (stale) {
+    const origin = state.machines.find((x) => x.id === e.originMachine);
+    if (targetDown && on && m.id === e.ranOn) accText = `${ranName} not answering`;
+    else if (originDown && origin && m.id !== origin.id) accText = `${nameOf(origin.id)} not answering · ${lastSeen(origin, now)}`;
+    else accText = lastSeen(m, now);
+  } else if (live && e.dispatcherGone) {
     accText = 'dispatcher gone';
     accTone = 'orange';
   } else if (e.state === 'running') accText = base.pct === null ? (Number.isFinite(base.elapsedSec) ? coarse(base.elapsedSec) : 'running') : base.accText;
@@ -229,7 +237,7 @@ const isCounted = (item) => !item.stale && !(item.run && isGroup(item.run.e));
 const runningJobs = (state) => {
   // the sort is stable: at the same state a journal job comes before the process nobody scheduled
   const jobs = [
-    ...runsOf(state).filter((r) => isLiveEntry(r.e) && r.j.state in RUNNING_SORT).map((r) => asItem(r, { stale: !isLive(r.m) })),
+    ...runsOf(state).filter((r) => isLiveEntry(r.e) && r.j.state in RUNNING_SORT).map((r) => asItem(r, { stale: !isLive(r.m) || !r.originLive })),
     ...state.machines.flatMap((m) => (isLive(m) ? visibleJobs(state, m).filter((j) => j.state in RUNNING_SORT).map((j) => ({ m, j })) : [])),
   ];
   return jobs.sort((a, b) => RUNNING_SORT[a.j.state] - RUNNING_SORT[b.j.state]);
@@ -335,10 +343,15 @@ function freshFailures(state, now) {
 function journalAttention(state, now) {
   const nameOf = nameOfIn(state);
   const rows = [];
-  for (const r of runsOf(state)) {
-    if (isLiveEntry(r.e) && r.e.dispatcherGone) rows.push(runRow('attention', state, r, now));
+  // an entry whose dispatcher machine does not answer is grey in the lists; what its file says (a wait, a gone dispatcher) is old news
+  const heard = runsOf(state).filter((r) => r.originLive);
+  for (const r of heard) {
+    if (!isLiveEntry(r.e) || !r.e.dispatcherGone) continue;
+    const row = runRow('attention', state, r, now);
+    // the right column then says the machine is not answering: the reason this row is here goes in the second line
+    rows.push(row.state === 'stale' ? { ...row, sub: ['dispatcher gone', row.sub].filter(Boolean).join(' · ') } : row);
   }
-  for (const r of runsOf(state)) {
+  for (const r of heard) {
     const wait = longWait(r.e, nameOf, now);
     if (!wait) continue;
     const row = runRow('attention', state, r, now, `waiting ${coarse(wait.waitedSec)}: ${wait.text}`);

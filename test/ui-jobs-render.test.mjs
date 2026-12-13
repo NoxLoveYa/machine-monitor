@@ -112,7 +112,7 @@ test('the Job split row is in the list with the split in a line; it opens the Jo
   const row = p.row('jobs');
   assert.ok(row, 'a Job split row under Overview');
   assert.equal(row.querySelector('.t').textContent, 'Job split');
-  assert.equal(p.sub(row), 'last 100 · Mini 46 · Builder 44 · Main 5 (4 fallback)');
+  assert.equal(p.sub(row), 'last 100 finished + 3 live · Mini 46 · Builder 44 · Main 5 (4 fallback, 1 -Local) · 3 ran nowhere · 1 waiting · 4 gates');
   row.click();
   assert.equal(p.title(), 'Job split');
   assert.equal(p.hash(), '#sel=jobs');
@@ -121,6 +121,15 @@ test('the Job split row is in the list with the split in a line; it opens the Jo
   assert.deepEqual(cards.map((c) => c.querySelector('.nm').textContent), ['Mini', 'Builder', 'Main']);
   assert.equal(cards[0].querySelector('.jn').textContent, '46 jobs · 41m 12s busy');
   assert.match(cards[0].querySelector('.jleg').textContent, /compile \d+m/, 'the legend names the classes in words');
+  const dots = cards[0].querySelectorAll('.jleg .jdot');
+  assert.equal(dots.length, cards[0].querySelectorAll('.jbar i').length, 'a dot before each class name, in the colour of its layer');
+  assert.deepEqual(dots.map((d) => d.dataset.c).sort(), cards[0].querySelectorAll('.jbar i').map((s) => s.dataset.c).sort());
+  assert.ok(dots.every((d) => d.attrs['aria-hidden'] === 'true'), 'the dot is decoration: the name and the time beside it say it');
+  // what is in no machine's count: said under the cards, in words
+  const splitNote = p.pane().querySelector('.jsplit').parent.querySelector('.jnote'); // the note under the cards (the first .jnote of the pane is the skipped-files note)
+  assert.match(splitNote.textContent, /^3 jobs ran nowhere \(infra\) · 4 gates\. Busy time is/);
+  assert.match(splitNote.textContent, /The figures are the whole window; the filters narrow the queue and the history\.$/);
+  assert.equal(p.pane().querySelector('.jbody').attrs.role, 'rowgroup');
   assert.equal(cards[2].querySelector('.jfig').textContent, '4 fallback · 1 -Local · 0 failed · 0 infra');
   // the bar repeats the numbers: layers scaled to where each class ends (Builder, the busiest machine, is the full length)
   const ends = (card) => card.querySelectorAll('.jbar i').map((s) => Number(s.style.getPropertyValue('--p')));
@@ -131,7 +140,9 @@ test('the Job split row is in the list with the split in a line; it opens the Jo
   // by class: "ran there 30 of 39"
   const byClass = Object.fromEntries(p.pane().querySelectorAll('.jbody .jrow').map((r) => [r.querySelector('[role="cell"]').textContent, r.querySelectorAll('[role="cell"]').map((c) => c.textContent)]));
   assert.deepEqual(Object.keys(byClass), ['compile', 'heavy-test', 'portable-test', 'bash-test', 'gate']);
-  assert.deepEqual(byClass.compile, ['compile', 'Mini', '30 of 39', 'Builder 7 · Main 2', '2', '3', '20s']);
+  assert.deepEqual(byClass.compile, ['compile', 'Mini', '30 of 39 · 1 never ran', 'Builder 7 · Main 2', '2', '3', '20s']);
+  assert.equal(byClass['heavy-test'][2], '28 of 31 · 2 never ran');
+  assert.equal(byClass.gate[2], '4 of 4', 'nothing to say when everything ran');
   assert.deepEqual(byClass.gate, ['gate', 'Builder', '4 of 4', 'none', '0', '1', '3s']);
   // the queue (the waiting entry, with its reasons) and the history (the 100 finished and the 2 running ones)
   const [queue, history] = p.lists();
@@ -208,7 +219,7 @@ test('the filters come back from the address on load, and a link to the pane fro
   const o = await boot({ hash: '#sel=overview' });
   const overview = o.els.detail.querySelector('.jline');
   assert.equal(overview.hidden, false);
-  assert.match(overview.textContent, /^Job split: last 100 · Mini 46 · Builder 44 · Main 5 \(4 fallback\)\. Open the job split$/);
+  assert.equal(overview.textContent, 'Job split: last 100 finished + 3 live · Mini 46 · Builder 44 · Main 5 (4 fallback, 1 -Local) · 3 ran nowhere · 1 waiting · 4 gates. Open the job split');
   overview.querySelector('.link').click();
   assert.equal(o.title(), 'Job split');
   assert.equal(o.hash(), '#sel=jobs');

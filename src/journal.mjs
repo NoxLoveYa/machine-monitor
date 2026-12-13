@@ -160,8 +160,10 @@ function hasToken(text, needle) {
 }
 const answers = (m) => m.status === 'online' || m.status === 'degraded';
 const liveAttempt = (e) => e.attempts.findLast((a) => a.outcome === 'running' && a.ended === undefined);
-// The newest attempt names the machine the job ran on (or runs on); a job with no attempt (queued, a group) has none yet.
-const lastMachine = (e) => e.attempts.at(-1)?.machine ?? null;
+// The machine a job runs on, or ran on. A live job is on the machine of its running attempt: between two attempts (the first was
+// dropped, the next is not placed yet) it is on none. A finished job ran on the machine of its newest attempt; one with no attempt
+// (queued, a group) has none. The page's machineOf (public/journal-model.js) is the same rule.
+const lastMachine = (e) => (liveEntry(e) ? liveAttempt(e)?.machine : e.attempts.at(-1)?.machine) ?? null;
 
 // The worktree label of a journal entry's `worktree` text, through the project's own pattern (`app-wt-docs` -> `docs`), so a journal
 // row groups with the `processes` rows of the same worktree. The folder text is tested the way a path component is: after a separator.

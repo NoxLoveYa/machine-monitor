@@ -628,8 +628,10 @@ html[data-hidden] *, html[data-hidden] *::before, html[data-hidden] *::after { a
 .jm .jn { color: var(--text-2); font-size: var(--fs-2); }
 .jbar { position: relative; height: 8px; margin: 10px 0 8px; border-radius: 99px; overflow: hidden; background: rgba(255, 255, 255, .08); }
 .jbar > i { position: absolute; inset: 0; background: var(--c, var(--gray)); transform-origin: 0 50%; transform: scaleX(var(--p, 0)); transition: transform .6s var(--ease-out); } /* layers scaled to where each class ends, the longest at the bottom */
-.jbar > i[data-c="1"] { --c: var(--blue); } .jbar > i[data-c="2"] { --c: var(--green); } .jbar > i[data-c="3"] { --c: var(--violet); }
-.jbar > i[data-c="4"] { --c: var(--cyan); } .jbar > i[data-c="5"] { --c: var(--amber); } .jbar > i[data-c="6"] { --c: var(--gray); }
+.jbar > i[data-c="1"], .jdot[data-c="1"] { --c: var(--blue); } .jbar > i[data-c="2"], .jdot[data-c="2"] { --c: var(--green); } .jbar > i[data-c="3"], .jdot[data-c="3"] { --c: var(--violet); }
+.jbar > i[data-c="4"], .jdot[data-c="4"] { --c: var(--cyan); } .jbar > i[data-c="5"], .jdot[data-c="5"] { --c: var(--amber); } .jbar > i[data-c="6"], .jdot[data-c="6"] { --c: var(--gray); }
+.jdot { display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; background: var(--c, var(--gray)); } /* the legend's dot: the bar's colour of that class, the name beside it says the same */
+.jdot[hidden] { display: none; }
 .jleg { margin: 0; color: var(--text-2); font-size: var(--fs-2); line-height: var(--lh-2); overflow-wrap: anywhere; }
 .jfig { margin: 6px 0 0; color: var(--text-3); font-size: var(--fs-1); line-height: var(--lh-1); overflow-wrap: anywhere; }
 .jnote { margin: 10px 0 0; font-size: var(--fs-1); line-height: var(--lh-1); }
@@ -696,7 +698,7 @@ html[data-hidden] *, html[data-hidden] *::before, html[data-hidden] *::after { a
   .log .ts, .log .lv { color: GrayText; }
   .tile, .mcard, .jcard, .log, .code, .cmdline, .messages li, .banner { border: 1px solid CanvasText; }
   .jm, .jsel, .jq, .bd { border: 1px solid CanvasText; }
-  .jbar, .jbar > i, .sb { forced-color-adjust: none; border: 1px solid CanvasText; }
+  .jbar, .jbar > i, .jdot, .sb { forced-color-adjust: none; border: 1px solid CanvasText; }
   .sb[aria-pressed="true"] { outline: 2px solid Highlight; }
   .jrow { border-bottom: 1px solid GrayText; }
 }

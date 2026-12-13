@@ -204,6 +204,43 @@ test('buildIndex: every item has an icon and a right-hand word; a job of an offl
   assert.equal(stale.tone, 'gray');
 });
 
+// the jobs of the job journal (docs/job-journal.md) in the palette
+const run = (id, over = {}) => ({
+  key: `main/job-journal/${id}`, id, kind: 'test', label: `cargo test ${id}`, class: 'win-run', project: 'app', worktree: '', state: 'done', outcome: 'ok', exit: 0,
+  times: { requested: T - 600_000, started: T - 540_000, ended: T - 420_000 }, attempts: [{ n: 1, machine: 'laptop', started: T - 540_000, ended: T - 420_000, outcome: 'ok', runId: `run-${id}`, link: [] }],
+  placement: { kind: 'fastest', machine: 'laptop', reason: 'fastest free', skipped: [] }, updated: T - 420_000, originMachine: 'desktop', ranOn: 'laptop', links: [], folded: [], dispatcherGone: false, ...over,
+});
+const journalState = (entries, desktop = {}) => normalizeState({
+  generatedAt: T,
+  machines: [machine('desktop', 'Desktop', [], desktop), machine('laptop', 'Laptop', [])],
+  journal: { entries, sources: [{ machine: 'desktop', name: 'job-journal', ok: true, entries: entries.length, live: 0, skipped: {} }] },
+});
+
+test('buildIndex: ">" finds the job split, and "!" finds a journal job by its run id', () => {
+  const index = buildIndex(journalState([run('a1', { attempts: [{ n: 1, machine: 'laptop', started: T - 540_000, ended: T - 420_000, outcome: 'ok', runId: 'run-x7q9', link: [] }] }), run('b2')]), T);
+  const actions = search(index, '>job split');
+  assert.equal(actions[0].item.title, 'Show the job split');
+  assert.ok(actions.every((r) => r.item.type === 'action'));
+  const found = search(index, '!run-x7q9').map((r) => r.item.id);
+  assert.deepEqual(found, ['run:main/job-journal/a1'], 'the run id of an attempt finds its job, and no other');
+  assert.equal(buildIndex(normalizeState({ generatedAt: T, machines: [machine('desktop', 'Desktop', [])] }), T).some((i) => i.id === 'action:jobs'), false, 'no journal, no action');
+});
+
+test('buildIndex: a journal job says where it is: the machine, "waiting" (live, none yet), or "no machine" (finished, ran nowhere); a dispatcher that does not answer reads "last seen"', () => {
+  const index = buildIndex(journalState([
+    run('w1', { state: 'waiting', outcome: null, exit: null, attempts: [], ranOn: null, wait: { since: T - 60_000, position: 1, of: 1, machines: [] }, times: { requested: T - 60_000 }, updated: T - 1000 }),
+    run('n1', { state: 'failed', outcome: 'infra', exit: null, attempts: [], ranOn: null }),
+    run('ok', {}),
+  ]), T);
+  const sub = (id) => index.find((i) => i.id === `run:main/job-journal/${id}`).sub;
+  assert.match(sub('w1'), /^waiting · win-run/);
+  assert.match(sub('n1'), /^no machine · win-run/);
+  assert.match(sub('ok'), /^Laptop · win-run/);
+  const silent = buildIndex(journalState([run('r1', { state: 'running', outcome: null, exit: null, attempts: [{ n: 1, machine: 'laptop', started: T - 60_000, outcome: 'running', link: [] }], times: { requested: T - 70_000, started: T - 60_000 } })], { status: 'offline', updatedAt: T - 120_000 }), T);
+  const r1 = silent.find((i) => i.id === 'run:main/job-journal/r1');
+  assert.deepEqual([r1.right, r1.tone], ['last seen', 'gray']);
+});
+
 test('buildIndex: a running job with a total shows its percentage on the right', () => {
   const s = normalizeState({ generatedAt: T, machines: [machine('m', 'M', [job('p', { progress: { done: 45, total: 100 } })])] });
   assert.equal(buildIndex(s, T).find((i) => i.id === 'job:m/p').right, '45%');

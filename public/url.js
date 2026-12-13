@@ -42,6 +42,10 @@ const MACHINE_ID = /^[a-z0-9][a-z0-9_-]{0,31}$/; // the rule of config.mjs for a
 // "run:<origin machine id>/<entry id>" is a job of the job journal, "jobs" the Jobs pane.
 const SELECTION = /^(?:(?:job|run|machine|project|label|notice):[^\u0000-\u001f\u007f]{1,200}|unassigned|overview|jobs)$/;
 const FREE_TEXT = /^[^\u0000-\u001f\u007f]{1,80}$/;
+const FREE_TEXT_SHORT = /^[^\u0000-\u001f\u007f]{1,40}$/;
+// The Jobs pane's machine filter is a scheduler-side key as well as a machine id (a scheduler name the collector's `machines` option
+// does not map shows up as it is), so it takes any short text; readHash's `m` stays a machine id.
+const JOBS_ALLOWED = { m: (v) => FREE_TEXT_SHORT.test(v), c: (v) => FREE_TEXT.test(v), p: (v) => FREE_TEXT.test(v), o: (v) => OUTCOME_FILTERS.includes(v), q: (v) => FREE_TEXT.test(v) };
 const ALLOWED = { view: (v) => VIEWS.includes(v), f: (v) => FILTERS.includes(v), m: (v) => MACHINE_ID.test(v), sel: (v) => SELECTION.test(v), c: (v) => FREE_TEXT.test(v), p: (v) => FREE_TEXT.test(v), o: (v) => OUTCOME_FILTERS.includes(v), q: (v) => FREE_TEXT.test(v) };
 
 // The page settings in an address fragment: { view, f, m, sel } with '' for the ones not set, repeated, malformed or unknown. The
@@ -76,7 +80,7 @@ export function readJobsFilter(hash) {
     seen.add(name);
     try {
       const value = decodeURIComponent(part.slice(i + 1));
-      if (ALLOWED[name](value)) out[name] = value;
+      if (JOBS_ALLOWED[name](value)) out[name] = value;
     } catch {
       /* a malformed value in the address is ignored */
     }

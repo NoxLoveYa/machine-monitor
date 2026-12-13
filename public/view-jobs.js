@@ -7,7 +7,7 @@
 import { h, setAttr, setData, setHidden, setText, setVar, syncList } from './dom.js';
 import { duration } from './format.js';
 import { block, headIcon } from './detail-parts.js';
-import { facetsOf, filterActive, filterEntries, hasSource, isGroup, isLiveEntry, NO_FILTER, OUTCOME_FILTERS, sourceNotes, splitSentence, statsOf, waitWords, windowOf } from './journal-model.js';
+import { facetsOf, filterActive, filterEntries, hasSource, isGroup, isLiveEntry, NO_FILTER, nowhereWords, OUTCOME_FILTERS, sourceNotes, splitSentence, statsOf, waitWords, windowOf } from './journal-model.js';
 import { nameOfIn, runRow } from './list-model.js';
 import { createRow, updateRow } from './list-row.js';
 import { runsOf } from './model.js';
@@ -96,7 +96,7 @@ export function mountJobs(host) {
 
   // by class
   const tableHead = h('div', { class: 'jrow jhead', role: 'row' }, ...COLUMNS.map((c) => h('div', { role: 'columnheader', text: c })));
-  const tableBody = h('div', { class: 'jbody' });
+  const tableBody = h('div', { class: 'jbody', role: 'rowgroup' });
   const table = h('div', { class: 'jt', role: 'table', 'aria-label': 'Jobs by class' }, tableHead, tableBody);
   const classBlock = block('By class', table);
 
@@ -155,12 +155,32 @@ export function mountJobs(host) {
             setData(seg, 'c', (classOrder.indexOf(s.c) % CHART_COLOURS) + 1);
           },
         );
-        setText(p.legend, classes.map(([c, ms]) => `${c} ${duration(ms / 1000)}`).join(' · ') || 'no finished attempt yet');
+        // the legend: a dot in the bar's colour before each class name; the words and the time are the information, the dot repeats it
+        const legend = classes.length ? classes.map(([c, ms], i) => ({ c, text: `${c} ${duration(ms / 1000)}${i < classes.length - 1 ? ' · ' : ''}`, n: (classOrder.indexOf(c) % CHART_COLOURS) + 1 })) : [{ c: '', text: 'no finished attempt yet', n: 0 }];
+        syncList(
+          p.legend,
+          legend,
+          (x) => x.c || '*',
+          () => {
+            const dot = h('i', { class: 'jdot', 'aria-hidden': 'true' });
+            const text = h('span');
+            const item = h('span', { class: 'jli' }, dot, text);
+            item.parts = { dot, text };
+            return item;
+          },
+          (item, x) => {
+            setHidden(item.parts.dot, x.n === 0);
+            if (x.n) setData(item.parts.dot, 'c', x.n);
+            setText(item.parts.text, x.text);
+          },
+        );
         const infra = m.infraMs ? `${duration(m.infraMs / 1000)} lost to infra` : '';
         setText(p.figures, [`${m.fallbacks} fallback`, `${m.owner} -Local`, `${m.failures} failed`, `${m.infra} infra`, infra].filter(Boolean).join(' · '));
       },
     );
-    setText(splitNote, machines.length ? 'Busy time is the sum of the attempts that ended, infra attempts included. Bars compare the machines.' : 'No job has run on a machine yet.');
+    // what is in no machine's count comes first ("3 jobs ran nowhere (infra) · 4 gates"), then how to read the figures
+    const outside = nowhereWords(stats);
+    setText(splitNote, [outside ? `${outside}.` : '', machines.length ? 'Busy time is the sum of the attempts that ended, infra attempts included. Bars compare the machines.' : 'No job has run on a machine yet.', 'The figures are the whole window; the filters narrow the queue and the history.'].filter(Boolean).join(' '));
   }
 
   function updateClasses(stats, nameOf) {
@@ -178,7 +198,7 @@ export function mountJobs(host) {
       },
       (row, { name, c }) => {
         const elsewhere = Object.entries(c.elsewhere).sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).map(([k, n]) => `${nameOf(k)} ${n}`).join(' · ');
-        const values = [name, c.preferred ? nameOf(c.preferred) : '—', `${c.ranThere} of ${c.total}`, elsewhere || 'none', String(c.fallbacks), String(c.failures), c.medianWaitMs === null ? '—' : duration(c.medianWaitMs / 1000) || '0s'];
+        const values = [name, c.preferred ? nameOf(c.preferred) : '—', `${c.ranThere} of ${c.total}${c.nowhere ? ` · ${c.nowhere} never ran` : ''}`, elsewhere || 'none', String(c.fallbacks), String(c.failures), c.medianWaitMs === null ? '—' : duration(c.medianWaitMs / 1000) || '0s'];
         values.forEach((v, i) => setText(row.parts.cells[i], v));
         setData(row.parts.cells[2], 'weak', c.ranThere < c.total ? '' : null); // less than all of them ran on the preferred machine: the line to look at
       },
@@ -196,7 +216,7 @@ export function mountJobs(host) {
 
     setHidden(howto.el, source);
     for (const part of [filters, splitBlock.el, queueBlock.el, historyBlock.el]) setHidden(part, !source);
-    setText(crumbs, source ? `${splitSentence(stats, nameOf)} · ${plural(win.live.length, 'job')} live` : 'Where each job ran, and why.');
+    setText(crumbs, source ? splitSentence(stats, nameOf) : 'Where each job ran, and why.');
     setText(pill, source ? plural(win.finished.length, 'finished job') : 'no journal');
     const notes = sourceNotes(state.journal.sources, state.machines);
     setText(sourceNote, notes.join(' '));
@@ -232,7 +252,8 @@ export function mountJobs(host) {
     setText(queueBlock.heading, queueRows.length ? `Queue · ${queueRows.length}` : 'Queue');
     syncList(historyList, historyRows, (r) => r.key, create, refresh);
     const total = win.all.length;
-    setText(historyBlock.heading, filterActive(f) ? `History · ${historyRows.length + queueRows.length} of ${total}` : `History · ${historyRows.length}`);
+    const inHistory = win.all.filter((e) => !(isLiveEntry(e) && e.state !== 'running')).length; // what the queue does not hold
+    setText(historyBlock.heading, filterActive(f) ? `History · ${historyRows.length} of ${inHistory}` : `History · ${historyRows.length}`);
     setHidden(emptyBox, historyRows.length > 0);
     setText(noMatch, total === 0 ? 'No jobs recorded yet.' : filterActive(f) ? `No job matches ${describe(f, nameOf)}.` : 'No finished job yet.');
     setHidden(clear, !filterActive(f) || total === 0);
