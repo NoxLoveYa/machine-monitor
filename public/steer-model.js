@@ -90,7 +90,7 @@ const answers = (m) => !m.paused && (m.status === 'online' || m.status === 'degr
 // has it been idle with a job waiting that it could have taken, how many wait now and what the scheduler says about it, and the time the
 // window lost that way. A job "could be taken" by a machine that has run its class in the window, is its class's preferred one, or is named
 // in its wait. The machine that dispatched the entry (`originMachine`, the "desktop") does not become one of those by running a class once
-// (-Local, a fallback): it takes a job only past the wait limit (desktopWaitMs), or when the wait names it.
+// (-Local, a fallback): it takes a job only past the wait limit (desktopWaitMs), unless the wait names no machine but it.
 // One sweep over the sorted change points of each machine: O(P log P) for P runs and waits.
 // -> [{ id, capacity, usedThreads, freeThreads, running, idle, idleWaitingMs, waitingNow, classes, reasons: [{ why, kind, n }], lostMs }]
 export function idleCapacity(entries, machines, now, keep = KEEP) {
@@ -124,7 +124,10 @@ export function idleCapacity(entries, machines, now, keep = KEEP) {
     const mine = [];
     for (const w of waits) {
       const named = w.e.wait?.machines?.some((x) => x.machine === key);
-      const dispatching = key === w.e.originMachine && !named; // the machine that dispatched the job is a candidate once the limit has passed
+      // the machine that dispatched the job is a candidate once the limit has passed, unless the wait names no other machine
+      // (-Local, -Machine desktop, a desktop-only class): the producer lists every capable machine, the desktop among them
+      const onlyOrigin = w.e.wait?.machines?.length > 0 && w.e.wait.machines.every((x) => x.machine === w.e.originMachine);
+      const dispatching = key === w.e.originMachine && !onlyOrigin;
       if (!named && !dispatching && !capable.get(w.cls)?.has(key)) continue;
       const from = dispatching ? Math.max(w.from, w.past) : w.from;
       if (w.to > from) mine.push({ ...w, from });

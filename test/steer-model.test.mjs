@@ -108,6 +108,9 @@ test('a wait over ten minutes alerts for any reason, and says which: held, full,
   const none = longWait(waiting({ times: { requested: NOW - 12 * MIN }, wait: null }), nameOf, NOW);
   assert.equal(none.text, 'no reason in the journal');
   assert.equal(longWait(waiting({ times: { requested: NOW - 61 * MIN }, wait: { since: NOW - 61 * MIN, machines: [{ machine: 'laptop', why: 'exclusive job running' }] } }), nameOf, NOW).overDesktopLimit, true, 'past an hour the desktop should take it');
+  const at = (min) => longWait(waiting({ times: { requested: NOW - min * MIN }, wait: { since: NOW - min * MIN, machines: [{ machine: 'laptop', why: 'exclusive job running' }] } }), nameOf, NOW).overDesktopLimit;
+  assert.equal(at(60), false, 'at exactly 60:00 the desktop is not yet told to take it');
+  assert.equal(at(60 + 1 / 60), true, 'at 60:01 it is');
   assert.equal(longWait(running(), nameOf, NOW), null, 'a running job does not wait');
   assert.deepEqual(['unreachable', 'exclusive job', 'held for a gate', 'cpu 85 %', 'busy flag', 'whatever'].map(reasonKind), ['unreachable', 'exclusive', 'held', 'full', 'full', 'other']);
   assert.deepEqual(waitReasons(waiting({ wait: { machines: [{ machine: 'mac', why: 'x', downSince: NOW - 20 * MIN }] } }), nameOf).kinds, ['unreachable']);
@@ -190,7 +193,7 @@ test('the daily view: the first machine with a history, a day in a line', () => 
 const stateWith = (entries, machines, extra = {}) => normalizeState({ generatedAt: NOW, config: { version: 2 }, projects: [], machines, journal: { entries, sources: [] }, ...extra });
 const online = (id, over = {}) => machine(id, { updatedAt: NOW - 1000, intervalMs: 3000, ...over });
 
-test('R1: the dispatching machine is no machine for a class after one -Local run: it counts only past the wait limit, or when the wait names it', () => {
+test('R1: the dispatching machine is no machine for a class after one -Local run: it counts only past the wait limit, or when the wait names no other machine', () => {
   const local = entry({ id: 'l1', placement: { kind: 'owner', machine: 'desk', skipped: [] }, times: { requested: NOW - 120 * MIN, started: NOW - 120 * MIN, ended: NOW - 100 * MIN }, attempts: [{ n: 1, machine: 'desk', started: NOW - 120 * MIN, ended: NOW - 100 * MIN, outcome: 'ok', link: [] }] });
   const busy = running({ id: 'r1', placement: { kind: 'fastest', machine: 'laptop', need: { exclusive: true }, skipped: [] }, times: { requested: NOW - 30 * MIN, started: NOW - 30 * MIN }, attempts: [{ n: 1, machine: 'laptop', started: NOW - 30 * MIN, outcome: 'running', link: [] }] });
   const wait = (min, machines = [{ machine: 'laptop', why: 'exclusive job running' }]) => waiting({ id: 'w1', class: 'win-run', times: { requested: NOW - min * MIN }, wait: { since: NOW - min * MIN, machines } });
@@ -199,7 +202,10 @@ test('R1: the dispatching machine is no machine for a class after one -Local run
   assert.deepEqual(signals(wait(61)), ['desk'], 'past the limit the desktop is the machine with room');
   const [desk] = idleCapacity([local, busy, wait(75)], [machine('desk')], NOW);
   assert.equal(desk.idleWaitingMs, 15 * MIN, 'it counts from the limit, not from the start of the wait');
-  assert.deepEqual(signals(wait(15, [{ machine: 'laptop', why: 'exclusive job running' }, { machine: 'desk', why: 'asked to wait' }])), ['desk'], 'a wait that names the desktop counts at once');
+  const listed = [{ machine: 'desk', why: '' }, { machine: 'laptop', why: 'exclusive job running' }]; // the producer lists every capable machine
+  assert.deepEqual(signals(wait(15, listed)), [], 'a wait that lists the desktop among others is still under the desktop rule');
+  assert.deepEqual(signals(wait(61, listed)), ['desk'], 'the same wait past the limit flags the desktop');
+  assert.deepEqual(signals(wait(15, [{ machine: 'desk', why: 'asked to wait' }])), ['desk'], 'a wait that names only the desktop (-Local, -Machine desktop, a desktop-only class) counts at once');
 });
 
 test('R2: a waiting entry whose dispatcher is gone is no wait: no alert, no idle signal, no pending wait, no load; its running attempts stay', () => {

@@ -203,12 +203,27 @@ test('Poller.stop() ends the persistent session of every machine, and the loops 
 
 // --- the loop's own bound: a section that hangs after the reader is gone
 
+// The processes of a process group, as [pid, args]: the session's own group (it is started detached, so its pid is the group's).
+const groupMembers = (pgid) =>
+  execFileSync('ps', ['-A', '-o', 'pid=,pgid=,args='], { encoding: 'utf8' })
+    .split('\n')
+    .map((l) => l.trim().match(/^(\d+)\s+(\d+)\s+(.*)$/))
+    .filter((m) => m && Number(m[2]) === pgid)
+    .map((m) => [Number(m[1]), m[3]]);
+
+// Polls until `done()` holds or `ms` have passed (an event to wait on, not a fixed sleep).
+const pollUntil = async (done, ms) => {
+  const end = Date.now() + ms;
+  while (!done() && Date.now() < end) await new Promise((r) => setTimeout(r, 25));
+  return done();
+};
+
 test('R6: a POSIX session whose reader is gone ends by itself when the frame watchdog fires, though a section hangs', { skip: isWindows && 'POSIX only' }, async () => {
   const nonce = newNonce();
   const timeoutMs = 1000; // the watchdog of a frame: 1 s + 2 s
   const watchdog = 3;
   const script = streamScript('linux', [{ id: 'a.0', script: 'if [ "$i" -ge 1 ]; then sleep 30; fi; echo A', every: [1] }], 1000, nonce, timeoutMs);
-  assert.match(script, new RegExp(`while :; do\\n\\( sleep ${watchdog}; kill -KILL 0 \\) >/dev/null 2>&1 & w=\\$!\\n`), 'a watchdog at the top of every frame');
+  assert.match(script, new RegExp(`while :; do\\n\\( sleep ${watchdog} & s=\\$!; trap 'kill \\$s 2>/dev/null; exit 0' TERM; wait \\$s; kill -KILL 0 \\) >/dev/null 2>&1 & w=\\$!\\n`), 'a watchdog at the top of every frame');
   assert.match(script, /\nkill \$w 2>\/dev\/null\nprintf '%s\\n' '@@mm:\w+:frame@@' \|\| exit 0\n/, 'cancelled before the frame marker');
   const child = spawn('/bin/sh', ['-c', script], { stdio: ['ignore', 'pipe', 'ignore'], detached: true });
   try {
@@ -226,6 +241,8 @@ test('R6: a POSIX session whose reader is gone ends by itself when the frame wat
     const late = new Promise((resolve) => setTimeout(() => resolve(Infinity), (watchdog + 10) * 1000));
     const took = await Promise.race([gone, late]);
     assert.ok(took <= (watchdog + 1) * 1000, `the loop ended ${took} ms after the reader closed (the watchdog is ${watchdog} s)`);
+    // before the cleanup below: the watchdog took the whole group with it, no child (the hung section's sleep, a watchdog's) is left
+    assert.ok(await pollUntil(() => groupMembers(child.pid).length === 0, 2000), `left in the session's group: ${JSON.stringify(groupMembers(child.pid))}`);
   } finally {
     try {
       process.kill(-child.pid, 'SIGKILL'); // our own process group, by pid
@@ -251,6 +268,30 @@ test('the frame watchdog is cancelled when its frame is done: the session outliv
   await five; // 4 s of frames: past the 3 s of one watchdog
   ctl.abort();
   assert.equal((await done).error, 'aborted', 'the session ended by the abort, not by a watchdog');
+});
+
+test('the frame watchdog leaves no sleep behind: after healthy frames the session holds only its own pause between frames', { skip: isWindows && 'POSIX only' }, async () => {
+  const nonce = newNonce();
+  const timeoutMs = 20000; // the watchdog's sleep is 22 s: a left-over one outlives the test
+  const script = streamScript('linux', [{ id: 'a.0', script: 'echo A', every: [1] }], 1000, nonce, timeoutMs);
+  const child = spawn('/bin/sh', ['-c', script], { stdio: ['ignore', 'pipe', 'ignore'], detached: true });
+  try {
+    let buffer = '';
+    await new Promise((resolve) => {
+      child.stdout.on('data', (d) => {
+        buffer += d;
+        if (splitFrames(buffer, nonce).frames.length >= 4) resolve();
+      });
+    });
+    const watchdogs = () => groupMembers(child.pid).filter(([, args]) => /^sleep 22\b/.test(args));
+    assert.ok(await pollUntil(() => watchdogs().length === 0, 2000), `a watchdog's sleep is left after 4 frames: ${JSON.stringify(groupMembers(child.pid))}`);
+  } finally {
+    try {
+      process.kill(-child.pid, 'SIGKILL'); // our own process group, by pid
+    } catch {
+      /* already gone */
+    }
+  }
 });
 
 test('splitFrames: the marker counts only as a whole line, as in splitSections', () => {

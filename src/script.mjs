@@ -133,7 +133,7 @@ export function streamScript(os, sections, intervalMs, nonce, timeoutMs = 8000) 
     }
     parts.push(`'${frameMarker(nonce)}'`, `[Console]::Out.Flush()`, `$i++`, `Start-Sleep -Seconds ${seconds}`, `}`);
   } else {
-    parts.push(`i=0`, `while :; do`, `( sleep ${watchdogSeconds(timeoutMs)}; kill -KILL 0 ) >/dev/null 2>&1 & w=$!`);
+    parts.push(`i=0`, `while :; do`, `( sleep ${watchdogSeconds(timeoutMs)} & s=$!; trap 'kill $s 2>/dev/null; exit 0' TERM; wait $s; kill -KILL 0 ) >/dev/null 2>&1 & w=$!`);
     for (const s of sections) {
       parts.push(`if ${due(s, (k) => `[ $((i % ${k})) -eq 0 ]`)}; then`, `printf '%s\\n' '${marker(nonce, 'begin', s.id)}'`, `(`, minify(s.script), `) 2>/dev/null`, `printf '%s\\n' '${marker(nonce, 'end', s.id)}'`, `fi`);
     }

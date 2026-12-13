@@ -32,7 +32,8 @@ The main signal. For each machine that answers (`health.cpu.cores` is its thread
   thread count that is a guess.
 - **could take the job** = the machine ran that class in the window, is the class's `preferred` machine, or is named in the
   job's `wait.machines`. The machine that dispatched the job (`originMachine`, the desktop) does not become one by running the class once
-  (`-Local`, a fallback): it counts only from the moment the job has waited past the desktop limit (an hour), or when the wait names it.
+  (`-Local`, a fallback): it counts only from the moment the job has waited past the desktop limit (an hour), even when the wait lists it among other machines (the queue lists every capable one); it counts at once only when
+  the wait names no machine but itself (`-Local`, `-Machine desktop`, a desktop-only class).
   An attempt left `running` in a finished entry holds no machine.
 - **idle for 39m** = how long the machine has been idle with such a job waiting, without a break. The first 30 s of every wait are
   the dispatch itself and do not count.

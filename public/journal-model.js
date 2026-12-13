@@ -330,7 +330,7 @@ export function longWait(e, nameOf, now) {
   const since = waitSince(e);
   if (since === undefined || now - since < WAIT_ALERT_MS) return null;
   const why = waitReasons(e, nameOf);
-  return { waitedSec: (now - since) / 1000, text: why.text || 'no reason in the journal', kinds: why.kinds, overDesktopLimit: now - since >= desktopWaitMs() };
+  return { waitedSec: (now - since) / 1000, text: why.text || 'no reason in the journal', kinds: why.kinds, overDesktopLimit: now - since > desktopWaitMs() };
 }
 
 // "laptop wait ~35 min" from the optional `placement.waitEstimateMin` (the producer's estimate when it chose the machine), else ''.
