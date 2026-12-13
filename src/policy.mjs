@@ -71,7 +71,7 @@ const reasonOf = (groups) => {
   return text.length > MAX_REASON ? `${text.slice(0, MAX_REASON - 1)}…` : text || undefined;
 };
 
-// Sets `job.policy` on the jobs the policy flags and always removes the internal `policyText`, `pids` and `ancestorPids`. Changes `jobs` in place.
+// Sets `job.policy` on the jobs the policy flags and always removes the internal `policyText`, `pids`, `ancestorPids` and `startedAt`. Changes `jobs` in place.
 export function applyPolicy(jobs, policy) {
   // Jobs of one poll share parents (a build and its test runner under one launcher): each command line is matched once per pattern.
   const allowed = new Map(); // text -> does an allow pattern match it
@@ -92,6 +92,7 @@ export function applyPolicy(jobs, policy) {
     delete j.policyText;
     delete j.pids;
     delete j.ancestorPids;
+    delete j.startedAt;
     delete j.policy;
     if (!policy || !policy.kinds.has(String(j.kind).toLowerCase()) || !POLICY_STATES.has(j.state)) continue;
     if (texts.some(isAllowed)) continue;

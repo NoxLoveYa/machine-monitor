@@ -245,10 +245,11 @@ test('buildIndex: a machine counts its running jobs as the fleet strip does: a r
   const entry = run('r1', { state: 'running', outcome: null, exit: null, attempts: [{ n: 1, machine: 'laptop', started: T - 60_000, outcome: 'running', link: [] }], times: { requested: T - 70_000, started: T - 60_000 } });
   const s = normalizeState({
     generatedAt: T,
-    machines: [machine('desktop', 'Desktop', []), machine('laptop', 'Laptop', [job('stray'), job('linked', { journalId: entry.key }), job('by-tree', { journalId: entry.key, linkedBy: 'worktree' })])],
+    machines: [machine('desktop', 'Desktop', []), machine('laptop', 'Laptop', [job('stray'), job('linked', { journalId: entry.key }), job('by-tree', { inWorktreeOf: entry.key })])],
     journal: { entries: [entry], sources: [{ machine: 'desktop', name: 'job-journal', ok: true, entries: 1, live: 1, skipped: {} }] },
   });
-  assert.equal(buildIndex(s, T).find((i) => i.id === 'machine:laptop').sub, 'online · 2 running', 'the stray and the entry');
+  assert.equal(buildIndex(s, T).find((i) => i.id === 'machine:laptop').sub, 'online · 2 running', 'the stray and the entry; the row of the entry\'s worktree is listed, not counted');
+  assert.ok(buildIndex(s, T).some((i) => i.id === 'job:laptop/by-tree'), 'it is still in the palette');
 });
 
 test('buildIndex: a running job with a total shows its percentage on the right', () => {

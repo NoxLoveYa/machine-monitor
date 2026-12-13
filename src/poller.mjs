@@ -44,7 +44,7 @@ export class Poller {
     this.started = false;
     this.samples = createSamples(); // the last 5 minutes of every machine's loads, for GET /api/history
     this.machines = machines.map((m) => this.makeState(m));
-    this.lastPatches = new Map(); // machine id -> (job id -> { journalId?, foldedInto? }): the links of the last snapshot in which the machine answered
+    this.lastPatches = new Map(); // machine id -> (job id -> { journalId?, foldedInto?, inWorktreeOf? }): the links of the last snapshot in which the machine answered
   }
 
   makeState(m) {
@@ -258,17 +258,16 @@ export class Poller {
     return { generatedAt: now, windowS: WINDOW_MS / 1000, machines: this.samples.export(now) };
   }
 
-  // (`linkedBy`: 'worktree' on a row the worktree rule linked; it is kept with the row's journalId.)
   // The links of the rows of a machine that does not answer: its rows are the last poll's, so what the join found then (the entry a row
-  // is linked to or folded into) stays, as long as the row is still in the machine's last view and the entry in the journal. Without
-  // it the row would come back beside the entry the moment the machine stops answering.
+  // is linked to or folded into, or whose worktree it runs in) stays, as long as the row is still in the machine's last view and the
+  // entry in the journal. Without it the row would come back beside the entry the moment the machine stops answering.
   remembered(m, join) {
     const id = m.cfg.id;
     if (m.status === 'online' || m.status === 'degraded') {
       const now = new Map();
       for (const j of m.view.jobs) {
-        const { journalId, foldedInto, linkedBy } = join.patches.get(id)?.get(j.id) || {};
-        if (journalId || foldedInto) now.set(j.id, { ...(journalId ? { journalId } : {}), ...(foldedInto ? { foldedInto } : {}), ...(journalId && linkedBy ? { linkedBy } : {}) });
+        const { journalId, foldedInto, inWorktreeOf } = join.patches.get(id)?.get(j.id) || {};
+        if (journalId || foldedInto || inWorktreeOf) now.set(j.id, { ...(journalId ? { journalId } : {}), ...(foldedInto ? { foldedInto } : {}), ...(inWorktreeOf ? { inWorktreeOf } : {}) });
       }
       this.lastPatches.set(id, now);
       return now;
@@ -278,8 +277,8 @@ export class Poller {
     const jobs = new Set(m.view.jobs.map((j) => j.id));
     for (const [jobId, p] of this.lastPatches.get(id) || []) {
       if (!jobs.has(jobId)) continue;
-      const left = Object.fromEntries(Object.entries(p).filter(([k, key]) => k !== 'linkedBy' && keys.has(key)));
-      if (Object.keys(left).length) kept.set(jobId, { ...left, ...(left.journalId && p.linkedBy ? { linkedBy: p.linkedBy } : {}) });
+      const left = Object.fromEntries(Object.entries(p).filter(([, key]) => keys.has(key)));
+      if (Object.keys(left).length) kept.set(jobId, left);
     }
     this.lastPatches.set(id, kept);
     return kept;

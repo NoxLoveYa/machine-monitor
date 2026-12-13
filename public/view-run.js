@@ -56,10 +56,14 @@ export function mountRun(host) {
   const log = block('Log', logBody);
   const liveBlock = block('Live', liveNote, tilesEl, log.el);
 
+  // the processes that run in this job's worktree without being its own process (annotated, not linked): apart from the live numbers above
+  const relatedBody = h('div', { class: 'items' });
+  const relatedBlock = block('Related processes', h('p', { class: 'muted', text: 'Running in this job\'s worktree. They are not counted as jobs and are not part of the numbers above.' }), relatedBody);
+
   const facts = h('dl', { class: 'kv' });
   const factsBlock = block('Details', facts);
 
-  const el = h('div', { class: 'dv' }, h('div', { class: 'd-head' }, head.el, h('div', { class: 'hx' }, title, crumbs), pill), note.el, whyBlock.el, childrenBlock.el, timelineBlock.el, liveBlock.el, factsBlock.el);
+  const el = h('div', { class: 'dv' }, h('div', { class: 'd-head' }, head.el, h('div', { class: 'hx' }, title, crumbs), pill), note.el, whyBlock.el, childrenBlock.el, timelineBlock.el, liveBlock.el, relatedBlock.el, factsBlock.el);
   let last = null;
   const redraw = () => last && update(last.data, last.ctx);
   moreBtn.addEventListener('click', () => {
@@ -162,6 +166,11 @@ export function mountRun(host) {
       const young = attempt && Number.isFinite(attempt.started) && now - attempt.started < STARTING_SEC * 1000;
       setText(liveNote, young ? `Starting on ${onName}: no process seen there yet.` : `No process seen on ${onName || 'the machine'} yet. A command that no process rule of that machine matches shows no live numbers.`);
     }
+
+    // related: process rows annotated as running in this job's worktree, apart from the linked ones whose numbers are the job's
+    const related = (e.related ?? []).map((f) => ({ f, m: state.machines.find((x) => x.id === f.machine) })).map(({ f, m }) => ({ m, j: m?.jobs.find((x) => x.id === f.jobId) })).filter(({ j }) => j);
+    setHidden(relatedBlock.el, related.length === 0);
+    syncItems(relatedBody, related.map(({ m, j }) => ({ label: j.label || j.id, value: j.state || '', sub: [m.name || m.id, j.summary].filter(Boolean).join(' · ') })));
 
     // the facts the header does not say
     const attempt = e.attempts.at(-1);

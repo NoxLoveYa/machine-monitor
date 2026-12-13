@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { agoShort } from '../public/format.js';
-import { finishedAge, isStale, jobSince, jobState, lastSeen, mood, normalizeState, progressOf } from '../public/model.js';
+import { finishedAge, fleetOf, groupJobs, isStale, jobSince, jobState, lastSeen, mood, normalizeState, progressOf } from '../public/model.js';
 import { attentionRows, buildList, fleetLede, fleetText, groupFailures, groupJobRows, groupSel, machineJobRows, overviewJobRows, resolveSelection, stepRow, VIEW_SECTION } from '../public/list-model.js';
 import { hashWith, readHash, selFromHash } from '../public/url.js';
 
@@ -103,6 +103,32 @@ test('buildList: the counters', () => {
   assert.equal(counts.total, 4);
   assert.deepEqual(counts.trouble, { name: 'Beta', status: 'offline', reason: 'ssh: timed out', sel: 'machine:b' });
   assert.deepEqual(counts.targets, { running: 'job:a/run1', queued: 'job:a/wait', failed: 'job:a/bad', fleet: 'machine:b' });
+});
+
+test('an annotated row (running in the worktree of a journal job) stays in every list, keeps its warning, and is not counted as a job', () => {
+  const entry = {
+    key: 'a/job-journal/e1', id: 'e1', kind: 'test', label: 'cargo test -p core', class: 'win-run', project: 'app', projectId: 'app', worktree: 'main', state: 'running', outcome: null,
+    times: { requested: T - 70_000, started: T - 60_000 }, attempts: [{ n: 1, machine: 'a', started: T - 60_000, outcome: 'running', link: [] }],
+    placement: { kind: 'fastest', machine: 'a', reason: 'fastest free', skipped: [] }, updated: T - 1000, originMachine: 'b', ranOn: 'a', ranOnStatus: 'online',
+    links: [], related: [{ machine: 'a', jobId: 'tree' }], folded: [], dispatcherGone: false,
+  };
+  const s = normalizeState({
+    generatedAt: T,
+    config: { version: 2, generation: 1 },
+    projects: [{ id: 'app', name: 'App', machines: ['a'] }],
+    machines: [machine('a', 'Alpha', [job('tree', 'running', inProject({ inWorktreeOf: entry.key, policy: { state: 'warn' } })), job('own', 'running', inProject())]), machine('b', 'Beta', [])],
+    journal: { entries: [entry], sources: [{ machine: 'b', name: 'job-journal', ok: true, entries: 1, live: 1, skipped: {} }] },
+  });
+  const list = buildList(s, T);
+  assert.deepEqual(sels(list, 'running').sort(), ['job:a/own', 'job:a/tree', 'run:a/job-journal/e1'], 'listed: the row, the stray and the job');
+  assert.equal(list.counts.running, 2, 'counted: the stray and the job; the annotated row is the job\'s');
+  assert.equal(list.running.length, 2);
+  assert.ok(sels(list, 'attention').includes('notice:policy'), 'its warning is a warning');
+  assert.equal(list.counts.policy, 1);
+  assert.match(list.rows.find((r) => r.sel === 'job:a/tree').sub, /in the worktree of: cargo test -p core/, 'the row says whose worktree it runs in');
+  assert.equal(fleetOf(s, T).find((f) => f.id === 'a').running, 2, 'the fleet tile counts the same');
+  assert.equal(overviewJobRows(s, T).length, 2);
+  assert.ok(groupJobs(s).find((g) => g.projectId === 'app').rows.some((r) => r.job.id === 'tree'), 'it is in the Projects list');
 });
 
 test('resolveSelection: jobs, machines, groups and notices; what is gone gives null', () => {

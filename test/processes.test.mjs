@@ -86,11 +86,18 @@ test('a job knows its ancestors: nearest first, at most 16', () => {
   assert.deepEqual(deep.ancestorPids.slice(0, 2), [1028, 1027]);
 });
 
-function jobsFrom(text, os, options = {}) {
+function jobsFrom(text, os, options = {}, now) {
   const memory = {};
   const shared = { [PROCS_ID]: addCpu(parseProcs(text, os), memory, 1_000_000) };
-  return processes.parse('', options, { os, shared }).jobs;
+  return processes.parse('', options, { os, shared, now }).jobs;
 }
+
+test('a job carries when its process started, by the clock of the parse (internal: the policy removes it)', () => {
+  const jobs = jobsFrom(WINDOWS, 'windows', {}, 1_800_000_000_000);
+  const cargo = jobs.find((j) => j.id === 'proc-200');
+  assert.equal(cargo.startedAt, 1_800_000_000_000 - cargo.elapsedSec * 1000);
+  assert.equal(Number.isFinite(jobsFrom(WINDOWS, 'windows').find((j) => j.id === 'proc-200').startedAt), false, 'no clock, no start');
+});
 
 test('a cargo tree is one job: kind from the rule, project from the path, children counted without conhost, via the script', () => {
   const jobs = jobsFrom(WINDOWS, 'windows', { projectPatterns: [{ match: 'demo(?:-wt-(?<wt>[\\w-]+))?', label: '{wt|main}' }] });

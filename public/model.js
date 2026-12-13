@@ -59,6 +59,7 @@ function cleanJournal(j) {
       wait: obj(e.wait) ? { ...e.wait, machines: objects(e.wait.machines) } : null,
       attempts: objects(e.attempts).map((a) => ({ ...a, link: arr(a.link).map(String) })),
       links: objects(e.links),
+      related: objects(e.related),
       folded: objects(e.folded),
       origin: obj(e.origin) || {},
       owner: obj(e.owner) || {},
@@ -74,6 +75,11 @@ export const isMerged = (j) => Boolean(j.journalId || j.foldedInto);
 // The process rows of a machine that the lists show: not the ones that are a journal entry's. (The server keeps the links of a machine
 // that stops answering, so its rows stay merged.)
 export const visibleJobs = (state, m) => m.jobs.filter((j) => !isMerged(j));
+
+// A process row the server only annotated (inWorktreeOf: the entry whose worktree it runs in) is neither merged nor hidden: it is a
+// row of every list with its own verdict. It is not counted as a job of its own (the totals count the entry, once).
+export const isAnnotated = (j) => Boolean(j.inWorktreeOf);
+export const countedJobs = (state, m) => visibleJobs(state, m).filter((j) => !isAnnotated(j));
 
 // What an entry reads as in the job states of the page: running, queued (waiting), done, failed (infra and the time limit too), stopped.
 function jobStateOfEntry(e, wantedGate = false) {
@@ -223,6 +229,7 @@ export function fleetOf(state, now) {
     const qWaiting = items.filter((i) => i.state !== 'running' && i.state !== 'unknown').length;
     const queue = [qRunning ? `${qRunning} running` : '', qWaiting ? `${qWaiting} waiting` : ''].filter(Boolean).join(' · ');
     const jobs = visibleJobs(state, m);
+    const counted = jobs.filter((j) => !isAnnotated(j));
     const runs = runsOn(state, m.id);
     return {
       id: m.id,
@@ -237,7 +244,7 @@ export function fleetOf(state, now) {
       mem: hl.mem?.total ? (hl.mem.used / hl.mem.total) * 100 : null,
       gpu: gpuSummary(hl),
       reason: m.error || (noData.length ? `no data: ${noData.join(', ')}` : ''),
-      running: jobs.filter((j) => j.state === 'running' || j.state === 'degraded').length + runs.filter((r) => r.e.state === 'running').length,
+      running: counted.filter((j) => j.state === 'running' || j.state === 'degraded').length + runs.filter((r) => r.e.state === 'running').length,
       failed: jobs.filter((j) => j.state === 'failed' && finishedAge(m, j, now, extra) < TILE_FAILED_SEC).length + runFailures(state, now, TILE_FAILED_SEC).filter((r) => r.e.ranOn === m.id).length,
       policy: m.jobs.filter((j) => policyOf(m, j) === 'warn').length,
       queue: queue ? `queue ${queue}` : '',

@@ -254,8 +254,9 @@ entry (its run id, or the entry's id, is in the command line) takes its verdict 
 `owner` reads as a fallback, with the entry's reason; any other placement (`fastest`, `only`, `pinned`, `direct`, `fixed`) gives no
 verdict, because the scheduler put the job there on purpose. A row that no entry claims is judged as above, so a `cargo test` that
 somebody started by hand still warns. The change is made when `/api/state` is served; the patterns are not touched. A row that
-only runs in the worktree of a running job (no run id, no dispatcher: a program the job launched) is shown as that job's, but it keeps
-a `warn` of its own: it says where the row ran, not that the scheduler placed it.
+only runs in the worktree of a running job (no run id, no dispatcher: a program the job launched) is not taken over: it stays a row
+with its own verdict (a `warn` stays a `warn`), marked "in the worktree of: <job>" with a link to the job, and it is not counted as a
+second running job.
 
 Limits of the match:
 

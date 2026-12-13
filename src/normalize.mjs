@@ -99,6 +99,8 @@ function job(j, machine) {
     pids: list(j.pids, 64, (p) => (Number.isInteger(p) && p >= 0 ? p : undefined)),
     // Internal, too: the root's ancestors (nearest first, at most 16): a row whose parent chain holds a dispatcher belongs to it.
     ancestorPids: list(j.ancestorPids, 16, (p) => (Number.isInteger(p) && p >= 1 ? p : undefined)), // a pid is 1 or more, as in src/journal.mjs
+    // Internal, too: when the row's process started, in the monitor's clock (ms), worked out when its snapshot was parsed (removed with policyText).
+    startedAt: num(j.startedAt),
     ...extras(j),
   };
 }

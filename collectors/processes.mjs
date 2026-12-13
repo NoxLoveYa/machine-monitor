@@ -279,6 +279,7 @@ export function parse(stdout, options, ctx) {
       policyText: commandChain(tree, p),
       pids: all.map((q) => q.pid).slice(0, 64), // internal, like policyText: the journal join folds a dispatcher into its job by them
       ancestorPids: tree.ancestors(p, 16).map((a) => a.pid), // and ties a row to the entry of a dispatcher that wrote no `--journal` of its own
+      startedAt: ctx.now - p.elapsedSec * 1000, // internal: when the process started, by the clock of this parse (NaN without an elapsed time: normalize drops it)
     };
     const base = processFacts(p, members, ctx.now);
     const facts = cargoFacts(p, members);

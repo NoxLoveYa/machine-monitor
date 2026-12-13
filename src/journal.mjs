@@ -159,8 +159,9 @@ export function normalizeJournal(j) {
 
 const chainOf = new WeakMap();
 
-// Before the policy: [{ texts, pids, ancestors }], one per job in the same order.
-export const chainFacts = (jobs) => jobs.map((j) => ({ texts: j.policyText || [], pids: j.pids || [], ancestors: j.ancestorPids || [] }));
+// Before the policy: [{ texts, pids, ancestors, startedAt }], one per job in the same order. `startedAt`: the monitor's clock (ms) at
+// which the row's process started, worked out when its snapshot was parsed (a collector that cannot tell leaves it out). Never served.
+export const chainFacts = (jobs) => jobs.map((j) => ({ texts: j.policyText || [], pids: j.pids || [], ancestors: j.ancestorPids || [], startedAt: Number.isFinite(j.startedAt) ? j.startedAt : undefined }));
 // After the policy and any copying of the jobs: ties each job object to its facts.
 export function keepChains(jobs, facts) {
   jobs.forEach((j, i) => chainOf.set(j, facts[i]));
@@ -221,7 +222,7 @@ function worktreeLabel(states, projectId, worktree) {
 }
 
 // states: the poller's machine states ({ cfg, status, collectors, view.jobs, journals }). Returns
-//   { entries, sources, patches }  patches: Map(machine id -> Map(job id -> { journalId?, foldedInto?, linkedBy?, policy? })), applied by the poller's snapshot.
+//   { entries, sources, patches }  patches: Map(machine id -> Map(job id -> { journalId?, foldedInto?, inWorktreeOf?, policy? })), applied by the poller's snapshot.
 // `policy: null` in a patch removes the job's verdict.
 export function joinJournal(states) {
   const byId = new Map(states.map((m) => [m.cfg.id, m]));
@@ -272,13 +273,17 @@ const nameRank = (matchers, worktree) => (matchers.some((m) => m.exact.test(work
 
 // 4. a program a job starts through a launcher has neither the run id nor the dispatcher in its chain, but it runs in the job's own
 // checkout: the machine checks each worktree out as `<worktree>-<hash>`. A row left unlinked by the rules above, of the entry's
-// project, on a machine other than the one that dispatched the entry (there the rules above own the chain), where the entry's
-// live attempt runs, whose worktree is the entry's (`^<worktree>(-<8 hex>)?$`, whole text, ignoring case except on Linux) and which
-// started no earlier than the attempt (15 s of slack) is that entry's row. A row without a start time links nothing. Of several
-// running entries that fit, the one named exactly wins over one named with a hash, then the newest attempt: the last job started
-// there is the likeliest parent of a process that is running now. Unlike the run id links, a row's own `warn` stays: the entry's
-// verdict only replaces a fallback. `served`: [{ out, raw }], the entries of serve() with the worktree text as the file has it
-// (`out.worktree` is the project's label of it, like the rows'); `out` is changed in place. Either text may name the row's worktree.
+// project, on a machine other than the one that dispatched the entry or the one its file names as its origin (there the rules
+// above own the chain), where the entry's live attempt runs, whose worktree is the entry's (`^<worktree>(-<8 hex>)?$`, whole
+// text, ignoring case except on Linux) and which started no earlier than the attempt (15 s of slack), by the start time its
+// collector worked out when it parsed the snapshot, is annotated: `inWorktreeOf: <entry key>`. A row without a start time is not.
+// Of several running entries that fit, the one named exactly wins over one named with a hash, then the newest attempt: the last
+// job started there is the likeliest parent of a process that is running now.
+// An annotation only says where the row runs; a wrong guess must cost no visibility. So the row is neither linked nor folded: it
+// stays a row of every list with its own verdict, it is not counted as a job (the page leaves it out of the totals), and it is not
+// in the entry's `links`, so the entry's live numbers stay its own process's. The entry lists it under `related`.
+// `served`: [{ out, raw }], the entries of serve() with the worktree text as the file has it (`out.worktree` is the project's label
+// of it, like the rows'); `out` is changed in place. Either text may name the row's worktree.
 function linkByWorktree(served, ctx) {
   const { byId, patch } = ctx;
   const running = [];
@@ -287,7 +292,7 @@ function linkByWorktree(served, ctx) {
     const attempt = liveAttempt(out);
     const target = attempt && byId.get(attempt.machine);
     const names = [...new Set([out.worktree, raw].filter(Boolean))];
-    if (!target || !answers(target) || target.cfg.id === out.originMachine || !names.length || !Number.isFinite(attempt.started)) continue;
+    if (!target || !answers(target) || target.cfg.id === out.originMachine || target.cfg.id === out.origin?.machine || !names.length || !Number.isFinite(attempt.started)) continue;
     running.push({ out, target, started: attempt.started, matchers: worktreeMatchers(names, target.cfg.os !== 'linux') });
   }
   for (const target of new Set(running.map((r) => r.target))) {
@@ -295,27 +300,21 @@ function linkByWorktree(served, ctx) {
     for (const job of target.view.jobs) {
       const key = `${target.cfg.id}/${job.id}`;
       const facts = chainOf.get(job);
-      if (!facts || !job.worktree || (job.state !== 'running' && job.state !== 'degraded')) continue;
+      if (!facts || !job.worktree || !job.projectId || !Number.isFinite(facts.startedAt) || (job.state !== 'running' && job.state !== 'degraded')) continue;
       if (ctx.linked.has(key) || ctx.folded.has(key) || facts.pids.some((p) => ctx.dispatchers.has(`${target.cfg.id}/${p}`))) continue;
-      const rowStart = target.updatedAt - job.elapsedSec * 1000; // in the monitor's clock
-      if (!Number.isFinite(rowStart)) continue;
       let best = null;
       let bestRank = 0;
       for (const r of mine) {
         const rank = nameRank(r.matchers, job.worktree);
-        if (!rank || !job.projectId || r.out.projectId !== job.projectId || rowStart < r.started - START_SLACK_MS) continue;
+        if (!rank || r.out.projectId !== job.projectId || facts.startedAt < r.started - START_SLACK_MS) continue;
         if (rank > bestRank || (rank === bestRank && r.started > best.started)) {
           best = r;
           bestRank = rank;
         }
       }
       if (!best) continue;
-      ctx.linked.add(key);
-      const p = patch(target.cfg.id, job.id);
-      p.journalId = best.out.key;
-      p.linkedBy = 'worktree';
-      if (job.policy && job.policy.state !== 'warn' && !('policy' in p)) p.policy = journalVerdict(best.out);
-      best.out.links.push({ machine: target.cfg.id, jobId: job.id });
+      patch(target.cfg.id, job.id).inWorktreeOf = best.out.key;
+      best.out.related.push({ machine: target.cfg.id, jobId: job.id });
     }
   }
 }
@@ -326,7 +325,7 @@ const livePids = (e) => [e.originAlive ? e.origin.pid : undefined, e.ownerAlive 
 
 function serve(e, origin, source, ctx) {
   const { states, byId, patch } = ctx;
-  const out = { ...e, key: entryKey(origin, source, e), originMachine: origin.cfg.id, originStatus: origin.status, projectId: source.projectId, ranOn: null, ranOnStatus: null, links: [], folded: [], dispatcherGone: false };
+  const out = { ...e, key: entryKey(origin, source, e), originMachine: origin.cfg.id, originStatus: origin.status, projectId: source.projectId, ranOn: null, ranOnStatus: null, links: [], folded: [], related: [], dispatcherGone: false };
   out.worktree = worktreeLabel(states, out.projectId, e.worktree);
   const target = byId.get(lastMachine(e));
   if (target) {

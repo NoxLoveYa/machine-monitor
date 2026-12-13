@@ -14,7 +14,7 @@
 import { agoShort, coarse, jobDot, jobTone, kindTone, machineDot, OS_NAME, STATUS } from './format.js';
 import { kindIcon, machineIcon } from './icons.js';
 import { badgesOf, hasSource, isExpectedFail, isFailPassed, isFailure, isGroup, isInfra, isLiveEntry, longWait, machineOf, namer, outcomeTone, placementWords, shortOutcome, splitSentence, statsOf, waitSince, waitWords } from './journal-model.js';
-import { FAILED_FRESH_SEC, finishedAge, groupJobs, groupOfJob, groupSentence, isLive, jobSince, jobState, lastSeen, policyOf, POLICY_WARN, policyWords, progressOf, runFailures, runsOf, runsOn, sinceSec, visibleJobs } from './model.js';
+import { FAILED_FRESH_SEC, finishedAge, groupJobs, groupOfJob, groupSentence, isAnnotated, isLive, jobSince, jobState, lastSeen, policyOf, POLICY_WARN, policyWords, progressOf, runFailures, runsOf, runsOn, sinceSec, visibleJobs } from './model.js';
 import { fuzzy } from './palette.js';
 import { jobKey } from './url.js';
 
@@ -53,12 +53,14 @@ function jobRow(section, state, m, j, now) {
   const shown = jobState(m, j);
   const stale = shown === 'stale';
   const policy = stale ? '' : policyOf(m, j); // the job policy's verdict: a warning is a corner dot and words, never colour alone
+  const tree = j.inWorktreeOf ? state.journal?.entries.find((x) => x.key === j.inWorktreeOf) : undefined; // an annotated row says whose worktree it runs in
+  const inTree = tree ? `in the worktree of: ${tree.label}` : '';
   const row = {
     key: `${section}:${jobSel(m.id, j.id)}`,
     sel: jobSel(m.id, j.id),
     type: 'job',
     title: j.label || j.id,
-    sub: [where, m.name || m.id, policy ? policyWords(j) : ''].filter(Boolean).join(' · '),
+    sub: [where, m.name || m.id, policy ? policyWords(j) : '', inTree].filter(Boolean).join(' · '),
     tone: stale ? 'gray' : jobTone(j),
     // the icon is the kind of job (its tint too: build blue, test green, analysis violet); the state is the dot in its corner
     icon: kindIcon(j.kind),
@@ -75,7 +77,7 @@ function jobRow(section, state, m, j, now) {
     phase: p.label,
     accText: '',
     accTone: '',
-    search: `${j.label || ''} ${j.kind || ''} ${j.state} ${m.name || m.id} ${where}${policy ? ` ${policyWords(j)}` : ''}`,
+    search: `${j.label || ''} ${j.kind || ''} ${j.state} ${m.name || m.id} ${where}${policy ? ` ${policyWords(j)}` : ''}${inTree ? ` ${inTree}` : ''}`,
   };
   if (stale) row.accText = lastSeen(m, now);
   else if (j.state === 'running' || j.state === 'degraded') {
@@ -229,8 +231,9 @@ export function groupJobRows(state, g, now, kind = '') {
     .map((r) => row('group', r));
 }
 
-// What counts as a job running: not a gate (a group entry: its jobs are the jobs) and not one that is shown as unknown.
-const isCounted = (item) => !item.stale && !(item.run && isGroup(item.run.e));
+// What counts as a job running: not a gate (a group entry: its jobs are the jobs), not one that is shown as unknown, and not a
+// process row annotated as running in an entry's worktree (it is listed, but the entry is the job).
+const isCounted = (item) => !item.stale && !(item.run && isGroup(item.run.e)) && !isAnnotated(item.j);
 
 // The jobs running (or queued, or degraded), running first: [{ m, j }] for a process row of a machine that answers, [{ m, j, run }] for
 // a journal entry (`stale`: the machine it runs on does not answer, so it is listed as unknown and counted nowhere).

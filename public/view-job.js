@@ -147,10 +147,11 @@ export function mountJob(host) {
     else if (policyOf(m, j)) failed.set(policyWords(j, true), policyOf(m, j) === 'warn' ? 'orange' : 'gray', 'warn');
     else failed.set(j.state === 'failed' ? `Failed ${ago}${took !== null ? ` after ${duration(took)}` : ''}${j.detail ? ` · ${j.detail}` : ''}` : '', 'red', 'x');
 
-    const entry = j.journalId || j.foldedInto ? ctx.state.journal?.entries.find((x) => x.key === (j.journalId || j.foldedInto)) : undefined;
+    const entryKey = j.journalId || j.foldedInto || j.inWorktreeOf;
+    const entry = entryKey ? ctx.state.journal?.entries.find((x) => x.key === entryKey) : undefined;
     placedRow = entry ? { sel: `run:${entry.key}`, key: '' } : null;
     setHidden(placed, !entry);
-    setText(placedText, entry ? (j.linkedBy === 'worktree' ? 'Runs in the worktree of: ' : j.journalId ? 'The scheduler placed this job: ' : 'This process dispatched a job: ') : '');
+    setText(placedText, entry ? (j.journalId ? 'The scheduler placed this job: ' : j.foldedInto ? 'This process dispatched a job: ' : 'Runs in the worktree of: ') : '');
     setText(placedLink, entry ? `${entry.label} · where and why` : '');
 
     // The hero: the percentage when the collector knows a total. Without one there is no big number (the elapsed time has its own

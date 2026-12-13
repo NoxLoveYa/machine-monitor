@@ -173,6 +173,7 @@ from sleep) can make a live dispatcher read as gone: its start by the new clock 
   - `projectId` and `worktree` as above;
   - `ranOn`: the monitor machine id the job runs or ran on, or `null` (no attempt yet, a group, a machine the monitor does not know); `ranOnStatus`: that machine's state. A live entry is on the machine of its `running` attempt (none between two attempts); a finished one on the machine of its newest attempt;
   - `links: [{ machine, jobId }]`: the process rows that **are** this job (below);
+  - `related: [{ machine, jobId }]`: the process rows that only run in its worktree (below): listed with it, never its numbers;
   - `folded: [{ machine, jobId }]`: the process rows of the dispatcher that started it (below);
   - `dispatcherGone`: a live entry whose owner process is gone;
   - the entry's own fields, with every time in the monitor's clock and every machine name mapped.
@@ -185,7 +186,7 @@ The machine needs a `processes` rule for the process; a command that no rule mat
 without live numbers.
 
 A machine that stops answering keeps the links of its last answer: its rows are served as they were, still with `journalId` or
-`foldedInto`, for as long as the row is in its last view and the entry in the journal, so the page never lists the row again beside the entry.
+`foldedInto` or `inWorktreeOf`, for as long as the row is in its last view and the entry in the journal, so the page never lists the row again beside the entry.
 
 **Folding.** On the origin machine, a process row whose process set (its root and descendants) holds the pid of a live
 entry's `origin` or `owner` is that entry's dispatcher: the job has `foldedInto: <key>`, and the page shows the entry in
@@ -199,24 +200,43 @@ row owns it, whatever the order of the files; a row that is folded into a job is
 
 **Rows of the job's worktree.** A program a job starts through a launcher has neither a link string nor the dispatcher in its
 chain, but it runs in the job's checkout, and the producer checks each worktree out on a remote machine as `<worktree>-<hash>`.
-A running or degraded job row that no rule above took is linked to a live entry when all of these hold:
+A running or degraded job row that no rule above took is **annotated** with a live entry when all of these hold. A wrong guess must
+never cost visibility, so an annotation hides nothing:
 
-- the entry's newest attempt is `running` on the row's machine, which is **not** the machine that dispatched the entry (there the
-  rules above already link the dispatcher's chain, and the producer never puts two jobs of one worktree on the same remote machine);
+- the entry's newest attempt is `running` on the row's machine, which is **not** the machine that dispatched the entry, neither the
+  one that read its file (`originMachine`) nor the one its file names as its origin (`origin.machine`): there the rules above already
+  link the dispatcher's chain, and the producer never puts two jobs of one worktree on the same remote machine;
 - the row and the entry are of the same project (`projectId`);
 - the row's `worktree` is the entry's (its label or the text in the file) or the entry's plus `-` and exactly 8 lowercase hex
   digits, at least one of them a letter (a date such as `20261213` is not a hash; the rare real hash of 8 digits stays a row):
   `^<worktree>(-(?=[0-9]*[a-f])[0-9a-f]{8})?$`, the whole text. Case is ignored on Windows and macOS (their file systems are
   case-insensitive by default), not on Linux. `app-wt-audit` does not match `app-wt-audit-20261213`, `app-wt-audit-cafe12` or
   `app-wt-audit-26393d7`, and `app-wt-x2` does not match `app-wt-x2-extra-0a1b2c3d`; `app-wt-audit-0a1b2c3d` matches;
-- the process started no earlier than 15 s before the attempt did: `updatedAt` of the machine minus the row's `elapsedSec`,
-  against the attempt's `started`. An older process, such as a leftover of an earlier run, stays a row. A row with no elapsed time,
-  or an attempt with no start, links nothing.
+- the process started no earlier than 15 s before the attempt did. The row's start time is worked out by the `processes` collector
+  when it parses its snapshot (the clock of that parse minus the row's `elapsedSec`), so a row of an older snapshot is not judged
+  as younger than it is; it is internal and never served. The 15 s are slack for the two clocks and the poll, which are not
+  exact: a process 15 s older than the attempt can still be annotated. An older process, such as a leftover of an earlier run,
+  stays a plain row. A row without a start time (a collector that cannot tell), or an attempt with no start, is not annotated.
 
 When several running entries fit, the one whose worktree text equals the row's exactly wins over one that needs the hash, then
-the one whose attempt started last. Without such an entry the row stays a row. This rule runs after all the others, so it never
-takes a row a link string, a fold or a dispatcher has claimed. A linked row is served with `linkedBy: "worktree"` (it keeps it
-while its machine does not answer), and the page words it "Runs in the worktree of: …", not "The scheduler placed this job".
+the one whose attempt started last. Without such an entry the row is a plain row. This rule runs after all the others, so it never
+takes a row a link string, a fold or a dispatcher has claimed.
+
+An annotated row is served with `inWorktreeOf: <entry key>`; it is **not merged**, unlike a row of a run id link:
+
+- it stays in the Running list, its machine's card and the Projects list, with the verdict of its own [job policy](../README.md#job-policy)
+  (a `warn` stays a `warn`, and is a warning under Needs attention);
+- the page words it "in the worktree of: <job label>" with a link to the job (the pane says "Runs in the worktree of: …", not "The
+  scheduler placed this job");
+- it is **not counted** as a job of its own: the header's "N running", the Overview, the machine tile, the palette and the job
+  counts count the entry once;
+- it is not in the entry's `links`, so the job's live numbers (CPU, memory, progress, log) stay those of its own process. The
+  entry lists it in `related: [{ machine, jobId }]`, and the job's pane lists these apart from the numbers, under "Related processes";
+- a machine that stops answering keeps `inWorktreeOf` of its last answer (as it keeps `journalId`), without a verdict.
+
+**Known limit.** An old parent loop (`while(1){ host.exe }`) that restarts its child inside the attempt's window gets the child
+annotated: the child is new, its parent is not. Since an annotated row stays visible and keeps its verdict, this costs nothing but a
+wrong "in the worktree of" line.
 
 The main checkout's remote folder is `<Project>-<hash>`: it links only if the machine's project pattern names it. A pattern with
 a lookahead right after the project name (`app(?=[\\/])`) does not match `app-1a2b3c4d`, so that row has no project and stays a row;
@@ -226,8 +246,8 @@ pattern before any older, broader one, or the row is labelled by the older one.
 
 **Job policy.** A linked or folded row takes its [job policy](../README.md#job-policy) verdict from the entry: a placement of
 `fallback` or `owner` reads as a fallback with the entry's reason, and any other placement gives no verdict, because the
-scheduler placed the job on purpose. Rows that are not linked are judged as before. A row linked only by its worktree keeps a
-`warn` of its own (the worktree says where it ran, not that the scheduler placed it); a fallback of its own takes the entry's verdict.
+scheduler placed the job on purpose. Rows that are not linked are judged as before. A row annotated only by its worktree keeps its
+own verdict, `warn` or fallback (the worktree says where it runs, not that the scheduler placed it).
 
 **Decoys.** A test of a scheduler's own runner may start a harmless process on purpose, to check that the runner stops strays: a
 copy of a system program, put under `target/<run id>/leftover.exe`. The run id in its path links it to its job like any other row
