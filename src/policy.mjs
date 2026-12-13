@@ -71,7 +71,7 @@ const reasonOf = (groups) => {
   return text.length > MAX_REASON ? `${text.slice(0, MAX_REASON - 1)}…` : text || undefined;
 };
 
-// Sets `job.policy` on the jobs the policy flags and always removes the internal `policyText`. Changes `jobs` in place.
+// Sets `job.policy` on the jobs the policy flags and always removes the internal `policyText` and `pids`. Changes `jobs` in place.
 export function applyPolicy(jobs, policy) {
   // Jobs of one poll share parents (a build and its test runner under one launcher): each command line is matched once per pattern.
   const allowed = new Map(); // text -> does an allow pattern match it
@@ -90,6 +90,7 @@ export function applyPolicy(jobs, policy) {
   for (const j of jobs) {
     const texts = textsOf(j);
     delete j.policyText;
+    delete j.pids;
     delete j.policy;
     if (!policy || !policy.kinds.has(String(j.kind).toLowerCase()) || !POLICY_STATES.has(j.state)) continue;
     if (texts.some(isAllowed)) continue;
@@ -103,6 +104,16 @@ export function applyPolicy(jobs, policy) {
     }
   }
   return jobs;
+}
+
+// The verdict a journal entry gives the process row it is linked to (README, "Job policy"): the scheduler placed the job, so a row it
+// placed as a fallback (`fallback`) or on the owner's request (`owner`) reads as a fallback, with the entry's reason; any other
+// placement was on purpose and gives no verdict (null).
+export function journalVerdict(entry) {
+  const kind = entry.placement?.kind;
+  if (kind !== 'fallback' && kind !== 'owner') return null;
+  const reason = reasonOf({ reason: entry.placement.reason });
+  return reason ? { state: 'fallback', reason } : { state: 'fallback' };
 }
 
 // How many jobs of a snapshot's machine the policy flags: { warn, fallback }.

@@ -5,6 +5,7 @@ import { combine, newNonce, splitSections } from './script.mjs';
 import { PROCS_ID, procsScript, parseProcs, addCpu } from './procs.mjs';
 import { normalizeResult, mergeResults } from './normalize.mjs';
 import { applyPolicy, compilePolicy } from './policy.mjs';
+import { chainFacts, keepChains, joinJournal } from './journal.mjs';
 import { run as defaultRun } from './runner.mjs';
 import { createSamples, WINDOW_MS } from './history.mjs';
 
@@ -12,6 +13,18 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // A job without its policy verdict (the verdict of a machine that does not answer is the last poll's, not a fact).
 const withoutPolicy = ({ policy, ...job }) => job;
+
+// A job with what the journal join found (src/journal.mjs): the entry it is linked to or folded into, and the entry's verdict.
+function withPatch(job, patch) {
+  if (!patch) return job;
+  const { policy, ...rest } = patch;
+  const out = { ...job, ...rest };
+  if ('policy' in patch) {
+    if (policy) out.policy = policy;
+    else delete out.policy;
+  }
+  return out;
+}
 
 // JSON with sorted keys: equal machines give equal text however their keys were ordered.
 function stableJson(v) {
@@ -49,6 +62,7 @@ export class Poller {
       // `key` is the section id: the same collector may appear twice on a machine (two flag files), so the id alone is not unique.
       collectors: m.collectors.map((c, i) => ({ ...c, key: `${c.id}.${i}`, mod: this.registry.get(c.id).mod, lastRun: 0, result: null, memory: {} })),
       view: { health: {}, jobs: [], queues: [], notes: [] },
+      journals: [], // what the entry's job-journal collectors read (src/journal.mjs); served by journal(), not as part of the machine
     };
   }
 
@@ -85,6 +99,7 @@ export class Poller {
       if (old) {
         fresh.memory = old.memory;
         fresh.view = old.view;
+        fresh.journals = old.journals;
         fresh.updatedAt = old.updatedAt;
         // An entry keeps its memory (cargo and step estimates) when name, collector and options are all equal.
         const spare = [...old.collectors];
@@ -179,9 +194,11 @@ export class Poller {
       try {
         const r = await c.mod.parse(s ? s.text : '', c.options, { os, machine: m.cfg.id, memory: c.memory, shared, now: finished });
         const data = normalizeResult(r, m.cfg.id);
+        const chains = data.jobs ? chainFacts(data.jobs) : null; // before the policy removes the command lines and process ids
         if (data.jobs) applyPolicy(data.jobs, m.policy);
         // An entry bound to a project gives its jobs that project; a projectId the collector set is never overwritten.
         if (c.project && data.jobs) data.jobs = data.jobs.map((j) => (j.projectId ? j : { ...j, projectId: c.project }));
+        if (chains) keepChains(data.jobs, chains);
         c.result = { data };
       } catch (err) {
         c.result = { error: String(err.message || err).slice(0, 160) };
@@ -195,6 +212,7 @@ export class Poller {
       else if (c.result?.data) parts.push(c.result.data);
     }
     m.view = mergeResults(parts);
+    m.journals = this.readJournals(m);
     m.status = partial ? 'degraded' : 'online';
     m.error = partial;
     m.updatedAt = finished;
@@ -202,6 +220,26 @@ export class Poller {
     // record the last health again as new. A machine removed while its poll was parsing leaves no sample behind.
     const measured = due.some((c) => !broken.has(c.key) && c.result?.data?.health);
     if (measured && !m.stopped && !this.stopped) this.samples.record(m.cfg.id, finished, m.view.health);
+  }
+
+  // The journals of a machine's collectors, one per `job-journal` entry (or any collector that returns `journal`), with the entry's
+  // name and project. An entry whose poll failed is listed with its error and no entries.
+  readJournals(m) {
+    const out = [];
+    for (const c of m.collectors) {
+      const base = { name: c.name ?? c.id, projectId: c.project };
+      const data = c.result?.data?.journal;
+      if (data) out.push({ ...base, ...data, ok: true });
+      else if (c.id === 'job-journal' && c.result?.error) out.push({ ...base, origin: m.cfg.id, entries: [], skipped: { unknownSchema: 0, bad: 0, big: 0 }, ok: false, error: c.result.error });
+    }
+    return out;
+  }
+
+  // What GET /api/state serves as `journal`: { entries, sources } (docs/job-journal.md). Entries are joined with the process rows of
+  // the machines that answer; the rows themselves are marked by snapshot().
+  journal() {
+    const { entries, sources } = joinJournal(this.machines);
+    return { entries, sources };
   }
 
   // What GET /api/history serves: { generatedAt, machines: { id: [[t, cpu, mem, gpu], …] } } for the last 5 minutes.
@@ -212,6 +250,7 @@ export class Poller {
 
   snapshot() {
     const t = this.now();
+    const { patches } = joinJournal(this.machines);
     return this.machines.map((m) => ({
       id: m.cfg.id,
       name: m.cfg.name,
@@ -226,7 +265,7 @@ export class Poller {
       intervalMs: m.cfg.intervalMs,
       collectorErrors: m.collectorErrors,
       ...m.view,
-      jobs: m.status === 'online' || m.status === 'degraded' ? m.view.jobs : m.view.jobs.map(withoutPolicy),
+      jobs: m.status === 'online' || m.status === 'degraded' ? m.view.jobs.map((j) => withPatch(j, patches.get(m.cfg.id)?.get(j.id))) : m.view.jobs.map(withoutPolicy),
     }));
   }
 }

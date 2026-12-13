@@ -277,6 +277,7 @@ export function parse(stdout, options, ctx) {
       rssBytes: all.reduce((s, q) => s + q.rssBytes, 0),
       children: children.length,
       policyText: commandChain(tree, p),
+      pids: all.map((q) => q.pid).slice(0, 64), // internal, like policyText: the journal join folds a dispatcher into its job by them
     };
     const base = processFacts(p, members, ctx.now);
     const facts = cargoFacts(p, members);

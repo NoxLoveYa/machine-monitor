@@ -1,0 +1,225 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { loadCollectors } from '../src/collectors.mjs';
+import { validateConfig } from '../src/config.mjs';
+import { Poller } from '../src/poller.mjs';
+import { reportCheck } from '../src/cli.mjs';
+import { journalVerdict } from '../src/policy.mjs';
+import { live, finished, line, listing, NOW } from './support/journal-fixtures.mjs';
+
+const { registry } = await loadCollectors();
+
+const row = (...f) => f.join('\t');
+const ID = {
+  job: '20261213140211123-4242-a3f',
+  gate: '20261213140200000-4200-aaa',
+  fallback: '20261213140300000-6100-b2c',
+  fixed: '20261213140400000-7100-c3d',
+  recycled: '20261213140500000-8000-d4e',
+};
+const RUN_ID = '20261213-140251-77ab';
+
+// main: a gate (4200) running a job dispatcher (4242) that runs ssh; a cargo nobody journaled (5000); two desktop runs (hidden-run.js
+// with a journal id in its command line, 6000 and 7000); a dispatcher whose pid was recycled (8000). All rows are Windows rows:
+// pid, ppid, name, cpu s, rss, elapsed s, exe, command line.
+const MAIN_PROCS = [
+  row(4200, 1, 'pwsh.exe', '1.00', 1000, 150, 'C:\\x\\pwsh.exe', 'pwsh -File C:\\x\\gate.ps1'),
+  row(4242, 4200, 'pwsh.exe', '1.00', 1000, 120, 'C:\\x\\pwsh.exe', 'pwsh -File C:\\x\\job.ps1 -Class win-run cargo test'),
+  row(4300, 4242, 'ssh.exe', '0.10', 1000, 100, 'C:\\x\\ssh.exe', 'ssh builder run'),
+  row(5000, 1, 'cargo.exe', '5.00', 1000, 40, 'C:\\x\\cargo.exe', 'cargo test --workspace'),
+  row(6000, 1, 'node.exe', '1.00', 1000, 50, 'C:\\x\\node.exe', `node C:\\x\\hidden-run.js --journal ${ID.fallback} --local "builder unreachable" cargo build`),
+  row(6001, 6000, 'cargo.exe', '5.00', 1000, 49, 'C:\\x\\cargo.exe', 'cargo build'),
+  row(7000, 1, 'node.exe', '1.00', 1000, 45, 'C:\\x\\node.exe', `node C:\\x\\hidden-run.js --journal ${ID.fixed} cargo check`),
+  row(7001, 7000, 'cargo.exe', '5.00', 1000, 44, 'C:\\x\\cargo.exe', 'cargo check'),
+  row(8000, 1, 'pwsh.exe', '1.00', 1000, 30, 'C:\\x\\pwsh.exe', 'pwsh -File C:\\x\\job.ps1 -Class portable cargo test'),
+].join('\n');
+
+// builder: a runner started by a scheduled task (an -Interactive run), whose command line holds the run id.
+const BUILDER_PROCS = [
+  row(10, 1, 'svchost.exe', '9.00', 1000, 3000, 'C:\\x\\svchost.exe', 'svchost.exe -k netsvcs -s Schedule'),
+  row(11, 10, 'powershell.exe', '1.00', 1000, 90, 'C:\\x\\powershell.exe', `powershell -File C:\\run\\${RUN_ID}\\runner.ps1`),
+  row(12, 11, 'cargo.exe', '5.00', 1000, 85, 'C:\\x\\cargo.exe', 'cargo test -p core'),
+  row(13, 12, 'rustc.exe', '4.00', 2000, 80, 'C:\\x\\rustc.exe', 'rustc --crate-name core'),
+].join('\n');
+
+const JOURNAL = (extra = []) => listing([
+  line(live(ID.job, { pid: 4242, startedAgo: 120_000, link: RUN_ID })),
+  line(live(ID.gate, { pid: 4200, startedAgo: 150_000, kind: 'group', class: 'gate', attempts: [], placement: { kind: 'pinned', reason: 'machines given', skipped: [] } })),
+  line(live(ID.fallback, { pid: 6100, startedAgo: 50_000, machine: 'main', link: ID.fallback, placement: { kind: 'fallback', machine: 'main', preferred: 'builder', reason: 'builder unreachable since 14:02:11', skipped: [] } })),
+  line(live(ID.fixed, { pid: 7100, startedAgo: 45_000, machine: 'main', link: ID.fixed, placement: { kind: 'fixed', machine: 'main', reason: 'desktop-only work (heavy helper)', skipped: [] } })),
+  line(live(ID.recycled, { pid: 8000, startedAgo: 3_600_000, machine: 'builder', link: 'run-nobody-runs' })),
+  line(finished('20261213130000000-4242-fff')),
+  ...extra,
+]);
+
+const MATCH = '[\\\\/]app(?:-wt-(?<wt>[\\w-]+))?(?=[\\\\/\\s"]|$)';
+const RULES = [
+  { name: '^cargo$', kind: 'build', label: 'cargo' },
+  { name: '^pwsh$', cmd: '(?:gate|job)\\.ps1', kind: 'run', label: 'dispatcher' },
+];
+
+function machines({ policy = { warnKinds: ['build', 'test'] } } = {}) {
+  const { machines: list } = validateConfig({
+    machines: [
+      {
+        id: 'main', transport: 'local', os: 'windows', jobPolicy: policy,
+        collectors: [{ id: 'processes', options: { rules: RULES, projectPatterns: [{ match: MATCH, label: '{wt|main}', projectId: 'app', worktree: '{wt|main}' }] } }, { id: 'job-journal', options: { dir: 'C:\\jobs\\journal' } }],
+      },
+      { id: 'builder', transport: 'local', os: 'windows', collectors: ['processes'] },
+    ],
+  }, registry);
+  list[0].collectors[1].project = 'app'; // what a version 2 config's `project` does
+  return list;
+}
+
+function runner(answers) {
+  return async (machine, script) => {
+    const nonce = /@@mm:(\w+):begin/.exec(script)[1];
+    let out = '';
+    for (const [, id] of script.matchAll(/@@mm:\w+:begin:([\w.-]+)@@/g)) out += `@@mm:${nonce}:begin:${id}@@\n${answers[machine.id][id.replace(/\.\d+$/, '')] ?? ''}\n@@mm:${nonce}:end:${id}@@\n`;
+    return { ok: true, stdout: out };
+  };
+}
+
+async function polled({ journal = JOURNAL(), policy } = {}) {
+  const poller = new Poller(machines({ policy }), registry, { now: () => NOW, runner: runner({ main: { _procs: MAIN_PROCS, 'job-journal': journal }, builder: { _procs: BUILDER_PROCS } }) });
+  for (const m of poller.machines) await poller.pollOnce(m);
+  const state = JSON.parse(JSON.stringify({ machines: poller.snapshot(), journal: poller.journal() })); // as /api/state serves it
+  const job = (machine, pid) => state.machines.find((m) => m.id === machine).jobs.find((j) => j.id === `proc-${pid}`);
+  const entry = (id) => state.journal.entries.find((e) => e.id === id);
+  return { poller, state, job, entry };
+}
+
+test('the poll gives one entry per file, newest first, with the machine it ran on and the project of the collector entry', async () => {
+  const { state, entry } = await polled();
+  assert.equal(state.journal.entries.length, 6);
+  assert.deepEqual(state.journal.sources, [{ machine: 'main', name: 'job-journal', ok: true, entries: 6, live: 5, skipped: { unknownSchema: 0, bad: 0, big: 0 } }]);
+  const e = entry(ID.job);
+  assert.equal(e.key, `main/${ID.job}`);
+  assert.deepEqual([e.originMachine, e.originStatus, e.ranOn, e.ranOnStatus], ['main', 'online', 'builder', 'online']);
+  assert.equal(e.projectId, 'app');
+  assert.equal(e.worktree, 'docs', 'app-wt-docs through the project pattern, as the process rows label it');
+  assert.equal(entry(ID.gate).ranOn, null, 'a group has no attempt');
+  assert.equal(entry('20261213130000000-4242-fff').state, 'done');
+});
+
+test('link: the run id in the runner\'s command line (a scheduled-task chain) ties the entry to the cargo row of the machine that ran it', async () => {
+  const { entry, job } = await polled();
+  assert.deepEqual(entry(ID.job).links, [{ machine: 'builder', jobId: 'proc-12' }]);
+  assert.equal(job('builder', 12).journalId, `main/${ID.job}`);
+  assert.equal(job('builder', 12).foldedInto, undefined);
+  assert.deepEqual(entry(ID.recycled).links, [], 'a link nobody carries links nothing');
+  // a journal id in a desktop job's command line links on the desktop too
+  assert.deepEqual(entry(ID.fallback).links, [{ machine: 'main', jobId: 'proc-6001' }]);
+});
+
+test('fold: the dispatcher rows leave into the entry whose live pid they hold; the job before the gate that holds it', async () => {
+  const { entry, job } = await polled();
+  assert.deepEqual(entry(ID.job).folded, [{ machine: 'main', jobId: 'proc-4200' }]);
+  assert.deepEqual(entry(ID.gate).folded, [{ machine: 'main', jobId: 'proc-4200' }], 'the gate holds the same row');
+  assert.equal(job('main', 4200).foldedInto, `main/${ID.job}`, 'folded into the more specific entry');
+});
+
+test('fold refuses a recycled pid and a dead dispatcher: the row stays, the entry says the dispatcher is gone', async () => {
+  const { entry, job } = await polled();
+  assert.deepEqual(entry(ID.recycled).folded, [], 'pid 8000 is there, but started 30 s ago, not an hour');
+  assert.equal(job('main', 8000).foldedInto, undefined);
+  assert.equal(entry(ID.recycled).dispatcherGone, true);
+  assert.equal(entry(ID.fallback).dispatcherGone, true, 'pid 6100 is no process');
+  assert.equal(entry(ID.job).dispatcherGone, false);
+  assert.equal(entry('20261213130000000-4242-fff').dispatcherGone, false, 'a finished entry has no dispatcher to lose');
+});
+
+test('policy: a journaled fallback reads as a fallback, an on-purpose placement has no verdict, a stray cargo still warns', async () => {
+  const { job } = await polled();
+  assert.deepEqual(job('main', 6001).policy, { state: 'fallback', reason: 'builder unreachable since 14:02:11' }, 'it was a warning before the entry spoke');
+  assert.equal(job('main', 7001).policy, undefined, 'fixed: the scheduler placed it there');
+  assert.deepEqual(job('main', 5000).policy, { state: 'warn' }, 'no entry: judged as before');
+  assert.equal(job('main', 6001).journalId, `main/${ID.fallback}`);
+  assert.equal(job('main', 7001).journalId, `main/${ID.fixed}`);
+});
+
+test('policy: without the journal the same rows warn, so the verdicts above come from the entries', async () => {
+  const { job } = await polled({ journal: listing([]) });
+  for (const pid of [5000, 6001, 7001]) assert.deepEqual(job('main', pid).policy, { state: 'warn' }, String(pid));
+  assert.equal(job('main', 6001).journalId, undefined);
+});
+
+test('journalVerdict: fallback and owner give a fallback with the reason; everything else gives none', () => {
+  const v = (kind, reason) => journalVerdict({ placement: { kind, reason } });
+  assert.deepEqual(v('fallback', 'builder unreachable'), { state: 'fallback', reason: 'builder unreachable' });
+  assert.deepEqual(v('owner', '-Local'), { state: 'fallback', reason: '-Local' });
+  assert.deepEqual(v('owner', undefined), { state: 'fallback' });
+  assert.deepEqual(v('fallback', `a${'b'.repeat(300)}`).reason.length, 120);
+  for (const kind of ['fastest', 'only', 'pinned', 'direct', 'fixed', undefined]) assert.equal(v(kind, 'x'), null, String(kind));
+  assert.equal(journalVerdict({ placement: null }), null);
+});
+
+test('the served state has neither the command lines nor the process ids', async () => {
+  const { state } = await polled();
+  const text = JSON.stringify(state.machines);
+  assert.ok(!text.includes('policyText') && !text.includes('"pids"'));
+  assert.ok(!text.includes('hidden-run.js'), 'the parents\' command lines are not served');
+});
+
+test('an offline target machine: the entry says so and links nothing; the rows of a machine that does not answer are not marked', async () => {
+  const { poller } = await polled();
+  poller.machines[1].status = 'offline';
+  const entry = poller.journal().entries.find((e) => e.id === ID.job);
+  assert.deepEqual([entry.ranOn, entry.ranOnStatus, entry.links], ['builder', 'offline', []]);
+  const builder = poller.snapshot().find((m) => m.id === 'builder');
+  assert.ok(builder.jobs.every((j) => j.journalId === undefined));
+  assert.deepEqual(entry.folded, [{ machine: 'main', jobId: 'proc-4200' }], 'the dispatcher is on the origin, which answers');
+  poller.machines[0].status = 'offline';
+  const down = poller.journal().entries.find((e) => e.id === ID.job);
+  assert.deepEqual([down.originStatus, down.folded], ['offline', []], 'nothing is folded on a machine that does not answer');
+});
+
+test('an unknown machine in an attempt is text, not a machine: nothing runs there and nothing links', async () => {
+  const lonely = line(live('20261213140600000-4242-e5f', { machine: 'mac-mini', link: 'run-on-the-mini-0001' }));
+  const { entry } = await polled({ journal: JOURNAL([lonely]) });
+  const e = entry('20261213140600000-4242-e5f');
+  assert.deepEqual([e.ranOn, e.ranOnStatus, e.links], [null, null, []]);
+  assert.equal(e.attempts[0].machine, 'mac-mini');
+});
+
+test('a collector entry that fails is a source with its error; the machine keeps its other collectors', async () => {
+  const poller = new Poller(machines(), registry, { now: () => NOW, runner: runner({ main: { _procs: MAIN_PROCS, 'job-journal': 'not the script output' }, builder: { _procs: BUILDER_PROCS } }) });
+  await poller.pollOnce(poller.machines[0]);
+  const { sources, entries } = poller.journal();
+  assert.deepEqual(entries, []);
+  assert.deepEqual(sources, [{ machine: 'main', name: 'job-journal', ok: false, error: 'unexpected output', entries: 0, live: 0, skipped: { unknownSchema: 0, bad: 0, big: 0 } }]);
+  assert.equal(poller.snapshot()[0].jobs.length, 5, 'the processes of the machine are still there');
+});
+
+test('check prints one line per journal; the policy still counts what the entries do not explain', async () => {
+  const { poller } = await polled();
+  const lines = [];
+  const code = reportCheck(poller.snapshot(), (l) => lines.push(l), poller.journal().sources);
+  assert.ok(lines.some((l) => /^ {2}main +job-journal: 6 entries, 5 live, 0 skipped$/.test(l)), lines.join('\n'));
+  assert.ok(lines.some((l) => /policy: build "cargo" should run on another machine/.test(l)), 'the stray cargo');
+  assert.equal(lines.filter((l) => /should run on another machine/.test(l)).length, 1, 'the journaled rows do not warn');
+  assert.equal(code, 1);
+  const failed = [];
+  reportCheck([], (l) => failed.push(l), [{ machine: 'main', name: 'job-journal', ok: false, error: 'no data', entries: 0, live: 0, skipped: { unknownSchema: 0, bad: 0, big: 0 } }]);
+  assert.deepEqual(failed, [`  ${'main'.padEnd(16)} job-journal: no data (no data)`]);
+});
+
+test('hot reload keeps what a machine read: a changed config does not empty the journal until the next poll', async () => {
+  const { poller } = await polled();
+  const before = poller.journal().entries.length;
+  const next = machines({ policy: { warnKinds: ['build'] } });
+  next[0].collectors[1].project = 'app';
+  poller.apply(next);
+  assert.equal(poller.journal().entries.length, before);
+});
+
+test('the demo serves a journal in the same shape', async () => {
+  const { demoState } = await import('../src/demo.mjs');
+  const { normalizeResult } = await import('../src/normalize.mjs');
+  const { journal, machines: shown } = demoState(Date.now() - 5000);
+  assert.ok(journal.entries.length >= 5);
+  const clean = normalizeResult({ journal: { origin: 'workstation', entries: journal.entries } }).journal.entries;
+  assert.equal(clean.length, journal.entries.length, 'every demo entry passes the same cleaning as a real one');
+  assert.equal(shown[0].jobs.find((j) => j.journalId).journalId, journal.entries.find((e) => e.links.length).key);
+});

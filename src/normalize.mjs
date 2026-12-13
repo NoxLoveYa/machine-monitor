@@ -3,11 +3,10 @@
 import { createHash } from 'node:crypto';
 import { compile } from './template.mjs';
 import { ID, WORKTREE_MAX } from './ids.mjs';
+import { str, num } from './clean.mjs';
+import { normalizeJournal } from './journal.mjs';
 
 const TONES = new Set(['blue', 'green', 'orange', 'red', 'gray']);
-// Control characters other than tab are dropped: a log line from a machine can hold anything.
-const str = (v, max = 200) => (v === undefined || v === null || v === '' ? undefined : String(v).replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '').slice(0, max) || undefined);
-const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
 // A project id that does not follow the id rule is dropped, not repaired.
 const projectId = (v) => (typeof v === 'string' && ID.test(v) ? v : undefined);
 
@@ -96,6 +95,8 @@ function job(j, machine) {
     children: num(j.children),
     // Internal: the command lines the job policy is matched on (src/policy.mjs removes it before the job is served).
     policyText: list(j.policyText, 17, (t) => str(t, 1600)),
+    // Internal: the process ids of the job, its root first (src/journal.mjs folds a dispatcher into its job by them; removed with policyText).
+    pids: list(j.pids, 64, (p) => (Number.isInteger(p) && p >= 0 ? p : undefined)),
     ...extras(j),
   };
 }
@@ -179,6 +180,7 @@ export function normalizeResult(r, machine = '') {
   if (r.queue && typeof r.queue === 'object') out.queue = { title: str(r.queue.title, 60) || 'Queue', items: (Array.isArray(r.queue.items) ? r.queue.items : []).slice(0, 100).map(queueItem) };
   if (Array.isArray(r.notes)) out.notes = r.notes.slice(0, 30).map(note);
   if (Array.isArray(r.annotations)) out.annotations = r.annotations.slice(0, 20).map(annotation);
+  if (r.journal && typeof r.journal === 'object') out.journal = normalizeJournal(r.journal, machine);
   return out;
 }
 

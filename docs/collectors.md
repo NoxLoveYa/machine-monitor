@@ -155,6 +155,7 @@ A job is a row in the page's list (and in the pane of its machine and of its pro
   history: [{ at: 1700000000000, text: 'started' }],           // timestamped events, at most 16 (at is epoch ms)
 
   policyText: ['cargo test', 'bash run-tests.sh'],             // optional: the command lines the machine's job policy is matched on (below)
+  pids: [4242, 4250],                                          // optional: the process ids of the job, its root first (at most 64); see "Job journal" below
 }
 ```
 
@@ -171,6 +172,8 @@ The page shows a row's state as the percent (or `running`) while it runs and as 
 - A config entry's `project` (a project id): `{ "id": "ghidra", "project": "app", … }`. The poller gives every job of that entry that has no `projectId` of its own the entry's project, with no `worktree`. This works for your own collectors too: a collector does not need to know about projects. A `projectId` the collector sets itself is never overwritten.
 
 **Annotations** let one collector add facts to the jobs another one found. `{ project, projectId?, jobMatch?, ageSec?, progress?, stats?, sections?, log?, history? }` goes to every running job whose `project` is the same and whose "label detail" text matches `jobMatch` (a pattern); a source last written long before the job started (`ageSec` more than a minute over the job's `elapsedSec`) is ignored. **With a `projectId`, a job must have the same `projectId` and the same `project` label; without one, the label alone decides** (as before). So two projects whose main checkouts are both labelled `main` no longer share step counts. The built-in `progress-log` collector uses it to put "step N of M" from a build's log on the `processes` job of the same project.
+
+**Job journal.** A collector that reads a scheduler's job files returns them under the result key `journal`: `{ origin, entries, skipped }` (at most 230 entries). The server cleans them again, joins them with the process rows of the machines and serves them as `/api/state.journal`; the built-in `job-journal` collector does this, see [job-journal.md](job-journal.md) for the entry's fields and how an entry is linked to and folded into process rows (a collector that finds jobs among processes fills `pids`, the process ids of the job with the root first, next to `policyText`; the server never serves either).
 
 Example: [`examples/collectors/load-average.mjs`](../examples/collectors/load-average.mjs) returns a job with progress, stats, a section, a log and a history.
 

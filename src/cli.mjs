@@ -99,7 +99,7 @@ async function serve(values) {
     poller.start();
     const reloader = createReloader({ file, registry, poller, config, log: console.log });
     reloader.watch({ since });
-    getState = () => ({ ...reloader.view(), machines: poller.snapshot() });
+    getState = () => ({ ...reloader.view(), machines: poller.snapshot(), journal: poller.journal() });
     getHistory = () => poller.history();
     stop = () => {
       reloader.stop();
@@ -141,12 +141,13 @@ async function check(values) {
   console.log(`collectors: ${[...registry.keys()].join(', ')}`);
   const poller = new Poller(config.machines, registry);
   await Promise.all(poller.machines.filter((m) => !m.cfg.paused).map((m) => poller.pollOnce(m)));
-  return reportCheck(poller.snapshot());
+  return reportCheck(poller.snapshot(), console.log, poller.journal().sources);
 }
 
-// Prints one line per machine, then one per job the job policy flags; the exit code is 1 when a machine is offline or degraded
-// (a poll that only partly worked) or a job warns that it should run on another machine. A job on its fallback is only listed.
-export function reportCheck(snapshot, log = console.log) {
+// Prints one line per machine, then one per job the job policy flags, then one per job journal; the exit code is 1 when a machine is
+// offline or degraded (a poll that only partly worked) or a job warns that it should run on another machine. A job on its fallback is
+// only listed.
+export function reportCheck(snapshot, log = console.log, journals = []) {
   let bad = 0;
   for (const s of snapshot) {
     const errs = Object.entries(s.collectorErrors).map(([id, e]) => `${id}: ${e}`);
@@ -160,6 +161,10 @@ export function reportCheck(snapshot, log = console.log) {
         log(`    policy: ${j.kind} "${j.label}" runs here as a fallback${j.policy.reason ? ` (${j.policy.reason})` : ''}`);
       }
     }
+  }
+  for (const j of journals) {
+    const skipped = j.skipped.unknownSchema + j.skipped.bad + j.skipped.big;
+    log(`  ${j.machine.padEnd(16)} job-journal${j.name && j.name !== 'job-journal' ? ` (${j.name})` : ''}: ${j.ok ? `${j.entries} entries, ${j.live} live, ${skipped} skipped` : `no data (${j.error})`}`);
   }
   return bad ? 1 : 0;
 }

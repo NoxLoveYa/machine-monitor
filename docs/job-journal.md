@@ -1,0 +1,174 @@
+# The job journal
+
+A scheduler that starts builds and tests on several machines can leave a **journal**: one small JSON file per job, in a
+folder. The built-in [`job-journal` collector](../README.md#built-in-collectors) reads that folder, and the server shows each
+job under the machine that ran it, with where and why the scheduler placed it. The monitor only reads the folder and stores
+nothing: the files are the history.
+
+The names below (machines `main`, `builder` and `mac-mini`, project `app`) are invented. Any scheduler can write the format.
+
+## Rules for writers
+
+1. **One file per job**, named `<id>.json`, where `id` matches `^[A-Za-z0-9._-]{1,80}$`. An id that sorts by time (a timestamp
+   first) is best: the collector reads only the newest names, the greatest in plain character order.
+2. **One writer per file.** The process that created the entry owns it and is the only one that rewrites it (after it dies,
+   another process may adopt it: see `owner`). No file is shared, so no lock is needed.
+3. **Replace the file whole and atomically**: write a temporary file in the same folder (not named `*.json`), then rename it
+   over the entry (`rename` on POSIX, `File.Replace` or `Move` with overwrite on Windows; retry for a moment when a reader holds
+   the file). A reader then sees the old version or the new one, never half of a file.
+4. **One line of compact JSON**, UTF-8 without a BOM, at most 16 KB. A bigger file is skipped.
+5. **Times are epoch milliseconds from the clock of the machine that dispatches** (the origin). Never put another machine's
+   clock into the file: the collector converts every time by the `now` it reads on the origin, so a clock that is hours off,
+   or in another time zone, still shows the right times.
+6. **Keep the newest 100 finished entries** and delete older ones when a job ends. Entries of jobs that are still live are
+   never deleted. The collector shows at most `keep` finished entries (100 by default, 200 at most) whatever the folder holds.
+7. **A journal error never fails a job.** Write the journal as a courtesy to the reader.
+
+A job that has a dispatcher that dies leaves its entry `running`. The next writer should turn entries whose `owner` is gone
+and that were not updated for a while into `stopped` (outcome `stopped`, reason "dispatcher gone"). Until then the monitor
+shows the entry as "dispatcher gone".
+
+## Example
+
+```json
+{
+  "schema": "job-journal/1",
+  "id": "20261213140211123-4242-a3f",
+  "parent": null,
+  "kind": "test",
+  "label": "cargo test -p core state::",
+  "command": "cargo test -p core state:: -- --test-threads 4",
+  "class": "win-run",
+  "project": "app",
+  "worktree": "app-wt-docs",
+  "origin": { "machine": "main", "pid": 4242, "pidStart": 1765634531000 },
+  "owner": { "pid": 4242, "pidStart": 1765634531000 },
+  "state": "running",
+  "wait": null,
+  "placement": {
+    "kind": "fastest",
+    "machine": "builder",
+    "preferred": "builder",
+    "reason": "fastest free",
+    "skipped": [{ "machine": "mac-mini", "why": "busy flag" }]
+  },
+  "times": { "requested": 1765634531100, "started": 1765634571400, "ended": null },
+  "attempts": [
+    {
+      "n": 1,
+      "machine": "mac-mini",
+      "started": 1765634540000,
+      "ended": 1765634552000,
+      "outcome": "infra",
+      "exit": 3,
+      "reason": "push failed",
+      "runId": "20261213-140220-9c1d",
+      "log": "/tmp/runs/mac-mini-20261213-140220-9c1d.log",
+      "link": ["20261213-140220-9c1d"]
+    },
+    {
+      "n": 2,
+      "machine": "builder",
+      "started": 1765634571400,
+      "ended": null,
+      "outcome": "running",
+      "runId": "20261213-140251-77ab",
+      "log": "/tmp/runs/builder-20261213-140251-77ab.log",
+      "link": ["20261213-140251-77ab"]
+    }
+  ],
+  "exit": null,
+  "outcome": null,
+  "updated": 1765634575000
+}
+```
+
+## Fields
+
+| Field | Rule |
+|---|---|
+| `schema` | `"job-journal/1"`. A file with any other value is skipped and counted as "unknown schema". |
+| `id` | The file name without `.json`. A file whose name and `id` differ is skipped as bad. |
+| `parent` | The id of a group entry (a gate that runs several jobs) or `null`. A group entry has `kind: "group"` and no attempts of its own. |
+| `kind` | The job kind of the monitor's job rows (`build`, `test`, `group`, `run` or any word of at most 20 characters). |
+| `label` | At most 200 characters: the command, shortened. `command` holds the whole command line (at most 1500). |
+| `class`, `project`, `worktree` | Free text (at most 40, 80 and 80 characters). `worktree` is the checkout's folder name; see [Projects](#projects). |
+| `origin` | `{ machine, pid, pidStart }`: the scheduler's name for the dispatching machine and the dispatching process. `pidStart` is its start time (epoch ms): it tells a recycled pid from the real one. |
+| `owner` | `{ pid, pidStart }`: the process that writes the file now. It differs from `origin` only after another process adopted the entry. |
+| `state` | `queued`, `waiting` (queued with a known reason in `wait`), `running`, `done`, `failed` or `stopped`. The first three are **live**. |
+| `wait` | `{ since, position, of, machines: [{ machine, why, downSince? }] }` or `null`. `why` is short text ("busy flag", "cpu 85 %", "slot taken", "unreachable"). |
+| `placement.kind` | `fastest` (best score among the free capable machines), `only` (the class has one machine that is not a fallback), `pinned` (the caller named the machines), `fallback` (a fallback machine took it after the others had been unreachable for a while), `owner` (the user asked for the dispatching machine), `direct` (a client that does no placement) or `fixed` (work that only one machine can do). |
+| `placement.preferred` | The class's first-choice machine. |
+| `placement.reason` | One readable line, such as `"builder unreachable since 14:02:11"`. `skipped` lists the machines passed over and why. |
+| `times` | `requested`, `started`, `ended` (epoch ms; `null` until it happens). |
+| `attempts[]` | One item per try: `n`, `machine`, `started`, `ended`, `outcome`, `exit`, `reason`, `runId`, `log`, `link`. `outcome` is `running`, `ok`, `failed`, `limit` (the time limit ran out), `infra` (the infrastructure ended it, so the job moves or retries) or `stopped`. `link` holds 0 to 4 strings of 6 to 120 characters. |
+| `exit`, `outcome` | Set when the job ends. `outcome` is `ok`, `failed`, `limit`, `infra` (every capable machine dropped it) or `stopped`. |
+| `adopted` | `true` on an entry another process adopted. |
+| `updated` | Epoch ms of the last write. |
+
+Machine names are the scheduler's own. The collector option `machines` maps them to the monitor's machine ids; a name that is
+not listed means the id of the same name, and a name that is no machine of the monitor is shown as text.
+
+Unknown fields are dropped, text is cut at the lengths above, control characters are removed and a value of the wrong type
+is left out. An entry without a valid `id`, `state` or `origin.machine` is skipped as bad.
+
+## Reading it
+
+Add the collector to the machine that runs the scheduler (the origin):
+
+```json
+{ "id": "main", "name": "Main", "collectors": ["health", "processes",
+  { "id": "job-journal", "project": "app", "options": { "dir": "~/jobs/journal", "machines": { "main": "main", "builder": "builder", "mac-mini": "mac-mini" }, "keep": 100 } }] }
+```
+
+| Option | Meaning |
+|---|---|
+| `dir` | Required. The journal folder on that machine (`~` is the home folder). |
+| `machines` | Optional map from the scheduler's machine names to the monitor's machine ids. |
+| `keep` | Optional. Finished entries to show, 100 by default, at most 200. Live entries are always shown. |
+
+The entry's `project` (a configured project id) sets the `projectId` of its jobs, and the server turns an entry's `worktree`
+into the worktree label of that project's pattern (`app-wt-docs` becomes `docs`), so a journal job groups with the `processes`
+rows of the same worktree.
+
+The collector runs on Windows, macOS and Linux, every 4 s, and reads the newest `keep + 50` file names (descending). A file over
+16 KB is skipped as "big", a file that cannot be read for a moment keeps its last copy, and the machine's pane gets a note when
+files were skipped or the folder is missing.
+
+**Dispatcher alive.** On the origin the collector checks the shared process snapshot for the process of every live entry:
+`originAlive` and `ownerAlive` are `true` when a process with that pid started within 5 s of `pidStart`, `false` when it is
+gone or the pid belongs to a newer process. An entry that is live with `ownerAlive: false` is served with `dispatcherGone: true`.
+
+## What the server adds
+
+`/api/state` gets `journal: { entries, sources }`.
+
+- `sources`: one item per `job-journal` entry of a machine: `{ machine, name, ok, error?, entries, live, skipped: { unknownSchema, bad, big } }`.
+- `entries`: every entry (newest first), cleaned, with:
+  - `key`: `<origin machine id>/<id>`, unique across several origins; `originMachine` and `originStatus` (the monitor machine that read it, and its state);
+  - `projectId` and `worktree` as above;
+  - `ranOn`: the monitor machine id of the newest attempt's machine, or `null` (no attempt yet, a group, a machine the monitor does not know); `ranOnStatus`: that machine's state;
+  - `links: [{ machine, jobId }]`: the process rows that **are** this job (below);
+  - `folded: [{ machine, jobId }]`: the process rows of the dispatcher that started it (below);
+  - `dispatcherGone`: a live entry whose owner process is gone;
+  - the entry's own fields, with every time in the monitor's clock and every machine name mapped.
+
+**Linking.** Each attempt lists `link` strings, such as the run id the scheduler's runner got. For a live entry whose newest attempt is
+`running` on a machine that answers, the server links the running jobs of that machine whose command chain (the process's
+command line and its parents') contains a `link` string, as plain text. The job then has `journalId: <key>` in `/api/state`.
+The machine needs a `processes` rule for the process; a command that no rule matches is not a row, and the entry shows
+without live numbers.
+
+**Folding.** On the origin machine, a process row whose process set (its root and descendants) holds the pid of a live
+entry's `origin` or `owner` is that entry's dispatcher: the job has `foldedInto: <key>`, and the page shows the entry in
+its place. A row that holds a gate and the jobs it started folds into the job (the more specific entry) first. The pid has to
+be alive in the sense above, so a recycled pid never folds an unrelated process.
+
+**Job policy.** A linked or folded row takes its [job policy](../README.md#job-policy) verdict from the entry: a placement of
+`fallback` or `owner` reads as a fallback with the entry's reason, and any other placement gives no verdict, because the
+scheduler placed the job on purpose. Rows that are not linked are judged as before.
+
+## Projects
+
+`worktree` is the folder name of the checkout (`app-wt-docs`). The server tests it, after a `/`, with the `projectPatterns` of
+the `processes` entries of the same project id, so the label is the one the process rows get.

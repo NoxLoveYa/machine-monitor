@@ -249,6 +249,12 @@ line, so let the program that starts the job put it there: in the example a laun
 names the key (`machines[0].jobPolicy.allow[1]: invalid pattern ...`). `allow` or `fallback` without `warnKinds` is a config
 warning: nothing is judged.
 
+**With a [job journal](docs/job-journal.md), the scheduler's word counts.** A process row that the server links to a journal
+entry (its run id, or the entry's id, is in the command line) takes its verdict from the entry: a placement of `fallback` or
+`owner` reads as a fallback, with the entry's reason; any other placement (`fastest`, `only`, `pinned`, `direct`, `fixed`) gives no
+verdict, because the scheduler put the job there on purpose. A row that no entry claims is judged as above, so a `cargo test` that
+somebody started by hand still warns. The change is made when `/api/state` is served; the patterns are not touched.
+
 Limits of the match:
 
 - **A marker in the middle of a long command line is not seen on Windows.** The Windows probe keeps only the first 400 and the
@@ -364,6 +370,7 @@ A collector can also ask to run less often (the heavy-queue, Ghidra and progress
 | `progress-log` | all | "Step N of M" from a log whose lines mark each step (for example a check script's log), put on the running jobs of the same project | `path` (required, `*` allowed), `project`, `jobMatch`, `step`, `stepDone`, `total`, `activeMinutes` |
 | `openchamber-heavy` | all | The OpenChamber heavy-helper queue (`status` only): running, reserved and waiting runs in order | `node`, `script` (required) |
 | `flag-file` | all | Whether a file exists and its first lines (for example a "busy" marker) | `path` (required), `label`, `presentText`, `absentText` |
+| `job-journal` | all | A folder of job files that a scheduler writes, one per job: where each job was placed and why, which machine ran it, how it ended. The server shows each job under the machine that ran it and folds the scheduler's own process into it, see [docs/job-journal.md](docs/job-journal.md). Read-only, at most every 4 s | `dir` (required), `machines` (the scheduler's names to machine ids), `keep` (100, at most 200) |
 
 `processes` options, with the defaults (cargo, rustc, linkers and anything under a `target` folder):
 

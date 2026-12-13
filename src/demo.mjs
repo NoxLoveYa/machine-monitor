@@ -11,10 +11,53 @@ const PROJECT = { id: 'workspace', name: 'Workspace' };
 const INTERVAL_MS = 5000;
 const OFFSET_MS = { workstation: 0, 'build-box': 1700, 'studio-mac': 3100 }; // each machine reports at its own moment of the interval
 
-// What /api/state serves: { config, projects, machines }. Every machine reports every INTERVAL_MS, as a real one does: its numbers (and
-// `updatedAt`) are those of its last report and change once per interval, not at every request.
+// The demo's job journal (docs/job-journal.md): what /api/state serves as `journal`, in the monitor's clock. The running test is the
+// `workstation` job 'b'; the finished ones are a few minutes to an hour old.
+function demoJournal(now) {
+  const min = 60_000;
+  const attempt = (n, machine, startedAgo, endedAgo, outcome, extra = {}) => ({
+    n, machine, started: now - startedAgo * min, ended: endedAgo === null ? undefined : now - endedAgo * min, outcome, exit: undefined, reason: undefined, runId: `20260102-0${n}${machine.length}-${n}a1f`, log: undefined, link: [`20260102-0${n}${machine.length}-${n}a1f`], ...extra,
+  });
+  const entry = (id, over) => ({
+    key: `workstation/${id}`, id, parent: null, kind: 'test', label: id, command: undefined, class: 'win-run', project: 'workspace', projectId: PROJECT.id, worktree: 'api-server',
+    origin: { machine: 'workstation', pid: 4242, pidStart: now - 90 * min }, owner: { pid: 4242, pidStart: now - 90 * min },
+    state: 'done', wait: null, placement: { kind: 'fastest', machine: 'build-box', preferred: 'build-box', reason: 'fastest free', skipped: [] },
+    times: { requested: now - 10 * min, started: now - 10 * min, ended: now - 8 * min }, attempts: [], exit: 0, outcome: 'ok', updated: now - 8 * min, adopted: undefined,
+    ownerAlive: undefined, originAlive: undefined, originMachine: 'workstation', originStatus: 'online', ranOn: 'build-box', ranOnStatus: 'degraded', links: [], folded: [], dispatcherGone: false, ...over,
+  });
+  const live = { state: 'running', exit: null, outcome: null, updated: now - 2000, ownerAlive: true, originAlive: true, times: { requested: now - 3 * min, started: now - 3 * min } };
+  const entries = [
+    entry('demo-run', {
+      ...live, label: 'cargo test -p api-server', ranOn: 'workstation', ranOnStatus: 'online',
+      placement: { kind: 'fallback', machine: 'workstation', preferred: 'build-box', reason: 'build-box unreachable since 03:01:12', skipped: [{ machine: 'studio-mac', why: 'busy flag' }] },
+      attempts: [attempt(1, 'workstation', 3, null, 'running', { link: ['demo-run'] })], links: [{ machine: 'workstation', jobId: 'b' }],
+    }),
+    entry('demo-wait', {
+      state: 'waiting', label: 'cargo check --workspace', kind: 'build', class: 'win-build', exit: null, outcome: null, ranOn: null, ranOnStatus: null, updated: now - 4000, ownerAlive: true, originAlive: true,
+      wait: { since: now - 100_000, position: 1, of: 2, machines: [{ machine: 'build-box', why: 'busy flag' }, { machine: 'studio-mac', why: 'slot taken' }] },
+      placement: null, times: { requested: now - 100_000 }, attempts: [],
+    }),
+    entry('demo-ok', { label: 'cargo test -p parser-core', ranOn: 'studio-mac', ranOnStatus: 'online', class: 'portable', placement: { kind: 'only', machine: 'studio-mac', preferred: 'studio-mac', reason: 'only machine for portable', skipped: [] }, attempts: [attempt(1, 'studio-mac', 10, 8, 'ok', { exit: 0 })] }),
+    entry('demo-failed', {
+      label: 'cargo test -p api-server -- retry::', state: 'failed', exit: 101, outcome: 'failed', times: { requested: now - 25 * min, started: now - 24 * min, ended: now - 21 * min },
+      attempts: [attempt(1, 'build-box', 24, 21, 'failed', { exit: 101, reason: 'tests failed' })],
+    }),
+    entry('demo-infra', {
+      label: 'cargo build --release', kind: 'build', class: 'win-build', times: { requested: now - 55 * min, started: now - 54 * min, ended: now - 50 * min },
+      attempts: [attempt(1, 'studio-mac', 54, 53, 'infra', { exit: 3, reason: 'push failed' }), attempt(2, 'build-box', 53, 50, 'ok', { exit: 0 })],
+    }),
+  ];
+  return {
+    entries,
+    sources: [{ machine: 'workstation', name: 'job-journal', ok: true, entries: entries.length, live: 2, skipped: { unknownSchema: 0, bad: 0, big: 0 } }],
+  };
+}
+
+// What /api/state serves: { config, projects, machines, journal }. Every machine reports every INTERVAL_MS, as a real one does: its numbers
+// (and `updatedAt`) are those of its last report and change once per interval, not at every request.
 export function demoState(startedAt, now = Date.now()) {
   const state = snapshot(startedAt, now);
+  state.journal = demoJournal(now);
   state.machines = state.machines.map((m) => {
     const at = now - ((((now - OFFSET_MS[m.id]) % INTERVAL_MS) + INTERVAL_MS) % INTERVAL_MS);
     return { ...snapshot(startedAt, at).machines.find((x) => x.id === m.id), updatedAt: at, ageMs: now - at };
@@ -51,7 +94,7 @@ function snapshot(startedAt, now) {
         ],
         sections: [{ title: 'Compiling now (6 rustc in parallel, longest first)', items: [{ label: 'regex_syntax · lib · ed. 2021 · opt 0', value: 41, kind: 'duration' }, { label: 'parser_core · lib · ed. 2021 · opt 0', value: 23, kind: 'duration' }, { label: 'serde_derive · proc-macro · ed. 2021 · opt 0', value: 9, kind: 'duration' }] }],
       },
-      { id: 'b', kind: 'test', label: 'cargo test', project: 'api-server', projectId: PROJECT.id, worktree: 'api-server', state: 'running', elapsedSec: 71 + t, cpu: wave(t, 13, 90, 260), rssBytes: 0.9 * GB, children: 5 },
+      { id: 'b', kind: 'test', label: 'cargo test', project: 'api-server', projectId: PROJECT.id, worktree: 'api-server', journalId: 'workstation/demo-run', state: 'running', elapsedSec: 71 + t, cpu: wave(t, 13, 90, 260), rssBytes: 0.9 * GB, children: 5 },
       {
         id: 'c', kind: 'analysis', label: 'Ghidra · sample-app', project: 'sample-app.exe', detail: 'DecompilerSwitchAnalyzer · found 214 switch tables', state: 'running', elapsedSec: 1130 + t, cpu: wave(t, 19, 95, 130), rssBytes: 11.8 * GB,
         progress: { label: 'phase 4 · DecompilerSwitchAnalyzer' },

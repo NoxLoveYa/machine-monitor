@@ -14,6 +14,7 @@ import * as progressLog from '../collectors/progress-log.mjs';
 import * as ghidra from '../collectors/ghidra.mjs';
 import * as gpu from '../collectors/gpu.mjs';
 import * as processes from '../collectors/processes.mjs';
+import * as journal from '../collectors/job-journal.mjs';
 
 const WIN = process.platform === 'win32';
 const SH_OS = process.platform === 'darwin' ? 'macos' : 'linux'; // the OS the POSIX scripts are generated for
@@ -325,6 +326,63 @@ test('processes (PowerShell): the same tree gives a small output and the same un
     assert.match(entry.dir, /\/app\/target\/dev$/);
     assert.equal([...entry.buckets.values()].reduce((a, b) => a + b, 0), 5);
     assert.equal(Math.max(...entry.buckets.keys()) <= 5, true);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// The job journal: the newest names, one line per file, whatever a file looks like.
+const journalEntry = (id) => ({ schema: 'job-journal/1', id, state: 'done', origin: { machine: 'main' } });
+function journalFolder(root) {
+  const dir = path.join(root, 'journal');
+  mkdirSync(dir);
+  const small = (id) => JSON.stringify(journalEntry(id));
+  for (let i = 0; i < 60; i++) writeFileSync(path.join(dir, `e${String(i).padStart(2, '0')}.json`), small(`e${String(i).padStart(2, '0')}`));
+  writeFileSync(path.join(dir, 'pretty.json'), JSON.stringify(journalEntry('pretty'), null, 2).replace(/\n/g, '\r\n'));
+  writeFileSync(path.join(dir, 'huge.json'), `{"schema":"job-journal/1","pad":"${'x'.repeat(20000)}"}`);
+  writeFileSync(path.join(dir, 'f-empty.json'), '');
+  for (const other of ['e61.json.tmp', 'notes.txt', 'with space.json', 'x.json.bak']) writeFileSync(path.join(dir, other), small('other'));
+  return dir;
+}
+const journalCheck = (out, keep) => {
+  const { now, missing, files } = journal.parseOutput(out);
+  assert.ok(Math.abs(now - Date.now()) < 30_000, 'the clock of the machine, in ms');
+  assert.equal(missing, false);
+  assert.equal(files.length, keep + 50, 'the newest keep + 50 names');
+  assert.deepEqual(files.slice(0, 4).map((f) => f.name), ['pretty.json', 'huge.json', 'f-empty.json', 'e59.json'], 'by name, descending');
+  assert.equal(files.at(-1).name, `e${String(60 - (keep + 50 - 3)).padStart(2, '0')}.json`);
+  assert.deepEqual(JSON.parse(files[0].text), journalEntry('pretty'), 'a file with line breaks is one line');
+  assert.equal(files[1].big, true);
+  assert.ok(files[2].text === '', 'an empty file is listed with no text');
+  assert.match(files[3].text, /^\{"schema":"job-journal\/1","id":"e59"/);
+  assert.ok(!files.some((f) => /tmp|txt|space|bak/.test(f.name)), 'only <name>.json');
+};
+
+test('job-journal (sh): the newest keep + 50 names, one line each, a big file marked, a missing folder named', { skip: skipSh }, () => {
+  const root = tmp();
+  try {
+    const dir = journalFolder(root);
+    journalCheck(sh(journal.script(SH_OS, { dir: posix(dir), keep: 5 }, helpers)), 5);
+    const none = journal.parseOutput(sh(journal.script(SH_OS, { dir: posix(path.join(root, 'nope')) }, helpers)));
+    assert.deepEqual([none.missing, none.files], [true, []]);
+    const r = journal.parse(sh(journal.script(SH_OS, { dir: posix(dir), keep: 5 }, helpers)), { dir: 'x', keep: 5 }, { machine: 'main', memory: {}, shared: {}, now: Date.now() });
+    assert.equal(r.journal.skipped.big, 1);
+    assert.equal(r.journal.skipped.bad, 0, 'the empty file is a failed read, not a bad one');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('job-journal (PowerShell): the same folder gives the same listing', { skip: skipPs }, () => {
+  const root = tmp();
+  try {
+    const dir = journalFolder(root);
+    const file = path.join(root, 'journal.ps1');
+    writeFileSync(file, journal.script('windows', { dir, keep: 5 }, helpers));
+    const out = execFileSync(PS, ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', file], { encoding: 'utf8', timeout: 60_000, windowsHide: true }).replace(/\r\n/g, '\n');
+    journalCheck(out, 5);
+    const none = journal.parseOutput(execFileSync(PS, ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', `& { ${minify(journal.script('windows', { dir: path.join(root, 'nope') }, helpers))} }`], { encoding: 'utf8', timeout: 60_000, windowsHide: true }).replace(/\r\n/g, '\n'));
+    assert.deepEqual([none.missing, none.files], [true, []]);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

@@ -1,8 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { loadCollectors } from '../src/collectors.mjs';
+import { validateConfig } from '../src/config.mjs';
+import * as journal from '../collectors/job-journal.mjs';
 import { normalizeResult, mergeResults } from '../src/normalize.mjs';
 
 const EXAMPLES = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'examples', 'collectors');
@@ -134,4 +137,31 @@ test('mergeResults: job ids that two collectors share are made unique, in collec
   assert.deepEqual(first.map((j) => j.id), ['build', 'build-2', 'other']);
   assert.deepEqual(first.map((j) => j.label), ['cargo', 'make', 'x']);
   assert.deepEqual(mergeResults(parts()).jobs.map((j) => j.id), ['build', 'build-2', 'other'], 'stable across polls');
+});
+
+// The public schema doc (docs/job-journal.md): its example must be a file the collector reads, and its config snippet must load.
+const DOC = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'docs', 'job-journal.md'), 'utf8');
+const jsonBlocks = [...DOC.matchAll(/```json\n([\s\S]*?)\n```/g)].map((m) => JSON.parse(m[1]));
+
+test('docs/job-journal.md: the example is a valid job-journal/1 file, compact enough and in the collector\'s cleaned form', () => {
+  const [example] = jsonBlocks;
+  assert.equal(example.schema, 'job-journal/1');
+  const text = JSON.stringify(example);
+  assert.ok(text.length < 16 * 1024);
+  const now = example.updated + 5000;
+  const r = journal.parse(`now=${now}\n>${example.id}.json\t${text}`, { dir: '/jobs/journal' }, { machine: 'main', memory: {}, shared: {}, now });
+  assert.deepEqual(r.journal.skipped, { unknownSchema: 0, bad: 0, big: 0 });
+  const [e] = r.journal.entries;
+  assert.deepEqual([e.id, e.kind, e.state, e.attempts.length, e.attempts[1].outcome, e.placement.kind, e.placement.skipped[0].machine], [example.id, 'test', 'running', 2, 'running', 'fastest', 'mac-mini']);
+  assert.equal(e.times.requested, example.times.requested, 'the clock is the monitor\'s own here');
+  assert.deepEqual(e.attempts.map((a) => a.link), example.attempts.map((a) => a.link));
+});
+
+test('docs/job-journal.md: the config snippet loads, and every private-looking value is invented', async () => {
+  const { registry } = await loadCollectors();
+  const machine = jsonBlocks.find((b) => b.collectors);
+  const { machines } = validateConfig({ machines: [{ ...machine, transport: 'local', os: 'linux' }] }, registry);
+  assert.deepEqual(machines[0].collectors.map((c) => c.id), ['health', 'processes', 'job-journal']);
+  assert.equal(machines[0].collectors[2].options.keep, 100);
+  assert.doesNotMatch(DOC, /[A-Za-z]:\\|\/home\/|\/Users\//, 'no real path');
 });
