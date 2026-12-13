@@ -12,6 +12,9 @@
 // Several files in one `-import` are one run: the first file is shown, and one failed file makes the run failed (an
 // OutOfMemoryError that Ghidra survived still counts as failed: the log cannot say it recovered).
 //
+// Only a process started with `-import` is an analysis. `-process` without `-import` is a script run over an existing project
+// (e.g. a query server): it is skipped (the `processes` collector can show it) and does not change its project's row.
+//
 // Options: projectsDir (required; a folder or a list of folders),
 //          keepFinishedHours (how long a done or failed row stays, default 24, 0 = never),
 //          processMatch (pattern for the analyser's command line, default "AnalyzeHeadless").
@@ -365,6 +368,13 @@ function remember(memory, name, durationSec) {
   if (memory.durations.size > 50) memory.durations.delete(memory.durations.keys().next().value);
 }
 
+// "AnalyzeHeadless <dir> <project> -process ..." with no "-import" opens a project that already exists and runs scripts over it
+// (a long-lived query server, for one): it is not an analysis, so it is no running row, it never marks its project as running
+// and it is never given an estimate from an earlier analysis. A command line with neither option, or one that cannot be read,
+// is treated as an analysis, as it always was.
+const hasOption = (cmd, name) => new RegExp(`(?:^|\\s)${name}(?:\\s|$)`).test(cmd);
+const isScriptRun = (cmd) => hasOption(cmd, '-process') && !hasOption(cmd, '-import');
+
 export function parse(stdout, options, ctx) {
   const procs = ctx.shared[PROCS_ID] || [];
   const memory = ctx.memory || {};
@@ -376,6 +386,7 @@ export function parse(stdout, options, ctx) {
   const jobs = [];
   const used = new Set();
   for (const p of runs) {
+    if (isScriptRun(p.cmd)) continue;
     // AnalyzeHeadless <projects dir> <project>[/<folder in the project>] ...: the project is the part before the first "/".
     const cm = /AnalyzeHeadless\s+(?:"[^"]+"|\S+)\s+(?:"([^"]+)"|(\S+))/.exec(p.cmd);
     const first = cm ? (cm[1] || cm[2]).split('/')[0] : '';

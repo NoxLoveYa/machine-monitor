@@ -412,3 +412,37 @@ test('"REPORT: Analysis succeeded" is one of the marks the script picks, so a ru
   // ... and it does not end the run: with no process left and no import or save marker the run is not "done"
   assert.equal(jobsOf(one('x', 100, `##marks\n${lines(APPENDED[3])}`))[0].state, 'failed');
 });
+
+// A script run over an existing project (a query server): `-process` with no `-import` is not an analysis.
+const SERVER_CMD = '/opt/jdk/bin/java -cp /opt/ghidra/Utility.jar ghidra.Ghidra ghidra.app.util.headless.AnalyzeHeadless /data/projects demo-app -process -noanalysis -postScript Query.java --serve 9000';
+const FINISHED = `${lines(...APPENDED)}\n##first\n${lines(APPENDED[0])}\n##marks\n${lines(...APPENDED.slice(3))}`;
+
+test('-process with no -import is no analysis: no running row, no estimate, the finished log stays done', () => {
+  const memory = new Map([['demo-app', 3300]]);
+  const jobs = jobsOf(one('demo-app', 100_000, FINISHED), { keepFinishedHours: 48 }, javaWith(SERVER_CMD), { durations: memory });
+  assert.deepEqual(jobs.map((j) => [j.id, j.state]), [['ghidra-demo-app', 'done']], 'one row, from the log, not a second one for the process');
+  assert.equal(jobs[0].progress, undefined);
+  assert.equal(jobs[0].etaSeconds, undefined);
+  assert.equal(jobs.some((j) => j.state === 'running'), false);
+  // quoted and "project/folder" forms, and -process before the project's other options
+  for (const cmd of [SERVER_CMD.replace('demo-app', '"demo-app/fw"'), SERVER_CMD.replace('-noanalysis ', '')]) {
+    assert.deepEqual(jobsOf(one('demo-app', 100_000, FINISHED), { keepFinishedHours: 48 }, javaWith(cmd)).map((j) => j.state), ['done']);
+  }
+});
+
+test('-import still makes a running analysis with its estimate, also when -process is named too', () => {
+  const memory = new Map([['demo-app', 3300]]);
+  for (const cmd of [FOLDER_CMD, SERVER_CMD + ' -import /data/in/fw.bin']) {
+    const [run] = jobsOf(one('demo-app', 5, lines('2026-01-02 03:00:00 INFO  (HeadlessAnalyzer) IMPORTING: file:///x')), {}, javaWith(cmd), { durations: memory });
+    assert.equal(run.state, 'running');
+    assert.deepEqual([run.progress.total, run.progress.estimate], [3300, true]);
+  }
+});
+
+test('a command line with neither -import nor -process is read as an analysis, as before', () => {
+  const [run] = jobsOf(one('demo-app', 5, lines('2026-01-02 03:00:00 INFO  (HeadlessAnalyzer) IMPORTING: file:///x')), {}, javaWith('java ghidra.app.util.headless.AnalyzeHeadless /data/projects demo-app'));
+  assert.equal(run.state, 'running');
+  assert.equal(run.progress.label, 'importing');
+  // an option that only contains the word is not the option
+  assert.equal(jobsOf('', {}, javaWith('java ghidra.app.util.headless.AnalyzeHeadless /data/projects demo-app -postScript my-process.java'))[0].state, 'running');
+});
