@@ -5,6 +5,7 @@ import { compile } from './template.mjs';
 import { ID, WORKTREE_MAX } from './ids.mjs';
 import { str, num } from './clean.mjs';
 import { normalizeJournal } from './journal.mjs';
+import { normalizeHistory } from './jobhistory.mjs';
 
 const TONES = new Set(['blue', 'green', 'orange', 'red', 'gray']);
 // A project id that does not follow the id rule is dropped, not repaired.
@@ -185,6 +186,7 @@ export function normalizeResult(r, machine = '') {
   if (Array.isArray(r.notes)) out.notes = r.notes.slice(0, 30).map(note);
   if (Array.isArray(r.annotations)) out.annotations = r.annotations.slice(0, 20).map(annotation);
   if (r.journal && typeof r.journal === 'object') out.journal = normalizeJournal(r.journal, machine);
+  if (r.history && typeof r.history === 'object') out.history = normalizeHistory(r.history);
   return out;
 }
 
@@ -236,6 +238,7 @@ export function mergeResults(results) {
     if (r.queue) merged.queues.push(r.queue);
     if (r.notes) merged.notes.push(...r.notes);
     if (r.annotations) annotations.push(...r.annotations);
+    if (r.history) merged.history = r.history; // daily totals of the scheduler's history.csv (collectors/job-history.mjs)
   }
   uniqueIds(merged.jobs); // ids are unique per collector only; the later of two equal ids gets a counter, in collector order
   annotate(merged.jobs, annotations);

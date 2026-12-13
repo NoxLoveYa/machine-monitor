@@ -12,7 +12,9 @@ import { checkJobPolicy, jobPolicyWarning } from './policy.mjs';
 export const DEFAULT_PORT = 8787;
 export const LIMITS = {
   local: { interval: 3000, windowsInterval: 5000, minInterval: 1000, timeout: 10000 },
-  ssh: { interval: 5000, minInterval: 5000, timeout: 8000 },
+  // 15 s: every poll is a new ssh login that starts a shell (PowerShell and its queries on Windows). 5 s made 733 logins in 30 min on one
+  // machine. `persistent: true` keeps one login open instead (see README, Polling).
+  ssh: { interval: 15000, minInterval: 5000, timeout: 8000 },
 };
 
 export function defaultConfigPath(env = process.env, platform = process.platform, home = os.homedir()) {
@@ -99,6 +101,11 @@ function validateMachine(m, i, registry, errors, seen, v2 = false) {
   out.timeoutMs = m.timeoutMs === undefined ? lim.timeout : m.timeoutMs;
   if (!Number.isFinite(out.intervalMs) || out.intervalMs < lim.minInterval) errors.push(`${at}.intervalMs: at least ${lim.minInterval} for ${m.transport} machines`);
   if (!Number.isFinite(out.timeoutMs) || out.timeoutMs < 1000 || out.timeoutMs > 60000) errors.push(`${at}.timeoutMs: between 1000 and 60000`);
+  if (m.persistent !== undefined) {
+    if (typeof m.persistent !== 'boolean') errors.push(`${at}.persistent: true or false`);
+    else if (m.persistent && m.transport !== 'ssh') errors.push(`${at}.persistent: only for ssh machines (a local poll costs no login)`);
+    else if (m.persistent) out.persistent = true;
+  }
   const policyErrors = checkJobPolicy(m.jobPolicy, `${at}.jobPolicy`);
   errors.push(...policyErrors);
   if (m.jobPolicy !== undefined && !policyErrors.length) out.jobPolicy = m.jobPolicy;

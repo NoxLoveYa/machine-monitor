@@ -96,11 +96,12 @@ shows the entry as "dispatcher gone".
 | `origin` | `{ machine, pid, pidStart }`: the scheduler's name for the dispatching machine and the dispatching process. `pidStart` is its start time (epoch ms): it tells a recycled pid from the real one. |
 | `owner` | `{ pid, pidStart }`: the process that writes the file now. It differs from `origin` only after another process adopted the entry. |
 | `state` | `queued`, `waiting` (queued with a known reason in `wait`), `running`, `done`, `failed` or `stopped`. The first three are **live**. |
-| `wait` | `{ since, position, of, machines: [{ machine, why, downSince? }] }` or `null`. `why` is short text ("busy flag", "cpu 85 %", "slot taken", "unreachable"). |
+| `wait` | `{ since, position, of, machines: [{ machine, why, downSince? }] }` or `null`. `why` is short text ("busy flag", "cpu 85 %", "slot taken", "unreachable", "held for a gate", "exclusive job running"). A job that has waited 10 minutes is in Needs attention with these words; "held", "full" and "exclusive" are read from them by keyword ([steering.md](steering.md#wait-alerts)). |
 | `placement.kind` | `fastest` (best score among the free capable machines), `only` (the class has one machine that is not a fallback), `pinned` (the caller named the machines), `fallback` (a fallback machine took it after the others had been unreachable for a while), `owner` (the user asked for the dispatching machine: `-Local` in the example scheduler), `direct` (a client that does no placement) or `fixed` (work that only one machine can do). |
 | `placement.preferred` | The class's first-choice machine. |
 | `placement.need`, `placement.room` | Optional. `need`: what the job reserved, `{ memGb, threads, exclusive }`. `room`: what the chosen machine had free when the job was admitted, `{ memGb, threads, jobs, cap, memFreeGb }`. A figure that is missing or not a non-negative number is left out. The job's pane shows "needs 6 GB · 16 threads · exclusive" and "room 14 GB · 20 threads · 1 of 4 jobs". |
-| `placement.reason` | One readable line, such as `"builder unreachable since 14:02:11"`. `skipped` lists the machines passed over and why. |
+| `placement.reason` | One readable line, such as `"builder unreachable since 14:02:11"` or `"laptop wait ~75 min > 60: desktop"`. `skipped` lists the machines passed over and why. |
+| `placement.waitEstimateMin` | Optional. The producer's estimate of the laptop's wait, in minutes, when it chose where to run (a non-negative number). The Jobs pane's Desktop block says whether it backs a run on the dispatching machine (the desktop is for waits over an hour); see [steering.md](steering.md#the-desktop). |
 | `times` | `requested`, `started`, `ended` (epoch ms; `null` until it happens). |
 | `attempts[]` | One item per try: `n`, `machine`, `started`, `ended`, `outcome`, `exit`, `reason`, `runId`, `log`, `link`. `outcome` is `running`, `ok`, `failed`, `limit` (the time limit ran out), `infra` (the infrastructure ended it, so the job moves or retries) or `stopped`. `link` holds 0 to 4 strings of 6 to 120 characters. |
 | `attempts[].threads`, `attempts[].peakMemMb` | Optional. The threads the scheduler granted the attempt, and the most memory its command held, in MB. The attempt's line in the timeline says "16 threads · peak 3.2 GB"; a peak above `placement.need.memGb` (a need of 0 is no need) is amber and says "(above its 2 GB need)". |
@@ -296,6 +297,9 @@ history report can follow to get the same numbers:
 - A fallback is `placement.kind` `fallback`, `owner` (`-Local` in the example scheduler) is `owner`. A failure is outcome `failed` or `limit`, an infra failure `infra`.
 - By class: the preferred machine is the newest `placement.preferred`; "ran there 34 of 36" is the entries that ran on it of those that
   ran anywhere; the median wait is of `times.started - times.requested` (two middle values: the mean, rounded down).
+
+The figures that steer throughput (total wait, p90, idle capacity while jobs wait, lost time, gate repeats, the desktop decision, the
+daily totals) are in [steering.md](steering.md); they do not change these counting rules.
 
 `test/fixtures/journal-100` holds 100 finished and 3 live entries with invented names and the table of counts they give
 (`expected.json`); `test/ui-journal-model.test.mjs` asserts it.

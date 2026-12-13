@@ -130,7 +130,7 @@ test('the Job split row is in the list with the split in a line; it opens the Jo
   assert.match(splitNote.textContent, /^3 jobs ran nowhere \(infra\) · 4 gates\. Busy time is/);
   assert.match(splitNote.textContent, /The figures are the whole window; the filters narrow the queue and the history\.$/);
   assert.equal(p.pane().querySelector('.jbody').attrs.role, 'rowgroup');
-  assert.equal(cards[2].querySelector('.jfig').textContent, '4 fallback · 1 -Local · 0 failed · 0 infra');
+  assert.equal(cards[2].querySelector('.jfig').textContent, '4 fallback · 1 -Local · 0 failed · 0 infra · waited 2m in all · p90 <1m · 0 over 5m', 'the wait figure: the total, the p90 and the long waits, beside the median');
   // the bar repeats the numbers: layers scaled to where each class ends (Builder, the busiest machine, is the full length)
   const ends = (card) => card.querySelectorAll('.jbar i').map((s) => Number(s.style.getPropertyValue('--p')));
   assert.ok(ends(cards[0]).every((v, i, all) => i === 0 || v < all[i - 1]), 'the longest layer is at the bottom');
@@ -140,10 +140,10 @@ test('the Job split row is in the list with the split in a line; it opens the Jo
   // by class: "ran there 30 of 39"
   const byClass = Object.fromEntries(p.pane().querySelectorAll('.jbody .jrow').map((r) => [r.querySelector('[role="cell"]').textContent, r.querySelectorAll('[role="cell"]').map((c) => c.textContent)]));
   assert.deepEqual(Object.keys(byClass), ['compile', 'heavy-test', 'portable-test', 'bash-test', 'gate']);
-  assert.deepEqual(byClass.compile, ['compile', 'Mini', '30 of 39 · 1 never ran', 'Builder 7 · Main 2', '2', '0', '20s']); // expected.json counts 3 failures here; the page leaves out those fixed since (a later pass of the same command)
+  assert.deepEqual(byClass.compile, ['compile', 'Mini', '30 of 39 · 1 never ran', 'Builder 7 · Main 2', '2', '0', '20s', '13m 23s', '38s', '0']); // the wait columns: total, p90, over 5 minutes; expected.json counts 3 failures here; the page leaves out those fixed since (a later pass of the same command)
   assert.equal(byClass['heavy-test'][2], '28 of 31 · 2 never ran');
   assert.equal(byClass.gate[2], '4 of 4', 'nothing to say when everything ran');
-  assert.deepEqual(byClass.gate, ['gate', 'Builder', '4 of 4', 'none', '0', '0', '3s']); // its 1 failure in expected.json is fixed since
+  assert.deepEqual(byClass.gate.slice(0, 7), ['gate', 'Builder', '4 of 4', 'none', '0', '0', '3s']); // its 1 failure in expected.json is fixed since
   // the queue (the waiting entry, with its reasons) and the history (the 100 finished and the 2 running ones)
   const [queue, history] = p.lists();
   assert.deepEqual(p.rows(queue).map((r) => p.sub(r)), ['heavy-test · 2 of 3 · Builder busy flag · Mini slot taken']);
@@ -229,9 +229,10 @@ test('at 360 px: the same pane, the table\'s cells carry their labels so a row i
   const p = await boot({ hash: '#sel=jobs', phone: true });
   assert.equal(p.title(), 'Job split');
   const head = p.pane().querySelector('.jhead');
-  assert.deepEqual(head.querySelectorAll('[role="columnheader"]').map((c) => c.textContent), ['Class', 'Preferred', 'Ran there', 'Elsewhere', 'Fallbacks', 'Failures', 'Median wait']);
+  const columns = ['Class', 'Preferred', 'Ran there', 'Elsewhere', 'Fallbacks', 'Failures', 'Median wait', 'Total wait', 'p90 wait', 'Over 5m'];
+  assert.deepEqual(head.querySelectorAll('[role="columnheader"]').map((c) => c.textContent), columns);
   const first = p.pane().querySelector('.jbody .jrow');
-  assert.deepEqual(first.querySelectorAll('[role="cell"]').map((c) => c.attrs['data-label']), ['Class', 'Preferred', 'Ran there', 'Elsewhere', 'Fallbacks', 'Failures', 'Median wait']);
+  assert.deepEqual(first.querySelectorAll('[role="cell"]').map((c) => c.attrs['data-label']), columns);
   const css = readFileSync(new URL('../public/style.css', import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
   const narrow = /@container \(max-width: 560px\) \{([\s\S]*?)\n\}/.exec(css)?.[1] ?? '';
   assert.match(narrow, /\.jt \.jhead \{ display: none; \}/, 'no header row: each cell has its label');

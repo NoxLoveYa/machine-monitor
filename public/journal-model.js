@@ -56,7 +56,8 @@ export function fixedSinceOf(entries) {
 const endedOf = (e) => num(e.times?.ended) ?? num(e.updated) ?? 0;
 // The time a finished job ended (the order of the history), a live one's last write.
 export const endedAt = endedOf;
-export const WAIT_ALERT_MS = 10 * 60_000; // a wait that long with a machine unreachable is a thing to look at
+export const WAIT_ALERT_MS = 10 * 60_000; // a job that has waited this long, for any reason, is a thing to look at
+export const DESKTOP_WAIT_MS = 60 * 60_000; // past this wait the desktop should take the job (the owner's rule)
 
 // The key of an entry's group (its gate): the same key without the id, then the parent's id. null when it has no parent. (A key is
 // `<machine>/<source name>/<id>`, so a gate and its jobs share the front of it.)
@@ -251,8 +252,11 @@ export function placementWords(e) {
   const p = e.placement;
   if (!p) return '';
   const reason = p.reason || '';
-  if (p.kind === 'fallback') return reason ? `fallback: ${reason}` : 'fallback';
-  return reason || KIND_WORDS[p.kind] || '';
+  // the producer's laptop wait estimate, when its reason does not already say it
+  const estimate = estimateWords(e);
+  const said = estimate && /~\s*\d/.test(reason) ? '' : estimate;
+  const words = p.kind === 'fallback' ? (reason ? `fallback: ${reason}` : 'fallback') : reason || KIND_WORDS[p.kind] || '';
+  return [words, said].filter(Boolean).join(' · ');
 }
 
 // "Laptop busy flag · Mac slot taken": the machines passed over and why.
@@ -269,15 +273,44 @@ export function waitWords(e, nameOf, now) {
 
 export const waitSince = (e) => num(e.wait?.since) ?? num(e.times?.requested);
 
-// A waiting entry that has waited long while a machine is unreachable: the thing worth a look. -> { waitedSec, machines: [name] } | null
+// What a machine's `why` in a wait says, as one word: the scheduler's text is short and free ("busy flag", "held for a gate",
+// "slot taken", "exclusive job running"), so this reads it by keywords. 'other' keeps the scheduler's own words on show.
+export function reasonKind(why) {
+  const t = String(why || '');
+  if (/unreachable|down since|offline/i.test(t)) return 'unreachable';
+  if (/exclusive/i.test(t)) return 'exclusive';
+  if (/held|hold|reserved|gate|lease/i.test(t)) return 'held';
+  if (/full|slot|busy|cap\b|cpu|mem|load|no room|taken/i.test(t)) return 'full';
+  return 'other';
+}
+
+// Why an entry waits, per machine, in words: "Mac unreachable since 14:02 · Laptop held for a gate". `kinds`: the reason words
+// (unreachable, exclusive, held, full, other), each once, in the order of the machines.
+export function waitReasons(e, nameOf) {
+  const parts = [];
+  const kinds = [];
+  for (const m of e.wait?.machines || []) {
+    const down = Number.isFinite(m.downSince) || /unreachable/i.test(m.why || '');
+    const kind = down ? 'unreachable' : reasonKind(m.why);
+    if (!kinds.includes(kind)) kinds.push(kind);
+    parts.push(down ? `${nameOf(m.machine)} unreachable${Number.isFinite(m.downSince) ? ` since ${clockShort(m.downSince)}` : ''}` : `${nameOf(m.machine)} ${m.why || ''}`.trim());
+  }
+  return { text: parts.join(' · '), kinds };
+}
+
+// A waiting entry that has waited over WAIT_ALERT_MS, whatever the reason (a machine unreachable, held for a gate, full, exclusive, none
+// given): the thing worth a look. -> { waitedSec, text, kinds, overDesktopLimit } | null. `overDesktopLimit`: past the hour after which the
+// desktop should take the job.
 export function longWait(e, nameOf, now) {
   if (e.state !== 'waiting' && e.state !== 'queued') return null;
-  const down = (e.wait?.machines || []).filter((m) => Number.isFinite(m.downSince) || /unreachable/i.test(m.why || ''));
   const since = waitSince(e);
-  if (!down.length || since === undefined || now - since < WAIT_ALERT_MS) return null;
-  const first = down[0];
-  return { waitedSec: (now - since) / 1000, text: `${nameOf(first.machine)} unreachable${Number.isFinite(first.downSince) ? ` since ${clockShort(first.downSince)}` : ''}` };
+  if (since === undefined || now - since < WAIT_ALERT_MS) return null;
+  const why = waitReasons(e, nameOf);
+  return { waitedSec: (now - since) / 1000, text: why.text || 'no reason in the journal', kinds: why.kinds, overDesktopLimit: now - since >= DESKTOP_WAIT_MS };
 }
+
+// "laptop wait ~35 min" from the optional `placement.waitEstimateMin` (the producer's estimate when it chose the machine), else ''.
+export const estimateWords = (e) => (num(e.placement?.waitEstimateMin) !== undefined ? `laptop wait ~${Math.round(e.placement.waitEstimateMin)} min` : '');
 
 // Is the dispatcher of a live entry still there, in words. The collector cannot always tell (no start time in the file, no process
 // snapshot, a machine it does not map): `ownerAlive` is then missing, and that is "not known", never "gone".

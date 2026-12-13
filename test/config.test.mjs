@@ -36,7 +36,7 @@ test('a valid config is normalised: defaults, limits, expanded key path, disable
   const c = validateConfig({ machines: [machine({ collectors: ['health', { id: 'top', options: { count: 2 } }, { id: 'processes', enabled: false }] }), { id: 'here', transport: 'local', os: 'windows' }] }, registry);
   assert.equal(c.port, 8787);
   const [m, local] = c.machines;
-  assert.equal(m.intervalMs, 5000);
+  assert.equal(m.intervalMs, 15000, 'an ssh poll is a new login: every 15 s by default');
   assert.equal(m.timeoutMs, 8000);
   assert.equal(m.ssh.identityFile, path.join(os.homedir(), '.ssh', 'id_demo'));
   assert.deepEqual(m.collectors.map((x) => x.id), ['health', 'top']);
@@ -62,6 +62,15 @@ test('ssh fields are validated: host, user, port, interval floor, timeout', () =
   assert.match(errorsOf({ machines: [machine({ intervalMs: 1000 })] }), /at least 5000/);
   assert.match(errorsOf({ machines: [machine({ timeoutMs: 10 })] }), /timeoutMs/);
   assert.equal(errorsOf({ machines: [machine({ ssh: { host: 'h.example', user: 'alice smith' } })] }), '');
+});
+
+test('persistent: ssh machines only, a boolean; the interval is then the frame interval', () => {
+  const c = validateConfig({ machines: [machine({ persistent: true, intervalMs: 20000 })] }, registry);
+  assert.equal(c.machines[0].persistent, true);
+  assert.equal(c.machines[0].intervalMs, 20000);
+  assert.equal(validateConfig({ machines: [machine()] }, registry).machines[0].persistent, undefined, 'off unless asked for');
+  assert.match(errorsOf({ machines: [machine({ persistent: 'yes' })] }), /persistent: true or false/);
+  assert.match(errorsOf({ machines: [machine({ transport: 'local', ssh: undefined, persistent: true })] }), /persistent: only for ssh machines/);
 });
 
 test('local Windows machines poll every 5 s by default (a poll costs about half a second of CPU); other local ones every 3 s', () => {

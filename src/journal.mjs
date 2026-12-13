@@ -60,6 +60,8 @@ function placement(p, opts) {
     // optional figures: no key at all when the writer gave none
     ...(need(p.need) ? { need: need(p.need) } : {}),
     ...(room(p.room) ? { room: room(p.room) } : {}),
+    // optional: the producer's estimate of the laptop's wait in minutes when it chose where to run (the desktop is used above 60)
+    ...(amount(p.waitEstimateMin) !== undefined ? { waitEstimateMin: amount(p.waitEstimateMin) } : {}),
   };
 }
 

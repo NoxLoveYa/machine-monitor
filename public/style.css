@@ -636,13 +636,15 @@ html[data-hidden] *, html[data-hidden] *::before, html[data-hidden] *::after { a
 .jfig { margin: 6px 0 0; color: var(--text-3); font-size: var(--fs-1); line-height: var(--lh-1); overflow-wrap: anywhere; }
 .jnote { margin: 10px 0 0; font-size: var(--fs-1); line-height: var(--lh-1); }
 .jt { display: grid; }
-.jrow { display: grid; grid-template-columns: minmax(90px, 1.2fr) minmax(70px, 1fr) minmax(70px, .8fr) minmax(100px, 1.5fr) 70px 70px 86px; gap: 0 12px; align-items: baseline; padding: 10px 6px; box-shadow: inset 0 -1px 0 rgb(255 255 255 / .05); font-size: var(--fs-2); line-height: var(--lh-2); }
+.jrow { display: grid; grid-template-columns: minmax(90px, 1.2fr) minmax(70px, 1fr) minmax(70px, .8fr) minmax(100px, 1.5fr) 70px 70px 86px 86px 80px 64px; gap: 0 12px; align-items: baseline; padding: 10px 6px; box-shadow: inset 0 -1px 0 rgb(255 255 255 / .05); font-size: var(--fs-2); line-height: var(--lh-2); }
 .jrow > * { min-width: 0; overflow-wrap: anywhere; }
 .jrow > :nth-child(n+5) { text-align: right; }
 .jrow > :nth-child(1) { font-weight: var(--w-bold); }
 .jhead { color: var(--text-3); font: var(--w-med) var(--fs-0)/var(--lh-1) var(--font); text-transform: uppercase; letter-spacing: var(--ls-label); }
 .jrow:not(.jhead) > :nth-child(n+2) { color: var(--text-2); }
 .jrow > [data-weak] { color: var(--amber); } /* fewer ran on the preferred machine than ran: the words "34 of 36" say it, the colour repeats it */
+.jsl { margin: 0 0 4px; color: var(--text-2); font-size: var(--fs-2); line-height: var(--lh-2); overflow-wrap: anywhere; white-space: pre-wrap; }
+.jsl[data-tone="orange"] { color: var(--amber); }
 .jempty-box { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
 .jempty { margin: 0; }
 /* a narrow pane (the detail pane is a size container): the table's rows are two-line cards, their cells carry their labels */
