@@ -280,8 +280,9 @@ const nameRank = (matchers, worktree) => (matchers.some((m) => m.exact.test(work
 // Of several running entries that fit, the one named exactly wins over one named with a hash, then the newest attempt: the last
 // job started there is the likeliest parent of a process that is running now.
 // An annotation only says where the row runs; a wrong guess must cost no visibility. So the row is neither linked nor folded: it
-// stays a row of every list with its own verdict, it is not counted as a job (the page leaves it out of the totals), and it is not
-// in the entry's `links`, so the entry's live numbers stay its own process's. The entry lists it under `related`.
+// stays a row of every list with its own verdict, it is not counted as a job while its entry is (the page leaves it out of the totals;
+// an entry whose origin machine does not answer is not counted, so a row of its worktree is not annotated: it counts), and it is not in the entry's
+// `links`, so the entry's live numbers stay its own process's. The entry lists it under `related`.
 // `served`: [{ out, raw }], the entries of serve() with the worktree text as the file has it (`out.worktree` is the project's label
 // of it, like the rows'); `out` is changed in place. Either text may name the row's worktree.
 function linkByWorktree(served, ctx) {
@@ -292,6 +293,9 @@ function linkByWorktree(served, ctx) {
     const attempt = liveAttempt(out);
     const target = attempt && byId.get(attempt.machine);
     const names = [...new Set([out.worktree, raw].filter(Boolean))];
+    // an entry whose origin machine does not answer is listed as unknown (nothing says it still runs): a row is not "its" then
+    const origin = byId.get(out.originMachine);
+    if (origin && !answers(origin)) continue;
     if (!target || !answers(target) || target.cfg.id === out.originMachine || target.cfg.id === out.origin?.machine || !names.length || !Number.isFinite(attempt.started)) continue;
     running.push({ out, target, started: attempt.started, matchers: worktreeMatchers(names, target.cfg.os !== 'linux') });
   }

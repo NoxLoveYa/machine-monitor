@@ -129,6 +129,47 @@ test('an annotated row (running in the worktree of a journal job) stays in every
   assert.equal(fleetOf(s, T).find((f) => f.id === 'a').running, 2, 'the fleet tile counts the same');
   assert.equal(overviewJobRows(s, T).length, 2);
   assert.ok(groupJobs(s).find((g) => g.projectId === 'app').rows.some((r) => r.job.id === 'tree'), 'it is in the Projects list');
+  assert.ok(machineJobRows(s, s.machines[0], T).some((r) => r.sel === 'job:a/tree'), 'it is in its machine\'s pane');
+  assert.equal(fleetOf(s, T).find((f) => f.id === 'a').policy, 1, 'the fleet tile counts its warning');
+});
+
+// The entry of a live job on Alpha, dispatched from Beta, and a process row of its worktree on Alpha (annotated by the server).
+const treeEntry = (worktree) => ({
+  key: 'b/job-journal/e1', id: 'e1', kind: 'test', label: 'cargo test -p core', class: 'win-run', project: 'app', projectId: 'app', worktree, state: 'running', outcome: null,
+  times: { requested: T - 70_000, started: T - 60_000 }, attempts: [{ n: 1, machine: 'a', started: T - 60_000, outcome: 'running', link: [] }],
+  placement: { kind: 'fastest', machine: 'a', reason: 'fastest free', skipped: [] }, updated: T - 1000, originMachine: 'b', ranOn: 'a', ranOnStatus: 'online',
+  links: [], related: [{ machine: 'a', jobId: 'tree' }], folded: [], dispatcherGone: false,
+});
+const treeState = ({ worktree = 'wt-x', rowTree = worktree, origin = {} } = {}) => normalizeState({
+  generatedAt: T, config: { version: 2, generation: 1 }, projects: [{ id: 'app', name: 'App', machines: ['a', 'b'] }],
+  machines: [machine('a', 'Alpha', [job('tree', 'running', { projectId: 'app', worktree: rowTree, inWorktreeOf: 'b/job-journal/e1' })]), machine('b', 'Beta', [], origin)],
+  journal: { entries: [treeEntry(worktree)], sources: [] },
+});
+
+test('an annotated row whose entry is not counted (its dispatcher stopped answering) is counted as a job: header, Overview cards and fleet tile agree', () => {
+  const s = treeState({ origin: { status: 'offline', updatedAt: T - 600_000 } });
+  const list = buildList(s, T);
+  assert.ok(sels(list, 'running').includes('job:a/tree'), 'the row is listed');
+  assert.equal(list.counts.running, 1, 'the process that runs on a machine that answers is counted, the entry (unknown) is not');
+  assert.equal(list.running.length, 1);
+  assert.equal(fleetOf(s, T).find((f) => f.id === 'a').running, 1, 'the fleet tile counts the same');
+  assert.equal(overviewJobRows(s, T).length, 1);
+  assert.equal(buildList(treeState(), T).counts.running, 1, 'with the dispatcher answering it is the entry that is counted, once');
+  assert.equal(fleetOf(treeState(), T).find((f) => f.id === 'a').running, 1);
+});
+
+test('Projects: a hashed worktree puts the entry and its annotated row in two groups, the row counted as "related", never a second running job', () => {
+  const s = treeState({ worktree: 'app-wt-x', rowTree: 'app-wt-x-0a1b2c3d' });
+  const groups = groupJobs(s).filter((g) => g.projectId === 'app' && !g.idle);
+  assert.deepEqual(groups.map((g) => [g.worktree, g.counts.running, g.counts.related, g.rows.length]).sort(), [['app-wt-x', 1, 0, 1], ['app-wt-x-0a1b2c3d', 0, 1, 1]]);
+  const rows = buildList(s, T).sections.find((x) => x.id === 'projects').rows;
+  const row = rows.find((r) => r.sel === 'project:app/app-wt-x-0a1b2c3d');
+  assert.equal(row.accText, '1 related');
+  assert.equal(row.state, 'idle', 'not a running job of its own');
+  assert.equal(rows.find((r) => r.sel === 'project:app/app-wt-x').accText, '1 running');
+  // an entry that is not counted leaves the row a running job of its group
+  const lost = groupJobs(treeState({ worktree: 'app-wt-x', rowTree: 'app-wt-x-0a1b2c3d', origin: { status: 'offline', updatedAt: T - 600_000 } })).find((g) => g.worktree === 'app-wt-x-0a1b2c3d');
+  assert.deepEqual([lost.counts.running, lost.counts.related], [1, 0]);
 });
 
 test('resolveSelection: jobs, machines, groups and notices; what is gone gives null', () => {

@@ -14,7 +14,7 @@
 import { agoShort, coarse, jobDot, jobTone, kindTone, machineDot, OS_NAME, STATUS } from './format.js';
 import { kindIcon, machineIcon } from './icons.js';
 import { badgesOf, hasSource, isExpectedFail, isFailPassed, isFailure, isGroup, isInfra, isLiveEntry, longWait, machineOf, namer, outcomeTone, placementWords, shortOutcome, splitSentence, statsOf, waitSince, waitWords } from './journal-model.js';
-import { FAILED_FRESH_SEC, finishedAge, groupJobs, groupOfJob, groupSentence, isAnnotated, isLive, jobSince, jobState, lastSeen, policyOf, POLICY_WARN, policyWords, progressOf, runFailures, runsOf, runsOn, sinceSec, visibleJobs } from './model.js';
+import { FAILED_FRESH_SEC, finishedAge, groupJobs, groupOfJob, groupSentence, isCoveredRow, isLive, jobSince, jobState, lastSeen, policyOf, POLICY_WARN, policyWords, progressOf, runFailures, runsOf, runsOn, sinceSec, visibleJobs } from './model.js';
 import { fuzzy } from './palette.js';
 import { jobKey } from './url.js';
 
@@ -232,8 +232,8 @@ export function groupJobRows(state, g, now, kind = '') {
 }
 
 // What counts as a job running: not a gate (a group entry: its jobs are the jobs), not one that is shown as unknown, and not a
-// process row annotated as running in an entry's worktree (it is listed, but the entry is the job).
-const isCounted = (item) => !item.stale && !(item.run && isGroup(item.run.e)) && !isAnnotated(item.j);
+// process row annotated as running in the worktree of an entry that is counted (it is listed, but the entry is the job).
+const isCounted = (state, item) => !item.stale && !(item.run && isGroup(item.run.e)) && !isCoveredRow(state, item.j);
 
 // The jobs running (or queued, or degraded), running first: [{ m, j }] for a process row of a machine that answers, [{ m, j, run }] for
 // a journal entry (`stale`: the machine it runs on does not answer, so it is listed as unknown and counted nowhere).
@@ -247,7 +247,7 @@ const runningJobs = (state) => {
 };
 
 // The job rows of the Overview pane: what runs now, at most 20, in the list's row shape. unning: buildList's, to not compute it twice.
-export function overviewJobRows(state, now, running = runningJobs(state).filter(isCounted)) {
+export function overviewJobRows(state, now, running = runningJobs(state).filter((item) => isCounted(state, item))) {
   return running
     .slice(0, DETAIL_LIMIT)
     .map((item) => rowOf('overview', state, item, now));
@@ -280,7 +280,7 @@ function groupRow(g, now) {
     icon: 'branch',
     iconTone: 'violet',
     state: running ? 'running' : failed ? 'failed' : 'idle',
-    accText: running ? `${running} running` : failed ? 'failed' : g.counts.queued ? `${g.counts.queued} queued` : unseen.length ? `${unseen.length} not seen` : 'idle',
+    accText: running ? `${running} running` : failed ? 'failed' : g.counts.queued ? `${g.counts.queued} queued` : unseen.length ? `${unseen.length} not seen` : g.counts.related ? `${g.counts.related} related` : 'idle',
     accTone: !running && failed ? 'red' : '',
     search: `${groupTitle(g)} ${g.projectId} ${g.machines.join(' ')}`,
   };
@@ -406,7 +406,7 @@ export function buildList(state, now, { query = '', filter = '' } = {}) {
   const freshFailed = freshFailures(state, now);
   const troubled = troubledMachines(state);
   const listed = runningJobs(state); // everything running, queued or degraded (what the Running section lists)
-  const running = listed.filter(isCounted); // what the counters and the Overview's cards count: a job once
+  const running = listed.filter((item) => isCounted(state, item)); // what the counters and the Overview's cards count: a job once
   const failedIds = new Set([...freshFailed.map(itemKey), ...failFirstPassed(state, now).map((r) => runSel(r.e))]);
   const finished = [
     ...state.machines.flatMap((m) => visibleJobs(state, m).map((j) => ({ m, j }))),

@@ -167,8 +167,9 @@ export function mountRun(host) {
       setText(liveNote, young ? `Starting on ${onName}: no process seen there yet.` : `No process seen on ${onName || 'the machine'} yet. A command that no process rule of that machine matches shows no live numbers.`);
     }
 
-    // related: process rows annotated as running in this job's worktree, apart from the linked ones whose numbers are the job's
-    const related = (e.related ?? []).map((f) => ({ f, m: state.machines.find((x) => x.id === f.machine) })).map(({ f, m }) => ({ m, j: m?.jobs.find((x) => x.id === f.jobId) })).filter(({ j }) => j);
+    // related: process rows annotated as running in this job's worktree, apart from the linked ones whose numbers are the job's. Built
+    // from the rows, not from `e.related` (filled only while the row's machine answers), so it agrees with the row's own text.
+    const related = state.machines.flatMap((m) => m.jobs.filter((j) => j.inWorktreeOf === e.key).map((j) => ({ m, j })));
     setHidden(relatedBlock.el, related.length === 0);
     syncItems(relatedBody, related.map(({ m, j }) => ({ label: j.label || j.id, value: j.state || '', sub: [m.name || m.id, j.summary].filter(Boolean).join(' · ') })));
 

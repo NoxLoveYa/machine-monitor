@@ -228,10 +228,14 @@ An annotated row is served with `inWorktreeOf: <entry key>`; it is **not merged*
   (a `warn` stays a `warn`, and is a warning under Needs attention);
 - the page words it "in the worktree of: <job label>" with a link to the job (the pane says "Runs in the worktree of: …", not "The
   scheduler placed this job");
-- it is **not counted** as a job of its own: the header's "N running", the Overview, the machine tile, the palette and the job
-  counts count the entry once;
+- it is **not counted** as a job of its own while its entry is counted: the header's "N running", the Overview, the machine tile, the
+  palette and the job counts count the entry once. An entry whose origin machine does not answer is listed as unknown and counted
+  nowhere: the server then does not annotate a row of its worktree, and the page counts a row that is annotated all the same (from an
+  earlier answer) as a job of its own, so a running process is never counted nowhere. The Projects list counts a row under the
+  entry's worktree group as "related", not as a second running job;
 - it is not in the entry's `links`, so the job's live numbers (CPU, memory, progress, log) stay those of its own process. The
-  entry lists it in `related: [{ machine, jobId }]`, and the job's pane lists these apart from the numbers, under "Related processes";
+  entry lists it in `related: [{ machine, jobId }]` (only while the row's machine answers); the job's pane builds its "Related
+  processes" list from the rows' `inWorktreeOf` instead, so it agrees with the row's own text even when the machine is offline;
 - a machine that stops answering keeps `inWorktreeOf` of its last answer (as it keeps `journalId`), without a verdict.
 
 **Known limit.** An old parent loop (`while(1){ host.exe }`) that restarts its child inside the attempt's window gets the child

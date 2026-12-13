@@ -323,14 +323,29 @@ test('a journal job\'s pane: where and why, who dispatched it, the timeline of i
   w.els.detail.querySelector('.placed .link').click();
   assert.equal(w.title(), 'cargo check -p core', 'the link opens the job');
   // the job lists the annotated row apart from its own process: no live numbers are borrowed from it, and the row is a row of the list
-  const related = entries.map((e) => (e === live ? { ...e, links: [], related: [{ machine: 'builder', jobId: 'p1' }] } : e));
+  // the list is built from the rows' own `inWorktreeOf` (the entry's `related` is empty here, as it is while the row's machine does not answer)
+  const related = entries.map((e) => (e === live ? { ...e, links: [], related: [] } : e));
   const r = await boot({ hash: `#sel=run%3A${encodeURIComponent(live.key)}`, state: raw(now, { entries: related, machines: { builder: { jobs: [{ id: 'p1', kind: 'build', label: 'cargo check', state: 'running', elapsedSec: 40, cpu: 240, inWorktreeOf: live.key }] } } }) });
-  const block = r.pane().querySelectorAll('.dsec').find((b) => b.querySelector('h3')?.textContent === 'Related processes');
+  const relatedBlock = (page) => page.pane().querySelectorAll('.dsec').find((b) => b.querySelector('h3')?.textContent === 'Related processes');
+  const block = relatedBlock(r);
   assert.equal(block.hidden, false);
   assert.match(block.textContent, /cargo check/);
+  // the entry's own list does not make a row related: only the row's annotation does
+  const unlisted = await boot({ hash: `#sel=run%3A${encodeURIComponent(live.key)}`, state: raw(now, { entries: entries.map((e) => (e === live ? { ...e, links: [], related: [{ machine: 'builder', jobId: 'p1' }] } : e)), machines: { builder: { jobs: [{ id: 'p1', kind: 'build', label: 'cargo check', state: 'running', elapsedSec: 40 }] } } }) });
+  assert.equal(relatedBlock(unlisted).hidden, true);
   assert.ok(r.row('job:builder/p1'), 'the annotated row is in the list, beside the entry');
   assert.ok(r.row(`run:${live.key}`));
   assert.equal(r.pane().querySelector('.tiles').hidden, true, 'no numbers of the job from the annotated row');
+});
+
+test('the Overview\'s "N jobs were running on X" counts the jobs of a machine that does not answer once: not the merged rows, not the annotated ones of a counted job', async () => {
+  const now = Date.now();
+  const entries = served(now);
+  const live = entries.find((e) => e.id === '20261213082903808-4103-637'); // running on builder
+  const row = (id, extra = {}) => ({ id, kind: 'build', label: id, state: 'running', elapsedSec: 40, ...extra });
+  const jobs = [row('plain'), row('merged', { journalId: K('20261213082903808-4103-637') }), row('tree', { inWorktreeOf: live.key })];
+  const o = await boot({ hash: '#sel=overview', state: raw(now, { entries, machines: { mini: { status: 'offline', updatedAt: now - 300_000, jobs } } }) });
+  assert.match(o.els.detail.querySelector('.quiet .say').textContent, /^Nothing is running on the machines that answer\. 1 job was running on Mini when it last reported\.$/);
 });
 
 test('a gate lists its jobs; a job of it links back to the gate', async () => {

@@ -126,7 +126,7 @@ export function buildIndex(state, now, { view = '', filter = '', keysOn = true, 
   for (const m of state.machines) {
     const live = isLive(m);
     const hl = m.health || {};
-    const running = countedJobs(state, m).filter((j) => j.state === 'running' || j.state === 'degraded').length + runsOn(state, m.id).filter((r) => r.e.state === 'running').length; // as the fleet strip counts
+    const running = countedJobs(state, m).filter((j) => j.state === 'running' || j.state === 'degraded').length + runsOn(state, m.id).filter((r) => r.e.state === 'running' && r.originLive).length; // as the fleet strip counts
     const jobsText = !running ? '' : live ? `${running} running` : `${running} not seen`;
     const status = (STATUS[m.paused ? 'paused' : m.status] || STATUS.offline)[1].toLowerCase();
     const sub = [status, jobsText, live && Number.isFinite(hl.cpu?.pct) ? `CPU ${Math.round(hl.cpu.pct)}%` : ''].filter(Boolean).join(' · ');

@@ -329,6 +329,15 @@ test('worktree: a machine that stops answering keeps the row annotated, with no 
   assert.equal(poller.snapshot().find((m) => m.id === 'builder').jobs.find((j) => j.id === 'proc-40').inWorktreeOf, undefined);
 });
 
+test('worktree: an entry whose origin machine does not answer is listed as unknown: no row is annotated with it', async () => {
+  const { poller } = await polled({ builderRules: true, builder: withHost(hostRow(40, DOCS)) });
+  const row = () => poller.snapshot().find((m) => m.id === 'builder').jobs.find((j) => j.id === 'proc-40');
+  assert.equal(row().inWorktreeOf, KEY(ID.job));
+  poller.machines[0].status = 'offline'; // `main` read the file and dispatched the job
+  assert.equal(row().inWorktreeOf, undefined, 'the row is the only sign of the work: a plain row, counted by the page');
+  assert.deepEqual(poller.journal().entries.find((e) => e.id === ID.job).related, []);
+});
+
 test('worktree: with no running job of the worktree on the machine a row stays a plain row with its warning', async () => {
   const idle = listing([line(finished('20261213130000000-4242-fff')), line(live('20261213140900000-4242-c7a', { worktree: 'app-wt-other' }))]);
   const { job, entry } = await polled({ builderRules: true, journal: idle, builder: withHost(hostRow(40, DOCS)) });

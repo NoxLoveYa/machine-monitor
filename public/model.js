@@ -77,9 +77,11 @@ export const isMerged = (j) => Boolean(j.journalId || j.foldedInto);
 export const visibleJobs = (state, m) => m.jobs.filter((j) => !isMerged(j));
 
 // A process row the server only annotated (inWorktreeOf: the entry whose worktree it runs in) is neither merged nor hidden: it is a
-// row of every list with its own verdict. It is not counted as a job of its own (the totals count the entry, once).
-export const isAnnotated = (j) => Boolean(j.inWorktreeOf);
-export const countedJobs = (state, m) => visibleJobs(state, m).filter((j) => !isAnnotated(j));
+// row of every list with its own verdict. It is not counted as a job of its own while its entry is (the totals count the entry, once).
+// An annotated row whose entry is counted: a live entry whose dispatcher and machine answer. When the entry is listed as unknown (its
+// dispatcher stopped answering), the row is the only sign of the work, so it counts as a job again.
+export const isCoveredRow = (state, j) => Boolean(j.inWorktreeOf) && runsOf(state).some((r) => r.e.key === j.inWorktreeOf && isLiveEntry(r.e) && r.originLive && isLive(r.m));
+export const countedJobs = (state, m) => visibleJobs(state, m).filter((j) => !isCoveredRow(state, j));
 
 // What an entry reads as in the job states of the page: running, queued (waiting), done, failed (infra and the time limit too), stopped.
 function jobStateOfEntry(e, wantedGate = false) {
@@ -229,7 +231,7 @@ export function fleetOf(state, now) {
     const qWaiting = items.filter((i) => i.state !== 'running' && i.state !== 'unknown').length;
     const queue = [qRunning ? `${qRunning} running` : '', qWaiting ? `${qWaiting} waiting` : ''].filter(Boolean).join(' · ');
     const jobs = visibleJobs(state, m);
-    const counted = jobs.filter((j) => !isAnnotated(j));
+    const counted = countedJobs(state, m);
     const runs = runsOn(state, m.id);
     return {
       id: m.id,
@@ -244,7 +246,7 @@ export function fleetOf(state, now) {
       mem: hl.mem?.total ? (hl.mem.used / hl.mem.total) * 100 : null,
       gpu: gpuSummary(hl),
       reason: m.error || (noData.length ? `no data: ${noData.join(', ')}` : ''),
-      running: counted.filter((j) => j.state === 'running' || j.state === 'degraded').length + runs.filter((r) => r.e.state === 'running').length,
+      running: counted.filter((j) => j.state === 'running' || j.state === 'degraded').length + runs.filter((r) => r.e.state === 'running' && r.originLive).length, // an entry whose dispatcher is silent is unknown, as in the header
       failed: jobs.filter((j) => j.state === 'failed' && finishedAge(m, j, now, extra) < TILE_FAILED_SEC).length + runFailures(state, now, TILE_FAILED_SEC).filter((r) => r.e.ranOn === m.id).length,
       policy: m.jobs.filter((j) => policyOf(m, j) === 'warn').length,
       queue: queue ? `queue ${queue}` : '',
@@ -263,7 +265,7 @@ export function groupJobs(state) {
   const groups = new Map();
   const machineOrder = new Map(state.machines.map((m, i) => [m.id, i]));
   const add = (key, init) => {
-    if (!groups.has(key)) groups.set(key, { key, ...init, active: false, idle: false, counts: { running: 0, queued: 0, degraded: 0, failed: 0, done: 0, stale: 0 }, asOf: state.generatedAt, machines: [], rows: [] });
+    if (!groups.has(key)) groups.set(key, { key, ...init, active: false, idle: false, counts: { running: 0, queued: 0, degraded: 0, failed: 0, done: 0, stale: 0, related: 0 }, asOf: state.generatedAt, machines: [], rows: [] });
     return groups.get(key);
   };
   // A process row (`run` undefined) or a journal entry (`run`: the entry, `job` its job-shaped copy) is one row of its group.
@@ -283,8 +285,10 @@ export function groupJobs(state) {
     const live = isLive(m) && originLive; // a running entry whose dispatcher machine is silent is not known to run
     const key = run ? `run:${run.key}` : jobKey(m.id, job.id);
     group.rows.push({ key, machineId: m.id, machineName: m.name || m.id, updatedAt: m.updatedAt, live, job, run, order: [STATE_ORDER[job.state] ?? 5, machineOrder.get(m.id) ?? 1e9, index] });
+    // A running process row of an entry's worktree (its entry counted) is that job's: listed here, counted apart, never as a second job.
+    if (!run && live && RUNNING_LIKE.has(job.state) && isCoveredRow(state, job)) group.counts.related++;
     // What "is running" says nothing about a machine that is not live: those rows are counted apart, as stale.
-    if (!live && RUNNING_LIKE.has(job.state)) group.counts.stale++;
+    else if (!live && RUNNING_LIKE.has(job.state)) group.counts.stale++;
     else if (job.state in group.counts && job.state !== 'stale') group.counts[job.state]++;
     if ((m.name || m.id) && !group.machines.includes(m.name || m.id)) group.machines.push(m.name || m.id);
   };

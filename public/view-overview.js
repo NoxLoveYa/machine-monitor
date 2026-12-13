@@ -9,7 +9,7 @@ import { gapOf } from './history.js';
 import { icon, machineIcon, setIcon } from './icons.js';
 import { hasSource, isGroup, isLiveEntry } from './journal-model.js';
 import { fleetLede, jobSel, overviewJobRows, splitText } from './list-model.js';
-import { finishedAge, fleetOf, isStale, lastSeen, POLICY_WARN, runsOf, sinceSec, visibleJobs } from './model.js';
+import { countedJobs, finishedAge, fleetOf, isStale, lastSeen, POLICY_WARN, runsOf, sinceSec, visibleJobs } from './model.js';
 import { ticker } from './motion.js';
 import { createSpark } from './sparkline.js';
 
@@ -162,7 +162,7 @@ export function mountOverview(host) {
     // the heading counts what the lede counts (running, not queued) and names the queued ones the lede names after it
     setText(jobsCount, total ? `${counts.running}${counts.queued ? ` · ${counts.queued} queued` : ''}` : '');
     // Nothing running: jobs of a machine that does not answer are not running as far as the page knows, and it says so.
-    const unseen = state.machines.flatMap((m) => m.jobs.filter((j) => isStale(m, j)).map(() => m.name || m.id));
+    const unseen = state.machines.flatMap((m) => countedJobs(state, m).filter((j) => isStale(m, j)).map(() => m.name || m.id));
     const names = [...new Set(unseen)];
     const n = unseen.length;
     setText(emptyText, n ? `Nothing is running on the machines that answer. ${n} ${n === 1 ? 'job was' : 'jobs were'} running on ${names.join(', ')} when ${names.length === 1 ? 'it' : 'they'} last reported.` : 'Nothing running.');
