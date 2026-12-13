@@ -7,8 +7,9 @@ import { block } from './detail-parts.js';
 import { agoShort, coarse, machineDot, OS_NAME, pctTone, ratioOf, STATUS } from './format.js';
 import { gapOf } from './history.js';
 import { icon, machineIcon, setIcon } from './icons.js';
-import { fleetLede, jobSel, overviewJobRows } from './list-model.js';
-import { finishedAge, fleetOf, isStale, lastSeen, POLICY_WARN, sinceSec } from './model.js';
+import { hasSource, isGroup, isLiveEntry } from './journal-model.js';
+import { fleetLede, jobSel, overviewJobRows, splitText } from './list-model.js';
+import { finishedAge, fleetOf, isStale, lastSeen, POLICY_WARN, runsOf, sinceSec, visibleJobs } from './model.js';
 import { ticker } from './motion.js';
 import { createSpark } from './sparkline.js';
 
@@ -129,7 +130,12 @@ export function mountOverview(host) {
   const jobsBlock = block('Running now', jobs, more, empty);
   const jobsCount = h('span');
   jobsBlock.heading.append(jobsCount);
-  const el = h('div', { class: 'dv' }, h('div', { class: 'd-head' }, h('div', { class: 'hx' }, title, lede)), machinesBlock.el, jobsBlock.el);
+  // the job journal, in one muted line under the machine cards: where the last jobs ran, and a link to the Jobs pane
+  const splitLine = h('span');
+  const splitLink = h('button', { class: 'link', type: 'button', text: 'Open the job split' });
+  splitLink.addEventListener('click', () => host.openJobs && host.openJobs({}));
+  const jobsLine = h('p', { class: 'muted jline', hidden: true }, splitLine, ' ', splitLink);
+  const el = h('div', { class: 'dv' }, h('div', { class: 'd-head' }, h('div', { class: 'hx' }, title, lede)), machinesBlock.el, jobsLine, jobsBlock.el);
 
   function update(data, ctx) {
     const { state, now, counts } = ctx;
@@ -141,6 +147,9 @@ export function mountOverview(host) {
       lo.sig = sig;
       lo.replaceChildren(...text.lo.map((piece) => (piece.bad ? h('em', { text: piece.text }) : piece.text)));
     }
+    const source = hasSource(state);
+    setText(splitLine, source ? `Job split: ${splitText(state)}.` : '');
+    setHidden(jobsLine, !source);
     const fleet = fleetOf(state, now);
     syncList(cards, fleet, (f) => f.id, (f) => createCard(host, f), (card, f) => updateCard(card, f, state.machines.find((m) => m.id === f.id), now, ctx.history.get(f.id)));
     // the cards are built for the first JOB_CARDS only, the totals come from the whole list (overviewJobRows would stop at 20)
@@ -159,7 +168,7 @@ export function mountOverview(host) {
     setText(emptyText, n ? `Nothing is running on the machines that answer. ${n} ${n === 1 ? 'job was' : 'jobs were'} running on ${names.join(', ')} when ${names.length === 1 ? 'it' : 'they'} last reported.` : 'Nothing running.');
     setData(empty, 'long', n ? '' : null);
     const last = lastFinished(state, now);
-    lastRow = last ? { sel: jobSel(last.m.id, last.j.id), key: '' } : null;
+    lastRow = last ? { sel: last.run ? `run:${last.run.e.key}` : jobSel(last.m.id, last.j.id), key: '' } : null;
     if (last) {
       setText(lastJob, last.j.label || last.j.id);
       setText(lastAfter, ` ${last.j.state === 'failed' ? 'failed' : 'finished'} ${agoShort(last.age)}`);
@@ -176,12 +185,12 @@ export function mountOverview(host) {
 function lastFinished(state, now) {
   const extra = sinceSec(state, now);
   let best = null;
-  for (const m of state.machines) {
-    for (const j of m.jobs) {
-      if (j.state !== 'done' && j.state !== 'failed') continue;
-      const age = finishedAge(m, j, now, extra);
-      if (!best || age < best.age) best = { m, j, age };
-    }
-  }
+  const consider = (m, j, run) => {
+    if (j.state !== 'done' && j.state !== 'failed') return;
+    const age = finishedAge(m, j, now, extra);
+    if (!best || age < best.age) best = { m, j, age, run };
+  };
+  for (const m of state.machines) for (const j of visibleJobs(state, m)) consider(m, j);
+  for (const r of runsOf(state)) if (!isLiveEntry(r.e) && !isGroup(r.e)) consider(r.m, r.j, r);
   return best;
 }

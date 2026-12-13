@@ -8,6 +8,7 @@ import { BEAMS_FRAG, BEAMS_PERIOD_S } from './bg-beams.js';
 import { clockShort } from './format.js';
 import { createHistory } from './history.js';
 import { mountKeys, readKeysOn, saveKeysOn, isTyping } from './keys.js';
+import { NO_FILTER } from './journal-model.js';
 import { buildList, groupSel, resolveSelection, stepRow, VIEW_SECTION } from './list-model.js';
 import { createFeed, groupJobs, mood, normalizeState } from './model.js';
 import { mountSpotlight, reduced, rowFxFor } from './motion.js';
@@ -15,7 +16,7 @@ import { buildIndex } from './palette.js';
 import { mountPalette } from './palette-ui.js';
 import { mountPerf, readShaderOn, saveShaderOn, startShader } from './shader.js';
 import { createAnnouncer } from './announce.js';
-import { hashWith, readHash, selFromHash } from './url.js';
+import { hashWith, readHash, readJobsFilter, selFromHash } from './url.js';
 import { mount as mountBanner } from './view-banner.js';
 import { mount as mountDetail } from './view-detail.js';
 import { mount as mountGlance } from './view-glance.js';
@@ -38,7 +39,8 @@ function start() {
   // drawn: a render with data has happened (before it nothing animates); returning: the tab was hidden, the next render is silent;
   // silent: the user changed the selection or the search, the next render does not animate (rows that appear were not "new");
   // started: the job keys the feed saw start in the last poll (only those rows get the sheen), used by one render.
-  const app = { state: null, feed: createFeed(), lastOk: 0, sel: '', rowKey: '', query: '', filter: '', viewHint: '', polling: false, seeding: false, drawn: false, returning: false, silent: false, started: new Set(), stale: false, keysOn: readKeysOn(), shaderOn: readShaderOn() };
+  // jobsFilter: the Jobs pane's filters (machine m, class c, project p, outcome o, text q), kept in the address next to `sel=jobs`.
+  const app = { jobsFilter: { ...NO_FILTER }, state: null, feed: createFeed(), lastOk: 0, sel: '', rowKey: '', query: '', filter: '', viewHint: '', polling: false, seeding: false, drawn: false, returning: false, silent: false, started: new Set(), stale: false, keysOn: readKeysOn(), shaderOn: readShaderOn() };
 
   const win = $('win');
   const search = $('q');
@@ -83,13 +85,15 @@ function start() {
   // Selects something (a click, an arrow key, the palette, a counter): remembers it in the address, redraws without animation, and on
   // a small screen slides the details in. `fromPane`: the choice was made inside the detail pane (a job of a machine, a machine card),
   // whose view is replaced: the focus goes to the title of the new one instead of falling to the page.
-  function select(sel, { rowKey = '', slide = true, fromPane = false } = {}) {
+  // `filter`: the Jobs pane's filters when the choice is that pane ("All jobs on Laptop"); any other choice leaves them behind.
+  function select(sel, { rowKey = '', slide = true, fromPane = false, filter = {} } = {}) {
     if (!sel) return;
     app.sel = sel;
     app.rowKey = rowKey;
     app.viewHint = '';
     app.silent = true;
-    writeAddress({ sel, view: '', m: '' });
+    app.jobsFilter = { ...NO_FILTER, ...(sel === 'jobs' ? filter : {}) };
+    writeAddress({ sel, view: '', ...app.jobsFilter });
     render();
     list.reveal(app.rowKey);
     if (slide) openPane();
@@ -120,7 +124,19 @@ function start() {
     if (focusList) $('list').focus({ preventScroll: true });
   }
 
-  const host = { select: (row, e) => select(row.sel, { rowKey: row.key, fromPane: Boolean(e && e.target && $('detail').contains(e.target)) }), back: () => closePane() };
+  const host = {
+    select: (row, e) => select(row.sel, { rowKey: row.key, fromPane: Boolean(e && e.target && $('detail').contains(e.target)) }),
+    back: () => closePane(),
+    // the Jobs pane, from a link in another pane (the machine's "All jobs on …", the Overview's line): its row in the list is highlighted
+    openJobs: (filter = {}) => select('jobs', { rowKey: 'fleet:jobs', fromPane: true, filter }),
+    // a change of one filter of the Jobs pane: kept in the address, the pane redraws (no entrance: nothing new arrived)
+    setJobsFilter(patch) {
+      app.jobsFilter = { ...app.jobsFilter, ...patch };
+      app.silent = true;
+      writeAddress(app.jobsFilter);
+      render();
+    },
+  };
   const list = mountList($('list'), host, search);
   const glance = mountGlance($('glance'), { select: (sel) => select(sel) });
   const detail = mountDetail($('detail'), host);
@@ -217,7 +233,7 @@ function start() {
     }
     app.rowKey = list.update(built, { key: app.rowKey, sel: app.sel }, { animate, fx, emptyText: app.query ? `Nothing matches “${app.query}”` : app.filter ? 'Nothing in this section' : state.machines.length === 0 ? 'No machines yet' : '' });
     glance.update(built.counts);
-    detail.update(resolved, app.sel, { now, state, counts: built.counts, running: built.running, history: past, rowIndex: built.rows.findIndex((r) => r.key === app.rowKey) }, state.machines.length === 0 ? 'machines' : 'selection');
+    detail.update(resolved, app.sel, { now, state, counts: built.counts, running: built.running, history: past, jobsFilter: app.jobsFilter, rowIndex: built.rows.findIndex((r) => r.key === app.rowKey) }, state.machines.length === 0 ? 'machines' : 'selection');
     banner.update(state);
     setAttr($('openBtn'), 'aria-disabled', resolved ? null : 'true');
     const fleet = `${state.machines.length} ${state.machines.length === 1 ? 'machine' : 'machines'} · ${built.counts.running} ${built.counts.running === 1 ? 'job' : 'jobs'} running`;
@@ -310,6 +326,7 @@ function start() {
     else if (t.kind === 'filter') setFilter(t.f);
     else if (t.kind === 'machine') jump(`machine:${t.id}`);
     else if (t.kind === 'job') jump(`job:${t.key}`);
+    else if (t.kind === 'run') jump(`run:${t.key}`);
     else if (t.kind === 'group') {
       const g = app.state && groupJobs(app.state).find((x) => x.key === t.key);
       if (g) jump(groupSel(g));
@@ -318,6 +335,7 @@ function start() {
       saveKeysOn(app.keysOn);
       render();
     } else if (t.name === 'shader') toggleShader();
+    else if (t.name === 'jobs') jump('jobs');
   }
 
   const palette = mountPalette($('palette'), $('search'), {
@@ -378,6 +396,7 @@ function start() {
     app.rowKey = '';
     app.viewHint = app.sel ? '' : s.view;
     app.filter = s.f;
+    app.jobsFilter = app.sel === 'jobs' ? readJobsFilter(location.hash) : { ...NO_FILTER };
     app.silent = true;
     render();
   });
@@ -410,6 +429,7 @@ function start() {
   app.sel = selFromHash(location.hash);
   app.viewHint = app.sel ? '' : fromAddress.view;
   app.filter = fromAddress.f;
+  app.jobsFilter = app.sel === 'jobs' ? readJobsFilter(location.hash) : { ...NO_FILTER };
   try {
     ingest(JSON.parse($('boot').textContent));
   } catch {

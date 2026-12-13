@@ -596,6 +596,74 @@ html[data-hidden] *, html[data-hidden] *::before, html[data-hidden] *::after { a
   .quiet .link { min-height: 44px; display: inline-flex; align-items: center; } /* a finger target of its own height */
 }
 
+/* ===== the job journal (docs/job-journal.md): word badges on a row, a journal job's pane, the Jobs pane =====
+   Every number is text and a colour only repeats a word; the bars draw at once under reduced motion (the rule below ends every transition).
+   No surface here is lit by a pointer, so none needs a film in the contrast test beyond the tile's own, which `.jm` and `.jrow` reuse. */
+.row .tt { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.row .tt .t { flex: 0 1 auto; min-width: 0; }
+.bds { display: inline-flex; gap: 4px; flex: none; }
+.bd { display: inline-block; padding: 1px 6px; border-radius: 99px; font: var(--w-med) var(--fs-0)/14px var(--font); color: var(--text-2); box-shadow: inset 0 0 0 1px rgb(255 255 255 / .16); white-space: nowrap; }
+.bd[data-tone="orange"] { color: var(--amber); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--amber) 45%, transparent); }
+.placed, .jline { margin: 14px 0 0; font-size: var(--fs-2); line-height: var(--lh-2); overflow-wrap: anywhere; }
+.jline .jsum { margin: 0 0 4px; }
+.ev span[data-tone] { color: var(--c); }
+.why dd .link { padding: 0; }
+.livenote { margin: 0 0 12px; font-size: var(--fs-2); line-height: var(--lh-2); }
+.jobs .jf { display: grid; gap: 10px; margin-top: 22px; }
+.seg { display: flex; flex-wrap: wrap; gap: 6px; }
+.sb { height: 30px; padding: 0 12px; border-radius: 99px; font: var(--w-med) var(--fs-1)/1 var(--font); color: var(--text-2); box-shadow: inset 0 0 0 1px rgb(255 255 255 / .14); white-space: nowrap; flex: none; }
+.sb:hover { color: var(--text); }
+.sb[aria-pressed="true"] { color: var(--text); font-weight: var(--w-bold); box-shadow: inset 0 0 0 1px rgb(255 255 255 / .6), inset 0 0 0 3px rgb(255 255 255 / .08); } /* the pressed one: a ring and bold words, no fill */
+.jsels { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(0, 1.4fr); gap: 10px; }
+.jfield { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.jl-label { font: var(--w-med) var(--fs-0)/var(--lh-1) var(--font); text-transform: uppercase; letter-spacing: var(--ls-label); color: var(--text-3); }
+.jsel, .jq { height: 36px; min-width: 0; width: 100%; padding: 0 10px; border: 0; border-radius: var(--r-1); background: rgba(0, 0, 0, .3); box-shadow: inset 0 0 0 1px var(--line-2); color: var(--text); font: var(--w-text) var(--fs-2)/1 var(--font); }
+.jsel option { background: #18181d; color: var(--text); }
+.jq::placeholder { color: var(--text-3); }
+.jsplit { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
+.jm, .jt .jrow:not(.jhead) { background: linear-gradient(180deg, rgba(255, 255, 255, .03), rgba(255, 255, 255, .012)); }
+.jm { padding: 14px 16px 16px; border-radius: var(--r-2); min-width: 0; box-shadow: inset 0 1px 0 rgb(255 255 255 / .06), inset 0 0 0 1px rgb(255 255 255 / .06); }
+.jm-h { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+.jm .nm { font: var(--w-bold) var(--fs-4)/var(--lh-4) var(--font); }
+.jm .jn { color: var(--text-2); font-size: var(--fs-2); }
+.jbar { position: relative; height: 8px; margin: 10px 0 8px; border-radius: 99px; overflow: hidden; background: rgba(255, 255, 255, .08); }
+.jbar > i { position: absolute; inset: 0; background: var(--c, var(--gray)); transform-origin: 0 50%; transform: scaleX(var(--p, 0)); transition: transform .6s var(--ease-out); } /* layers scaled to where each class ends, the longest at the bottom */
+.jbar > i[data-c="1"] { --c: var(--blue); } .jbar > i[data-c="2"] { --c: var(--green); } .jbar > i[data-c="3"] { --c: var(--violet); }
+.jbar > i[data-c="4"] { --c: var(--cyan); } .jbar > i[data-c="5"] { --c: var(--amber); } .jbar > i[data-c="6"] { --c: var(--gray); }
+.jleg { margin: 0; color: var(--text-2); font-size: var(--fs-2); line-height: var(--lh-2); overflow-wrap: anywhere; }
+.jfig { margin: 6px 0 0; color: var(--text-3); font-size: var(--fs-1); line-height: var(--lh-1); overflow-wrap: anywhere; }
+.jnote { margin: 10px 0 0; font-size: var(--fs-1); line-height: var(--lh-1); }
+.jt { display: grid; }
+.jrow { display: grid; grid-template-columns: minmax(90px, 1.2fr) minmax(70px, 1fr) minmax(70px, .8fr) minmax(100px, 1.5fr) 70px 70px 86px; gap: 0 12px; align-items: baseline; padding: 10px 6px; box-shadow: inset 0 -1px 0 rgb(255 255 255 / .05); font-size: var(--fs-2); line-height: var(--lh-2); }
+.jrow > * { min-width: 0; overflow-wrap: anywhere; }
+.jrow > :nth-child(n+5) { text-align: right; }
+.jrow > :nth-child(1) { font-weight: var(--w-bold); }
+.jhead { color: var(--text-3); font: var(--w-med) var(--fs-0)/var(--lh-1) var(--font); text-transform: uppercase; letter-spacing: var(--ls-label); }
+.jrow:not(.jhead) > :nth-child(n+2) { color: var(--text-2); }
+.jrow > [data-weak] { color: var(--amber); } /* fewer ran on the preferred machine than ran: the words "34 of 36" say it, the colour repeats it */
+.jempty-box { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+.jempty { margin: 0; }
+/* a narrow pane (the detail pane is a size container): the table's rows are two-line cards, their cells carry their labels */
+@container (max-width: 560px) {
+  .jt .jhead { display: none; }
+  .jt .jrow:not(.jhead) { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 14px; margin-bottom: 8px; padding: 12px 14px; border-radius: var(--r-2); box-shadow: inset 0 0 0 1px rgb(255 255 255 / .06); }
+  .jt .jrow:not(.jhead)::after { content: ""; order: 2; flex-basis: 100%; height: 0; }
+  .jt .jrow:not(.jhead) > :nth-child(1) { order: 0; flex: 1 1 0; color: var(--text); }
+  .jt .jrow:not(.jhead) > :nth-child(3) { order: 1; flex: none; text-align: left; color: var(--text); }
+  .jt .jrow:not(.jhead) > :nth-child(3)::before { content: "ran there "; color: var(--text-3); }
+  .jt .jrow:not(.jhead) > :nth-child(n+4), .jt .jrow:not(.jhead) > :nth-child(2) { order: 3; flex: none; text-align: left; font-size: var(--fs-1); line-height: var(--lh-1); color: var(--text-3); }
+  .jt .jrow:not(.jhead) > :nth-child(2)::before, .jt .jrow:not(.jhead) > :nth-child(n+4)::before { content: attr(data-label) " "; }
+  .jsels { grid-template-columns: minmax(0, 1fr); }
+  .jsplit { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 900px) {
+  .jobs .seg { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding: 2px; margin: -2px; } /* one row of chips that scrolls sideways */
+}
+@media (pointer: coarse) {
+  .sb, .jsel, .jq { min-height: 44px; }
+  .placed .link, .jline .link, .why .link, .jempty-box .link { min-height: 44px; display: inline-flex; align-items: center; } /* a finger target of its own height */
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 1ms !important; animation-iteration-count: 1 !important; animation-delay: 0ms !important; transition-duration: 1ms !important; transition-delay: 0ms !important; } /* the digits' own transition-delay (.tk) would keep a glyph invisible for up to 80ms */
   .bar[data-running] > i::after, .conn .dot::after { animation: none !important; display: none; }
@@ -627,4 +695,8 @@ html[data-hidden] *, html[data-hidden] *::before, html[data-hidden] *::after { a
   .quiet { border-top: 1px solid CanvasText; border-bottom: 1px solid CanvasText; } .quiet[data-long] { border: 1px solid CanvasText; }
   .log .ts, .log .lv { color: GrayText; }
   .tile, .mcard, .jcard, .log, .code, .cmdline, .messages li, .banner { border: 1px solid CanvasText; }
+  .jm, .jsel, .jq, .bd { border: 1px solid CanvasText; }
+  .jbar, .jbar > i, .sb { forced-color-adjust: none; border: 1px solid CanvasText; }
+  .sb[aria-pressed="true"] { outline: 2px solid Highlight; }
+  .jrow { border-bottom: 1px solid GrayText; }
 }

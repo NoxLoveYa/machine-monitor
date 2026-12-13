@@ -6,7 +6,8 @@ import { agoShort, bytes, degrees, duration, machineDot, OS_NAME, STATUS, watts 
 import { block, banner, factRows, headIcon, setTile, syncItems, syncKv, tile } from './detail-parts.js';
 import { gapOf } from './history.js';
 import { machineIcon } from './icons.js';
-import { machineJobRows } from './list-model.js';
+import { dispatchLine, hasSource, machineLine, statsOf } from './journal-model.js';
+import { machineJobRows, nameOfIn } from './list-model.js';
 import { createRow, updateRow } from './list-row.js';
 import { gpusOf, isLive, policyOf } from './model.js';
 
@@ -21,7 +22,7 @@ const powerLine = (p) => {
   return [source, p.mode, p.sleepDisabled ? 'sleep disabled' : ''].filter(Boolean).join(' · ');
 };
 
-// host: { select(row) } for a click on one of its jobs.
+// host: { select(row) } for a click on one of its jobs, { openJobs(filter) } for "All jobs on …".
 export function mountMachine(host) {
   const title = h('h2');
   const crumbs = h('p', { class: 'crumbs' });
@@ -36,7 +37,14 @@ export function mountMachine(host) {
   const queues = h('div', { class: 'queues' });
   const jobs = h('div', { class: 'jl', role: 'list', 'aria-label': 'Jobs on this machine' });
   const jobsBlock = block('Jobs on this machine', jobs);
-  const el = h('div', { class: 'dv' }, h('div', { class: 'd-head' }, head.el, h('div', { class: 'hx' }, title, crumbs), pill), note.el, tiles, hardwareBlock.el, notes, queues, jobsBlock.el);
+  // the job journal's view of this machine, under its jobs: where the last 100 jobs ran, and what it dispatches
+  const split = h('p', { class: 'muted jsum' });
+  const dispatching = h('p', { class: 'muted jsum' });
+  const allJobs = h('button', { class: 'link', type: 'button' });
+  const jobsLine = h('div', { class: 'jline' }, split, dispatching, allJobs);
+  let machineId = '';
+  allJobs.addEventListener('click', () => host.openJobs && host.openJobs({ m: machineId }));
+  const el = h('div', { class: 'dv' }, h('div', { class: 'd-head' }, head.el, h('div', { class: 'hx' }, title, crumbs), pill), note.el, tiles, hardwareBlock.el, notes, queues, jobsBlock.el, jobsLine);
 
   function updateNotes(m) {
     syncList(
@@ -142,8 +150,21 @@ export function mountMachine(host) {
     syncKv(hardware, shown);
     updateNotes(m);
     updateQueues(m);
-    setHidden(jobsBlock.el, m.jobs.length === 0);
-    syncList(jobs, machineJobRows(ctx.state, m, now), (r) => r.key, () => createRow(host, { inPane: true }), (rowEl, r) => updateRow(rowEl, r, false));
+    const jobRows = machineJobRows(ctx.state, m, now);
+    setHidden(jobsBlock.el, jobRows.length === 0);
+    syncList(jobs, jobRows, (r) => r.key, () => createRow(host, { inPane: true }), (rowEl, r) => updateRow(rowEl, r, false));
+
+    machineId = m.id;
+    const entries = ctx.state.journal?.entries || [];
+    const line = hasSource(ctx.state) ? machineLine(statsOf(entries), m.id) : '';
+    const dispatch = hasSource(ctx.state) ? dispatchLine(entries, m.id, nameOfIn(ctx.state)) : '';
+    setText(split, line);
+    setHidden(split, !line);
+    setText(dispatching, dispatch);
+    setHidden(dispatching, !dispatch);
+    setText(allJobs, `All jobs on ${m.name || m.id}`);
+    setHidden(allJobs, !line);
+    setHidden(jobsLine, !line && !dispatch);
   }
 
   return { el, update };

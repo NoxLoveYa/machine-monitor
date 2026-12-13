@@ -3,7 +3,8 @@
 
 import { agoShort, duration, jobDot, kindTone, machineDot, OS_NAME, STATUS } from './format.js';
 import { kindIcon, machineIcon } from './icons.js';
-import { FAILED_FRESH_SEC, finishedAge, groupJobs, groupSentence, isLive, isStale, jobSince, lastSeen, progressOf } from './model.js';
+import { hasSource, isFailure, isGroup, isInfra, machineOf, namer, placementWords } from './journal-model.js';
+import { FAILED_FRESH_SEC, finishedAge, groupJobs, groupSentence, isLive, isStale, jobSince, lastSeen, progressOf, runsOf } from './model.js';
 
 const MAX_RESULTS = 50;
 const WORD_START = new Set([' ', '/', '-', '_', '·', '.']);
@@ -114,6 +115,7 @@ export function buildIndex(state, now, { view = '', filter = '', keysOn = true, 
   out.push(item('action:keys', 'action', keysOn ? 'Turn single-key shortcuts off' : 'Turn single-key shortcuts on', '', { kind: 'action', name: 'keys' }, { keywords: 'keyboard keys 1 2 3', icon: 'cog', right: 'action' }));
   out.push(item('action:shader', 'action', shaderOn ? 'Turn the background animation off' : 'Turn the background animation on', '', { kind: 'action', name: 'shader' }, { keywords: 'shader background gpu beams animation motion', icon: 'pulse', right: 'action' }));
   out.push(item('action:help', 'action', 'Keyboard shortcuts', '', { kind: 'action', name: 'help' }, { keywords: 'keys help ?', icon: 'queue', right: 'action' }));
+  if (hasSource(state)) out.push(item('action:jobs', 'action', 'Show the job split', '', { kind: 'action', name: 'jobs' }, { keywords: 'jobs job split scheduler history placement where ran', icon: 'queue', right: 'action' }));
   [['overview', 'Overview', '', 'grid'], ['projects', 'Projects', '1', 'branch'], ['machines', 'Machines', '2', 'desktop'], ['activity', 'Recently finished', '3', 'ok']].forEach(([id, title, key, glyph]) => {
     out.push(item(`view:${id}`, 'view', title, 'view', { kind: 'view', view: id }, { key, current: view === id, icon: glyph, iconTone: id === 'projects' ? 'violet' : 'neutral', right: 'view' }));
   });
@@ -136,6 +138,7 @@ export function buildIndex(state, now, { view = '', filter = '', keysOn = true, 
     const name = g.type === 'project' ? `${g.name} / ${g.worktree}` : g.name;
     out.push(item(`group:${g.key}`, 'group', name, g.idle ? `idle · ${g.machines.join(', ')}` : sentence || 'quiet', { kind: 'group', key: g.key }, { keywords: g.projectId, tone: 'violet', icon: 'branch', right: g.type === 'project' ? 'project' : 'group' }));
     for (const r of g.rows) {
+      if (r.run) continue; // a journal entry: indexed below, with the gates
       const j = r.job;
       const m = state.machines.find((x) => x.id === r.machineId);
       const stale = isStale(m, j);
@@ -144,6 +147,16 @@ export function buildIndex(state, now, { view = '', filter = '', keysOn = true, 
       const pct = !stale && (j.state === 'running' || j.state === 'degraded') ? progressOf(j, jobSince(m, now)).pct : null;
       out.push(item(`job:${r.key}`, 'job', j.label || j.id, [r.machineName, where, jobText(j, extra, stale ? lastSeen(m, now) : '', finishedAge(m, j, now, extra))].filter(Boolean).join(' · '), { kind: 'job', key: r.key }, { tone: stale ? 'gray' : JOB_TONE[j.state] || 'gray', iconTone: stale ? 'gray' : j.state === 'queued' ? 'gray' : kindTone(j.kind), st: jobDot(j.state, stale), icon: kindIcon(j.kind), right: pct !== null ? `${pct}%` : stale ? 'last seen' : j.state, keywords: `${j.kind || ''} ${j.project || ''}`, attention: failedNow }));
     }
+  }
+  // the jobs of the job journal (and its gates): found by label, class, machine and run id (`!`)
+  const nameOf = namer(state.machines);
+  for (const { e, m, j } of runsOf(state)) {
+    const stale = isStale(m, j);
+    const on = machineOf(e);
+    const failedNow = (isFailure(e) || isInfra(e)) && finishedAge(m, j, now, extra) < FAILED_FRESH_SEC;
+    const pct = !stale && j.state === 'running' ? progressOf(j, jobSince(m, now)).pct : null;
+    const runIds = e.attempts.flatMap((a) => [a.runId, a.machine]).filter(Boolean).join(' ');
+    out.push(item(`run:${e.key}`, 'job', e.label, [on ? nameOf(on) : e.state === 'running' ? '' : 'waiting', e.class, jobText(j, extra, stale ? lastSeen(m, now) : '', finishedAge(m, j, now, extra)), placementWords(e)].filter(Boolean).join(' · '), { kind: 'run', key: e.key }, { tone: stale ? 'gray' : JOB_TONE[j.state] || 'gray', iconTone: stale ? 'gray' : j.state === 'queued' ? 'gray' : kindTone(j.kind), st: jobDot(j.state, stale), icon: isGroup(e) ? 'check' : kindIcon(e.kind), right: pct !== null ? `${pct}%` : stale ? 'last seen' : j.state, keywords: `${e.kind} ${e.project} ${e.class} ${e.id} ${runIds}`, attention: failedNow }));
   }
   return out;
 }

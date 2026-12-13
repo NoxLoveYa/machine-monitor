@@ -6,18 +6,20 @@ import { icon } from './icons.js';
 import { mountEmpty } from './view-empty.js';
 import { mountGroup } from './view-group.js';
 import { mountJob } from './view-job.js';
+import { mountJobs } from './view-jobs.js';
 import { mountMachine } from './view-machine.js';
 import { mountNotice } from './view-notice.js';
 import { mountOverview } from './view-overview.js';
+import { mountRun } from './view-run.js';
 
-// root: the #detail element. host: { select(row), back() }.
+// root: the #detail element. host: { select(row), back(), openJobs(filter), setJobsFilter(filter) }.
 export function mount(root, host) {
   const back = h('button', { class: 'back', type: 'button' }, icon('back'), 'Back');
   back.addEventListener('click', () => host.back());
   const slot = h('div', { class: 'slot' });
   const empty = mountEmpty();
   root.append(back, slot);
-  const FACTORY = { job: () => mountJob(), machine: () => mountMachine(host), group: () => mountGroup(host), notice: () => mountNotice(host), overview: () => mountOverview(host) };
+  const FACTORY = { job: () => mountJob(host), run: () => mountRun(host), jobs: () => mountJobs(host), machine: () => mountMachine(host), group: () => mountGroup(host), notice: () => mountNotice(host), overview: () => mountOverview(host) };
   let current = null; // { key, type, view }
   let at = -1; // the index in the list of the row the pane shows
 

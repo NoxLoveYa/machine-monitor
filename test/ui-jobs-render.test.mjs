@@ -1,0 +1,380 @@
+import test, { mock, afterEach } from 'node:test';
+import assert from 'node:assert/strict';
+import { readdirSync, readFileSync } from 'node:fs';
+import { installDom } from './support/fake-dom.mjs';
+
+// The Jobs pane, a journal job's pane, the Overview line and the machine line: public/app.js run against the fake DOM on the shared
+// 100-entry fixture (invented names), at the width of a desktop window (1440 px) and of a phone (360 px: the small-screen layout).
+
+let dom;
+let imports = 0;
+let restore = [];
+afterEach(() => {
+  for (const fn of restore.reverse()) fn();
+  restore = [];
+  mock.timers.reset();
+});
+
+const DIR = new URL('./fixtures/journal-100/', import.meta.url);
+const files = readdirSync(DIR).filter((f) => f.endsWith('.json') && f !== 'expected.json');
+const fixture = files.map((f) => JSON.parse(readFileSync(new URL(f, DIR), 'utf8')));
+const ANCHOR = Math.max(...fixture.map((e) => e.updated));
+const K = (id) => `main/job-journal/${id}`;
+
+// The fixture's entries as /api/state serves them, moved so that the newest write was 30 s ago on the page's clock.
+function served(now, over = (e) => e) {
+  const delta = now - 30_000 - ANCHOR;
+  const t = (v) => (Number.isFinite(v) ? v + delta : v);
+  return fixture.map((e) => over({
+    ...e,
+    key: K(e.id), originMachine: 'main', originStatus: 'online', ranOn: e.kind === 'group' ? null : e.attempts.at(-1)?.machine ?? null, ranOnStatus: 'online', links: [], folded: [], dispatcherGone: false, ownerAlive: true, originAlive: true,
+    updated: t(e.updated),
+    times: Object.fromEntries(Object.entries(e.times).map(([k, v]) => [k, t(v)])),
+    origin: { ...e.origin, pidStart: t(e.origin.pidStart) },
+    owner: { ...e.owner, pidStart: t(e.owner.pidStart) },
+    attempts: e.attempts.map((a) => ({ ...a, started: t(a.started), ended: t(a.ended) })),
+    wait: e.wait ? { ...e.wait, since: t(e.wait.since), machines: e.wait.machines.map((m) => ({ ...m, downSince: t(m.downSince) })) } : null,
+  }));
+}
+function raw(now = Date.now(), { journal = true, entries = served(now), machines = {} } = {}) {
+  const machine = (id, name, os) => ({ id, name, os, transport: 'local', status: 'online', updatedAt: now - 1000, intervalMs: 3000, health: { cpu: { pct: 10, cores: 8 }, mem: { used: 1, total: 4 } }, jobs: [], ...machines[id] });
+  return {
+    generatedAt: now,
+    config: { version: 2, generation: 1 },
+    projects: [],
+    machines: [machine('main', 'Main', 'windows'), machine('builder', 'Builder', 'linux'), machine('mini', 'Mini', 'macos')],
+    ...(journal ? { journal: { entries, sources: [{ machine: 'main', name: 'job-journal', ok: true, entries: entries.length, live: 3, skipped: { unknownSchema: 0, bad: 0, big: 0, more: 0 } }] } } : {}),
+  };
+}
+
+async function boot({ hash = '', state = raw(), phone = false } = {}) {
+  for (const fn of restore.reverse()) fn();
+  restore = [];
+  mock.timers.reset();
+  dom = installDom();
+  restore.push(() => dom.restore());
+  mock.timers.enable({ apis: ['setTimeout'] });
+  const { document, document: { body } } = dom;
+  globalThis.matchMedia = (query) => ({ matches: /max-width/.test(query) ? phone : false, addEventListener() {}, query });
+  const els = {};
+  const make = (tag, id, parent = body) => {
+    const el = document.createElement(tag);
+    if (id) el.attrs.id = id;
+    parent.append(el);
+    els[id] = el;
+    return el;
+  };
+  make('main', 'stage');
+  const win = make('div', 'win');
+  for (const id of ['conn', 'conn-text', 'clock', 'glance', 'list', 'detail', 'fstat', 'live']) make('div', id, id === 'conn-text' ? els.conn : id === 'conn' ? body : id === 'list' || id === 'detail' || id === 'glance' || id === 'fstat' ? win : body);
+  make('div', 'banner', win);
+  els.list.classList.add('list');
+  make('input', 'q', win);
+  make('button', 'openBtn', win);
+  make('button', 'actBtn', win);
+  make('button', 'search', win);
+  make('dialog', 'palette');
+  make('script', 'boot').own = JSON.stringify(state);
+  globalThis.location.hash = hash;
+  const saved = { setInterval: globalThis.setInterval, fetch: globalThis.fetch, localStorage: Object.getOwnPropertyDescriptor(globalThis, 'localStorage') };
+  const intervals = [];
+  globalThis.setInterval = (fn, ms) => intervals.push({ fn, ms });
+  globalThis.fetch = async (url) => ({ ok: true, json: async () => (String(url).includes('/api/history') ? { generatedAt: 0, windowS: 300, machines: {} } : state) });
+  Object.defineProperty(globalThis, 'localStorage', { value: { getItem: () => null, setItem() {}, removeItem() {} }, configurable: true, writable: true });
+  restore.push(() => {
+    Object.assign(globalThis, { setInterval: saved.setInterval, fetch: saved.fetch });
+    if (saved.localStorage) Object.defineProperty(globalThis, 'localStorage', saved.localStorage);
+    else delete globalThis.localStorage;
+  });
+  await import(`../public/app.js?jobs${++imports}`);
+  const pane = () => els.detail.querySelector('.dv');
+  return {
+    els,
+    win,
+    tick: () => intervals.find((i) => i.ms === 1000).fn(),
+    hash: () => globalThis.location.hash,
+    title: () => els.detail.querySelector('h2')?.textContent,
+    pane,
+    lists: () => pane().querySelectorAll('.jl'), // the queue, then the history
+    chips: (n = 0) => pane().querySelectorAll('.seg')[n].querySelectorAll('.sb'),
+    selects: () => pane().querySelectorAll('.jsel'),
+    row: (sel) => els.list.querySelectorAll('.row').find((r) => r.parts.row.sel === sel),
+    rows: (list) => list.querySelectorAll('.row'),
+    sub: (row) => row.querySelector('.s').textContent,
+    acc: (row) => row.querySelector('.tx').textContent,
+  };
+}
+const pressed = (chips) => chips.filter((b) => b.attrs['aria-pressed'] === 'true').map((b) => b.textContent);
+const label = (b) => b.textContent;
+
+test('the Job split row is in the list with the split in a line; it opens the Jobs pane, which draws the figures of the fixture', async () => {
+  const p = await boot();
+  const row = p.row('jobs');
+  assert.ok(row, 'a Job split row under Overview');
+  assert.equal(row.querySelector('.t').textContent, 'Job split');
+  assert.equal(p.sub(row), 'last 100 · Mini 46 · Builder 44 · Main 5 (4 fallback)');
+  row.click();
+  assert.equal(p.title(), 'Job split');
+  assert.equal(p.hash(), '#sel=jobs');
+  // the split: one card per machine, jobs and busy time in text
+  const cards = p.pane().querySelectorAll('.jm');
+  assert.deepEqual(cards.map((c) => c.querySelector('.nm').textContent), ['Mini', 'Builder', 'Main']);
+  assert.equal(cards[0].querySelector('.jn').textContent, '46 jobs · 41m 12s busy');
+  assert.match(cards[0].querySelector('.jleg').textContent, /compile \d+m/, 'the legend names the classes in words');
+  assert.equal(cards[2].querySelector('.jfig').textContent, '4 fallback · 1 -Local · 0 failed · 0 infra');
+  // the bar repeats the numbers: layers scaled to where each class ends (Builder, the busiest machine, is the full length)
+  const ends = (card) => card.querySelectorAll('.jbar i').map((s) => Number(s.style.getPropertyValue('--p')));
+  assert.ok(ends(cards[0]).every((v, i, all) => i === 0 || v < all[i - 1]), 'the longest layer is at the bottom');
+  assert.ok(Math.abs(ends(cards[0])[0] - 2472 / 4099) < 0.002, 'Mini busy 41m 12s of the 1h 08m of Builder');
+  assert.equal(ends(cards[1])[0], 1);
+  assert.equal(cards[0].querySelector('.jbar').attrs['aria-hidden'], 'true', 'the legend says it in words: the bar is not read out');
+  // by class: "ran there 30 of 39"
+  const byClass = Object.fromEntries(p.pane().querySelectorAll('.jbody .jrow').map((r) => [r.querySelector('[role="cell"]').textContent, r.querySelectorAll('[role="cell"]').map((c) => c.textContent)]));
+  assert.deepEqual(Object.keys(byClass), ['compile', 'heavy-test', 'portable-test', 'bash-test', 'gate']);
+  assert.deepEqual(byClass.compile, ['compile', 'Mini', '30 of 39', 'Builder 7 · Main 2', '2', '3', '20s']);
+  assert.deepEqual(byClass.gate, ['gate', 'Builder', '4 of 4', 'none', '0', '1', '3s']);
+  // the queue (the waiting entry, with its reasons) and the history (the 100 finished and the 2 running ones)
+  const [queue, history] = p.lists();
+  assert.deepEqual(p.rows(queue).map((r) => p.sub(r)), ['heavy-test · 2 of 3 · Builder busy flag · Mini slot taken']);
+  assert.equal(p.rows(history).length, 102);
+  assert.match(p.pane().querySelectorAll('h3').map((h) => h.textContent).join('|'), /Queue · 1\|History · 102/);
+});
+
+test('filters: a chip, a select, the outcome and a text each narrow the queue and the history, and each is written into the address', async () => {
+  const p = await boot({ hash: '#sel=jobs' });
+  const history = () => p.rows(p.lists()[1]);
+  assert.deepEqual(p.chips(0).map(label), ['All', 'Builder', 'Main', 'Mini']);
+  assert.deepEqual(pressed(p.chips(0)), ['All']);
+  p.chips(0).find((b) => label(b) === 'Mini').click();
+  assert.equal(p.hash(), '#sel=jobs&m=mini');
+  assert.deepEqual(pressed(p.chips(0)), ['Mini']);
+  assert.ok(history().length > 0 && history().every((r) => p.sub(r).startsWith('Mini')), 'only what ran on Mini');
+  p.chips(1).find((b) => label(b) === 'failed').click();
+  assert.equal(p.hash(), '#sel=jobs&m=mini&o=failed');
+  assert.ok(history().length > 0 && history().every((r) => /^(failed|time limit)/.test(p.acc(r))), 'failed ones (or past their time limit), with the word');
+  const [cls, project] = p.selects();
+  assert.deepEqual(cls.children.map((o) => o.textContent), ['All classes', 'bash-test', 'compile', 'gate', 'heavy-test', 'portable-test']);
+  assert.deepEqual(project.children.map((o) => o.textContent), ['All projects', 'app']);
+  cls.value = 'compile';
+  cls.dispatch('change');
+  assert.equal(p.hash(), '#sel=jobs&m=mini&o=failed&c=compile');
+  assert.ok(history().every((r) => p.sub(r).includes('compile')), 'only the class');
+  const search = p.pane().querySelector('.jq');
+  search.value = 'cargo check';
+  search.dispatch('input');
+  assert.match(p.hash(), /&q=cargo%20check$/);
+  // the whole window again: the figures do not follow the filters
+  assert.equal(p.pane().querySelectorAll('.jm').length, 3);
+  // clear
+  p.chips(0).find((b) => label(b) === 'All').click();
+  p.chips(1).find((b) => label(b) === 'Any outcome').click();
+  assert.equal(p.hash(), '#sel=jobs&c=compile&q=cargo%20check');
+});
+
+test('an empty result names the filters and offers to clear them', async () => {
+  const p = await boot({ hash: '#sel=jobs' });
+  const search = p.pane().querySelector('.jq');
+  search.value = 'zzzz';
+  search.dispatch('input');
+  const box = p.pane().querySelector('.jempty-box');
+  assert.equal(box.hidden, false);
+  assert.equal(box.querySelector('.jempty').textContent, 'No job matches text “zzzz”.');
+  const clear = box.querySelector('.link');
+  assert.equal(clear.hidden, false);
+  assert.equal(p.rows(p.lists()[1]).length, 0);
+  clear.click();
+  assert.equal(p.hash(), '#sel=jobs');
+  assert.equal(p.rows(p.lists()[1]).length, 102);
+  assert.equal(box.hidden, true);
+});
+
+test('the filters come back from the address on load, and a link to the pane from another place sets them: "All jobs on Builder"', async () => {
+  const p = await boot({ hash: '#sel=jobs&m=mini&o=failed' });
+  assert.deepEqual(pressed(p.chips(0)), ['Mini']);
+  assert.deepEqual(pressed(p.chips(1)), ['failed']);
+  assert.ok(p.rows(p.lists()[1]).length > 0);
+  // the machine pane: one line of the window, and the link
+  const q = await boot({ hash: '#sel=machine%3Abuilder' });
+  const line = q.els.detail.querySelectorAll('.jsum').map((n) => n.textContent).filter(Boolean);
+  assert.equal(line.length, 1, 'a machine that dispatches nothing has the one line');
+  assert.equal(line[0], 'Last 100: 44 jobs here, 1h 08m busy; heavy-test 28 · compile 7 · gate 4 · portable-test 4');
+  const link = q.els.detail.querySelector('.jline .link');
+  assert.equal(link.textContent, 'All jobs on Builder');
+  link.click();
+  assert.equal(q.hash(), '#sel=jobs&m=builder');
+  assert.equal(q.title(), 'Job split');
+  assert.deepEqual(pressed(q.chips(0)), ['Builder']);
+  // the Overview: one muted line with the split and a link
+  const o = await boot({ hash: '#sel=overview' });
+  const overview = o.els.detail.querySelector('.jline');
+  assert.equal(overview.hidden, false);
+  assert.match(overview.textContent, /^Job split: last 100 · Mini 46 · Builder 44 · Main 5 \(4 fallback\)\. Open the job split$/);
+  overview.querySelector('.link').click();
+  assert.equal(o.title(), 'Job split');
+  assert.equal(o.hash(), '#sel=jobs');
+});
+
+test('at 360 px: the same pane, the table\'s cells carry their labels so a row is a two-line card, the chips scroll sideways, the touch targets are 44 px', async () => {
+  const p = await boot({ hash: '#sel=jobs', phone: true });
+  assert.equal(p.title(), 'Job split');
+  const head = p.pane().querySelector('.jhead');
+  assert.deepEqual(head.querySelectorAll('[role="columnheader"]').map((c) => c.textContent), ['Class', 'Preferred', 'Ran there', 'Elsewhere', 'Fallbacks', 'Failures', 'Median wait']);
+  const first = p.pane().querySelector('.jbody .jrow');
+  assert.deepEqual(first.querySelectorAll('[role="cell"]').map((c) => c.attrs['data-label']), ['Class', 'Preferred', 'Ran there', 'Elsewhere', 'Fallbacks', 'Failures', 'Median wait']);
+  const css = readFileSync(new URL('../public/style.css', import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  const narrow = /@container \(max-width: 560px\) \{([\s\S]*?)\n\}/.exec(css)?.[1] ?? '';
+  assert.match(narrow, /\.jt \.jhead \{ display: none; \}/, 'no header row: each cell has its label');
+  assert.match(narrow, /\.jt \.jrow:not\(\.jhead\) \{ display: flex; flex-wrap: wrap;/, 'a row is a card');
+  assert.match(narrow, /\.jt \.jrow:not\(\.jhead\)::after \{ content: ""; order: 2; flex-basis: 100%;/, 'two lines: the class and "ran there" first, the rest under it');
+  assert.match(narrow, /attr\(data-label\)/, 'the labels come from the cells');
+  assert.match(narrow, /\.jsplit \{ grid-template-columns: minmax\(0, 1fr\); \}/);
+  assert.match(css, /@media \(max-width: 900px\) \{\s*\.jobs \.seg \{ flex-wrap: nowrap; overflow-x: auto;/, 'one row of chips that scrolls sideways');
+  assert.match(css, /@media \(pointer: coarse\) \{\s*\.sb, \.jsel, \.jq \{ min-height: 44px; \}/, 'a finger gets 44 px');
+});
+
+test('no job journal: no Job split row; the pane (reached by its address) says how to add the collector and shows no filters', async () => {
+  const p = await boot({ hash: '#sel=jobs', state: raw(Date.now(), { journal: false }) });
+  assert.equal(p.row('jobs'), undefined);
+  assert.equal(p.title(), 'Job split');
+  const howto = p.pane().querySelector('.dsec');
+  assert.equal(howto.hidden, false);
+  assert.match(howto.textContent, /No job journal connected/);
+  assert.match(howto.querySelector('pre').textContent, /"id": "job-journal"/);
+  assert.equal(p.pane().querySelector('.jf').hidden, true);
+  assert.equal(p.pane().querySelector('.jsplit').parent.hidden, true);
+});
+
+test('an empty journal: "No jobs recorded yet." and nothing to clear', async () => {
+  const p = await boot({ hash: '#sel=jobs', state: raw(Date.now(), { entries: [] }) });
+  assert.equal(p.row('jobs').querySelector('.s').textContent, 'No jobs recorded yet.');
+  assert.equal(p.pane().querySelector('.jempty').textContent, 'No jobs recorded yet.');
+  assert.equal(p.pane().querySelector('.jempty-box .link').hidden, true);
+});
+
+test('a source that left files out says so in a note: skipped files, and a read that stopped at its budget', async () => {
+  const state = raw();
+  state.journal.sources[0].skipped = { unknownSchema: 1, bad: 2, big: 0, more: 1 };
+  const p = await boot({ hash: '#sel=jobs', state });
+  const note = p.pane().querySelector('.jsrc');
+  assert.equal(note.hidden, false);
+  assert.equal(note.textContent, 'job-journal: files skipped (2 unreadable, 1 of an unknown schema). job-journal: the read hit its time budget, so older jobs may be missing from this view.');
+});
+
+test('the collector\'s notes on its machine (an origin no machine maps, a pidStart that is no time) show in the machine pane like any note and in the Jobs pane\'s note', async () => {
+  const origin = { id: 'job-journal-origin', label: 'Job journal', value: "2 live entries name origin 'desk', not this machine: map it with `machines`", tone: 'orange' };
+  const start = { id: 'job-journal-start', label: 'Job journal', value: '1 live entry has a pidStart that is not epoch milliseconds of the last year: liveness is not checked', tone: 'orange' };
+  const state = raw(Date.now(), { machines: { main: { notes: [origin, start] } } });
+  const p = await boot({ hash: '#sel=jobs', state });
+  const note = p.pane().querySelector('.jsrc');
+  assert.equal(note.hidden, false);
+  assert.equal(note.textContent, `Main: ${origin.value}. Main: ${start.value}.`);
+  const q = await boot({ hash: '#sel=machine%3Amain', state });
+  const shown = q.els.detail.querySelectorAll('.note').map((n) => n.querySelector('.note-row .k').textContent); // the machine pane's own note layout: the text is the first cell
+  assert.deepEqual(shown, [origin.value, start.value]);
+  assert.equal(q.els.detail.querySelector('.note .note-row').dataset.tone, 'orange');
+});
+
+test('a journal job\'s pane: where and why, who dispatched it, the timeline of its wait and attempts, the live numbers of its process; the process row opens it', async () => {
+  const now = Date.now();
+  const entries = served(now);
+  const live = entries.find((e) => e.id === '20261213082903808-4103-637'); // running on builder after an infra drop on mini
+  live.links = [{ machine: 'builder', jobId: 'p1' }];
+  const state = raw(now, { entries, machines: { builder: { jobs: [{ id: 'p1', kind: 'build', label: 'cargo check', state: 'running', elapsedSec: 40, cpu: 240, rssBytes: 2 ** 30, children: 3, journalId: live.key, progress: { done: 5, total: 10, label: '5 of 10' }, log: ['compiling a', 'compiling b'] }] } } });
+  const p = await boot({ hash: `#sel=run%3A${encodeURIComponent(live.key)}`, state });
+  assert.equal(p.title(), 'cargo check -p core');
+  const kv = p.pane().querySelector('.why');
+  const cells = kv.querySelectorAll('dd').map((d) => d.textContent);
+  assert.equal(cells[0], 'Builder (preferred: Mini)');
+  assert.equal(cells[1], 'fastest free (mini busy flag) · passed over: Mini busy flag');
+  assert.match(cells[2], /^Main · pid 4103 · dispatcher running$/);
+  assert.equal(kv.querySelectorAll('dt')[3].hidden, true, 'no parent: no row');
+  const steps = p.pane().querySelectorAll('.steps .ev').map((s) => s.querySelector('span').textContent);
+  assert.equal(steps[0], 'Requested');
+  assert.ok(steps.includes('Attempt 1 on Mini · dropped after 8s · infra: push failed'), steps.join('\n'));
+  assert.match(steps.at(-1), /^Attempt 2 on Builder · running/);
+  const tiles = p.pane().querySelectorAll('.tile');
+  assert.equal(tiles.length, 4);
+  assert.equal(tiles[1].querySelector('.ts').textContent, 'on Builder', 'the numbers of the linked process (CPU in cores)');
+  assert.match(p.pane().querySelector('.log').textContent, /compiling b/);
+  // the process row is linked: it is not in the Running list, the entry is
+  assert.equal(p.row('job:builder/p1'), undefined);
+  assert.ok(p.row(`run:${live.key}`));
+  // and its own pane points at the scheduler's job
+  const q = await boot({ hash: '#sel=job%3Abuilder%2Fp1', state });
+  assert.equal(q.els.detail.querySelector('.placed').hidden, false);
+  assert.match(q.els.detail.querySelector('.placed').textContent, /^The scheduler placed this job: cargo check -p core · where and why$/);
+  q.els.detail.querySelector('.placed .link').click();
+  assert.equal(q.title(), 'cargo check -p core');
+});
+
+test('a gate lists its jobs; a job of it links back to the gate', async () => {
+  const now = Date.now();
+  const entries = served(now);
+  const gate = entries.find((e) => e.kind === 'group');
+  const child = entries.find((e) => e.kind !== 'group' && e.state === 'done');
+  for (const e of entries) e.parent = null;
+  child.parent = gate.id;
+  const p = await boot({ hash: `#sel=run%3A${encodeURIComponent(gate.key)}`, state: raw(now, { entries }) });
+  assert.equal(p.title(), gate.label);
+  const kids = p.pane().querySelectorAll('.jl .row');
+  assert.equal(kids.length, 1);
+  assert.equal(kids[0].querySelector('.t').textContent, child.label);
+  const q = await boot({ hash: `#sel=run%3A${encodeURIComponent(child.key)}`, state: raw(now, { entries }) });
+  const parent = q.els.detail.querySelector('.why .link');
+  assert.equal(parent.textContent, gate.label);
+  assert.equal(parent.hidden, false);
+  parent.click();
+  assert.equal(q.title(), gate.label);
+});
+
+test('"dispatcher gone" is a banner in words and an amber row; a dispatcher that cannot be told is "not known", never "gone"', async () => {
+  const now = Date.now();
+  const entries = served(now);
+  const gone = entries.find((e) => e.state === 'running');
+  const unknown = entries.filter((e) => e.state === 'running')[1];
+  gone.dispatcherGone = true;
+  gone.ownerAlive = false;
+  gone.originAlive = false;
+  delete unknown.ownerAlive;
+  delete unknown.originAlive;
+  const p = await boot({ hash: `#sel=run%3A${encodeURIComponent(gone.key)}`, state: raw(now, { entries }) });
+  const banner = p.els.detail.querySelector('.banner');
+  assert.equal(banner.hidden, false);
+  assert.match(banner.textContent, /^Dispatcher gone · the process on Main that started this job \(pid \d+\) is not running\./);
+  assert.match(p.els.detail.querySelectorAll('.why dd')[2].textContent, /dispatcher gone$/);
+  const row = p.row(`run:${gone.key}`);
+  assert.equal(p.acc(row), 'dispatcher gone');
+  assert.equal(row.querySelector('.tx').dataset.tone, 'orange');
+  assert.ok(p.els.list.querySelectorAll('.row').some((r) => r.dataset.key.startsWith('attention:') && r.parts.row.sel === `run:${gone.key}`), 'and it is under Needs attention');
+  const q = await boot({ hash: `#sel=run%3A${encodeURIComponent(unknown.key)}`, state: raw(now, { entries }) });
+  assert.equal(q.els.detail.querySelector('.banner').hidden, true, 'no banner for an unknown dispatcher');
+  assert.match(q.els.detail.querySelectorAll('.why dd')[2].textContent, /dispatcher not known$/);
+  assert.notEqual(q.acc(q.row(`run:${unknown.key}`)), 'dispatcher gone');
+});
+
+test('the Jobs pane is built once: a tick keeps its elements and rewrites nothing that did not change', async () => {
+  const p = await boot({ hash: '#sel=jobs' });
+  const pane = p.pane();
+  const rows = p.rows(p.lists()[1]);
+  const chip = p.chips(0)[1];
+  const select = p.selects()[0];
+  p.tick();
+  assert.equal(p.pane(), pane);
+  assert.deepEqual(p.rows(p.lists()[1]).map((r) => r.dataset.key), rows.map((r) => r.dataset.key));
+  assert.equal(p.chips(0)[1], chip);
+  assert.equal(p.selects()[0], select);
+  assert.equal(p.rows(p.lists()[1])[0], rows[0]);
+});
+
+test('a machine that does not answer: its journal job is grey "<machine> not answering" in the pane too', async () => {
+  const now = Date.now();
+  const entries = served(now);
+  const running = entries.find((e) => e.state === 'running' && e.ranOn === 'builder') || entries.find((e) => e.state === 'running');
+  const state = raw(now, { entries, machines: { [running.ranOn]: { status: 'offline' } } });
+  const p = await boot({ hash: `#sel=run%3A${encodeURIComponent(running.key)}`, state });
+  const banner = p.els.detail.querySelector('.banner');
+  assert.equal(banner.hidden, false);
+  assert.match(banner.textContent, /is not answering · showing the last known state/);
+  const row = p.row(`run:${running.key}`);
+  assert.match(p.acc(row), /not answering$/);
+});

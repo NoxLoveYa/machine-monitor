@@ -47,9 +47,45 @@ function demoJournal(now) {
       attempts: [attempt(1, 'studio-mac', 54, 53, 'infra', { exit: 3, reason: 'push failed' }), attempt(2, 'build-box', 53, 50, 'ok', { exit: 0 })],
     }),
   ];
+  // a job whose dispatcher died: still `running` on the build box, nobody updates it any more
+  entries.push(entry('demo-gone', {
+    ...live, label: 'cargo test -p scheduler', class: 'win-run', ranOn: 'build-box', ranOnStatus: 'degraded', updated: now - 14 * min, ownerAlive: false, originAlive: false, dispatcherGone: true,
+    times: { requested: now - 15 * min, started: now - 15 * min }, attempts: [attempt(1, 'build-box', 15, null, 'running', { link: ['demo-gone'] })],
+    placement: { kind: 'fastest', machine: 'build-box', preferred: 'build-box', reason: 'fastest free', skipped: [] },
+  }));
+  // a gate that ran two jobs, and thirty-odd finished jobs: the history the Jobs pane splits (some away from their preferred machine,
+  // a few fallbacks to the workstation, some failures, one that was moved after an infra drop)
+  const gate = entry('demo-gate', {
+    kind: 'group', class: 'gate', label: 'gate on build-box', worktree: 'parser-core', times: { requested: now - 70 * min, started: now - 70 * min, ended: now - 64 * min },
+    placement: { kind: 'pinned', machine: 'build-box', preferred: 'build-box', reason: 'the gate runs on build-box', skipped: [] }, ranOn: null, ranOnStatus: null, updated: now - 64 * min, attempts: [],
+  });
+  entries.push(gate);
+  const CLASSES = [
+    { class: 'win-run', kind: 'test', preferred: 'build-box', other: 'studio-mac', verb: 'cargo test -p' },
+    { class: 'win-build', kind: 'build', preferred: 'build-box', other: 'studio-mac', verb: 'cargo check -p' },
+    { class: 'portable', kind: 'test', preferred: 'studio-mac', other: 'build-box', verb: 'cargo test -p' },
+  ];
+  const CRATES = ['api-server', 'parser-core', 'scheduler', 'docs-site'];
+  for (let i = 0; i < 34; i++) {
+    const c = CLASSES[i % 3];
+    const fallback = i % 11 === 5;
+    const away = !fallback && i % 6 === 4;
+    const on = fallback ? 'workstation' : away ? c.other : c.preferred;
+    const failed = i % 9 === 7;
+    const ago = 20 + i * 8; // minutes since it ended
+    const took = 2 + (i % 5);
+    const reason = fallback ? 'build-box unreachable since 02:14:09' : away ? `${c.preferred} busy flag` : 'fastest free';
+    entries.push(entry(`demo-h${i}`, {
+      label: `${c.verb} ${CRATES[i % 4]}`, kind: c.kind, class: c.class, state: failed ? 'failed' : 'done', outcome: failed ? 'failed' : 'ok', exit: failed ? 101 : 0,
+      parent: i === 0 || i === 1 ? gate.id : null, ranOn: on, ranOnStatus: on === 'build-box' ? 'degraded' : 'online',
+      placement: { kind: fallback ? 'fallback' : 'fastest', machine: on, preferred: c.preferred, reason, skipped: away ? [{ machine: c.preferred, why: 'busy flag' }] : [] },
+      times: { requested: now - (ago + took + 1) * min, started: now - (ago + took) * min, ended: now - ago * min }, updated: now - ago * min,
+      attempts: [attempt(1, on, ago + took, ago, failed ? 'failed' : 'ok', { exit: failed ? 101 : 0, runId: `demo-h${i}-run`, link: [`demo-h${i}-run`] })],
+    }));
+  }
   return {
     entries,
-    sources: [{ machine: 'workstation', name: 'job-journal', ok: true, entries: entries.length, live: 2, skipped: { unknownSchema: 0, bad: 0, big: 0, more: 0 } }],
+    sources: [{ machine: 'workstation', name: 'job-journal', ok: true, entries: entries.length, live: 3, skipped: { unknownSchema: 0, bad: 0, big: 0, more: 0 } }],
   };
 }
 

@@ -8,10 +8,13 @@
 //   Recently finished  done jobs, and failed ones older than an hour
 // A row is `{ key, sel, type, title, sub, tone, icon, … }`; `sel` is what the address stores (#sel=…), `key` is unique in the list
 // (a machine with a problem is in two sections and has two rows with one `sel`).
+// A job of the job journal is ONE row (type 'run', sel `run:<key>`) in place of the process rows it is linked to or folded into
+// (docs/job-journal.md): in Running, Projects, Recently finished, Needs attention and a machine's pane.
 
-import { agoShort, jobDot, jobTone, kindTone, machineDot, OS_NAME, STATUS } from './format.js';
+import { agoShort, coarse, jobDot, jobTone, kindTone, machineDot, OS_NAME, STATUS } from './format.js';
 import { kindIcon, machineIcon } from './icons.js';
-import { FAILED_FRESH_SEC, finishedAge, groupJobs, groupOfJob, groupSentence, isLive, jobSince, jobState, lastSeen, policyOf, POLICY_WARN, policyWords, progressOf, sinceSec } from './model.js';
+import { badgesOf, hasSource, isGroup, isInfra, isLiveEntry, longWait, machineOf, namer, outcomeTone, placementWords, shortOutcome, splitSentence, statsOf, waitSince, waitWords } from './journal-model.js';
+import { FAILED_FRESH_SEC, finishedAge, groupJobs, groupOfJob, groupSentence, isLive, jobSince, jobState, lastSeen, policyOf, POLICY_WARN, policyWords, progressOf, runFailures, runsOf, runsOn, sinceSec, visibleJobs } from './model.js';
 import { fuzzy } from './palette.js';
 import { jobKey } from './url.js';
 
@@ -90,6 +93,72 @@ function jobRow(section, state, m, j, now) {
   return row;
 }
 
+const namers = new WeakMap();
+export function nameOfIn(state) {
+  if (!namers.has(state)) namers.set(state, namer(state.machines));
+  return namers.get(state);
+}
+
+export const runSel = (e) => `run:${e.key}`;
+
+// The first two parts of a wait ("2 of 3 · Laptop busy flag"): what fits a row.
+const waitShort = (e, nameOf, now) => waitWords(e, nameOf, now).split(' · ').slice(0, 2).join(' · ');
+
+// One row for a journal entry: `r` is an item of runsOf ({ e, m, j }). The job-shaped copy gives the progress, elapsed time and
+// state like any job row; the entry gives the words: where it ran, its class, how the scheduler placed it, the badges. `text`: the
+// second line is replaced (a wait with all its reasons in the Jobs pane's queue, the reason of a Needs attention row).
+export function runRow(section, state, r, now, text = '') {
+  const { e, m, j } = r;
+  const nameOf = nameOfIn(state);
+  const base = jobRow(section, state, m, j, now);
+  const live = isLiveEntry(e);
+  const on = machineOf(e);
+  const ranName = on ? nameOf(on) : '';
+  const stale = base.state === 'stale';
+  const waiting = live && !on;
+  const parts = [ranName || (live ? 'waiting' : ''), e.class, waiting ? waitShort(e, nameOf, now) : placementWords(e)].filter(Boolean);
+  let accText = base.accText;
+  let accTone = base.accTone;
+  if (stale) accText = on && m.id === e.ranOn ? `${ranName} not answering` : lastSeen(m, now);
+  else if (live && e.dispatcherGone) {
+    accText = 'dispatcher gone';
+    accTone = 'orange';
+  } else if (e.state === 'running') accText = base.pct === null ? (Number.isFinite(base.elapsedSec) ? coarse(base.elapsedSec) : 'running') : base.accText;
+  else if (live) {
+    const since = waitSince(e);
+    accText = `waiting ${since === undefined ? '' : coarse(Math.max(0, (now - since) / 1000))}`.trim();
+  } else {
+    const age = finishedAge(m, j, now, sinceSec(state, now));
+    const word = shortOutcome(e);
+    accText = e.outcome === 'failed' && Number.isInteger(e.exit) ? word : `${word}${agoShort(age) ? ` · ${agoShort(age)}` : ''}`;
+    const fresh = age < FAILED_FRESH_SEC;
+    accTone = e.outcome === 'failed' || e.outcome === 'limit' ? (fresh ? 'red' : 'muted') : isInfra(e) ? (fresh ? 'orange' : 'muted') : '';
+  }
+  const gone = live && e.dispatcherGone;
+  return {
+    ...base,
+    key: `${section}:${runSel(e)}`,
+    sel: runSel(e),
+    type: 'run',
+    title: e.label,
+    sub: text || parts.join(' · '),
+    tone: stale ? 'gray' : isInfra(e) ? outcomeTone(e) : base.tone,
+    icon: isGroup(e) ? 'check' : kindIcon(e.kind),
+    st: stale ? 'stale' : gone || isInfra(e) ? 'warn' : base.st,
+    accText,
+    accTone,
+    badges: badgesOf(e),
+    search: `${base.search} ${e.class} ${on || ''} ${ranName} ${e.project} ${e.attempts.flatMap((a) => [a.runId, a.machine]).filter(Boolean).join(' ')} ${placementWords(e)} ${badgesOf(e).map((b) => b.text).join(' ')}${gone ? ' dispatcher gone' : ''}`,
+  };
+}
+
+// The row of an item of the lists: a journal entry (`run`) or a process row.
+const rowOf = (section, state, item, now) => (item.run ? runRow(section, state, item.run, now) : jobRow(section, state, item.m, item.j, now));
+const itemKey = (item) => (item.run ? runSel(item.run.e) : jobKey(item.m.id, item.j.id));
+const itemSel = (item) => (item.run ? runSel(item.run.e) : jobSel(item.m.id, item.j.id));
+// A run as an item of the lists ({ m, j, run }), so every list treats entries and process rows alike.
+const asItem = (r, extra = {}) => ({ m: r.m, j: r.j, run: r, ...extra });
+
 function machineRow(section, state, m, trouble) {
   const hl = m.health || {};
   const status = m.paused ? 'paused' : m.status;
@@ -122,10 +191,12 @@ const DETAIL_LIMIT = 20;
 
 // The job rows of a machine's pane (running first, then queued, failed, done; at most 20). The same row shape as the list.
 export function machineJobRows(state, m, now) {
-  return [...m.jobs]
-    .sort((a, b) => (DETAIL_ORDER[a.state] ?? 5) - (DETAIL_ORDER[b.state] ?? 5) || finishedAge(m, a, now) - finishedAge(m, b, now))
+  // the process rows that are not an entry's, and the entries that ran here (a gate has no machine of its own: it is in the lists)
+  const items = [...visibleJobs(state, m).map((j) => ({ m, j })), ...runsOn(state, m.id).map((r) => asItem(r))];
+  return items
+    .sort((a, b) => (DETAIL_ORDER[a.j.state] ?? 5) - (DETAIL_ORDER[b.j.state] ?? 5) || finishedAge(m, a.j, now) - finishedAge(m, b.j, now))
     .slice(0, DETAIL_LIMIT)
-    .map((j) => jobRow('machine', state, m, j, now));
+    .map((item) => rowOf('machine', state, item, now));
 }
 
 const RESULT_LIMIT = 6;
@@ -134,7 +205,7 @@ const isFinished = (j) => j.state === 'done' || j.state === 'failed' || j.state 
 // The job rows of a group's pane, across its machines. kind '' : all of them in the group's own order; 'active': the jobs that are
 // not finished (running, queued, degraded, and those of a machine that is not live); 'results': the last finished ones, the failed first, each newest first.
 export function groupJobRows(state, g, now, kind = '') {
-  const of = (r) => state.machines.find((m) => m.id === r.machineId);
+  const row = (section, r) => (r.run ? runRow(section, state, runsOf(state).find((x) => x.e === r.run), now) : jobRow(section, state, state.machines.find((m) => m.id === r.machineId), r.job, now));
   if (kind === 'results') {
     const extra = sinceSec(state, now);
     return g.rows
@@ -142,25 +213,33 @@ export function groupJobRows(state, g, now, kind = '') {
       .map((r) => ({ r, age: finishedAge(r, r.job, now, extra) }))
       .sort((a, b) => (b.r.job.state === 'failed') - (a.r.job.state === 'failed') || a.age - b.age) // failures first: the Failed tile points here
       .slice(0, RESULT_LIMIT)
-      .map(({ r }) => jobRow('result', state, of(r), r.job, now));
+      .map(({ r }) => row('result', r));
   }
   return g.rows
     .filter((r) => kind !== 'active' || !isFinished(r.job))
     .slice(0, DETAIL_LIMIT)
-    .map((r) => jobRow('group', state, of(r), r.job, now));
+    .map((r) => row('group', r));
 }
 
-// The jobs running (or queued, or degraded) on machines that answer, running first. [{ m, j }].
+// What counts as a job running: not a gate (a group entry: its jobs are the jobs) and not one that is shown as unknown.
+const isCounted = (item) => !item.stale && !(item.run && isGroup(item.run.e));
+
+// The jobs running (or queued, or degraded), running first: [{ m, j }] for a process row of a machine that answers, [{ m, j, run }] for
+// a journal entry (`stale`: the machine it runs on does not answer, so it is listed as unknown and counted nowhere).
 const runningJobs = (state) => {
-  const jobs = state.machines.flatMap((m) => (isLive(m) ? m.jobs.filter((j) => j.state in RUNNING_SORT).map((j) => ({ m, j })) : []));
+  // the sort is stable: at the same state a journal job comes before the process nobody scheduled
+  const jobs = [
+    ...runsOf(state).filter((r) => isLiveEntry(r.e) && r.j.state in RUNNING_SORT).map((r) => asItem(r, { stale: !isLive(r.m) })),
+    ...state.machines.flatMap((m) => (isLive(m) ? visibleJobs(state, m).filter((j) => j.state in RUNNING_SORT).map((j) => ({ m, j })) : [])),
+  ];
   return jobs.sort((a, b) => RUNNING_SORT[a.j.state] - RUNNING_SORT[b.j.state]);
 };
 
 // The job rows of the Overview pane: what runs now, at most 20, in the list's row shape. unning: buildList's, to not compute it twice.
-export function overviewJobRows(state, now, running = runningJobs(state)) {
+export function overviewJobRows(state, now, running = runningJobs(state).filter(isCounted)) {
   return running
     .slice(0, DETAIL_LIMIT)
-    .map(({ m, j }) => jobRow('overview', state, m, j, now));
+    .map((item) => rowOf('overview', state, item, now));
 }
 
 // The sentence of a group ("building on Desktop · failed on Mac"); '' when nothing is going on.
@@ -221,6 +300,13 @@ function overviewRow(state, { running, queued, failed }) {
   return { key: 'fleet:overview', sel: 'overview', type: 'overview', title: 'Overview', sub: fleetText({ running, queued, failed, healthy, total: state.machines.length }), tone: 'cyan', icon: 'grid', iconTone: 'neutral', state: 'overview', accText: '', accTone: '', search: 'overview fleet summary all machines' };
 }
 
+// "last 100 · Laptop 61 · Mac 34 · Desktop 5 (3 fallback)": where the last jobs ran. Only when a job-journal collector is set up.
+export const splitText = (state) => splitSentence(statsOf(state.journal.entries), nameOfIn(state));
+
+function jobSplitRow(state) {
+  return { key: 'fleet:jobs', sel: 'jobs', type: 'jobs', title: 'Job split', sub: splitText(state), tone: 'cyan', icon: 'queue', iconTone: 'neutral', state: 'overview', accText: '', accTone: '', search: 'job split jobs history scheduler placement where jobs ran' };
+}
+
 function noticeRows(state) {
   const rows = [];
   const { error, warnings } = state.config;
@@ -236,10 +322,34 @@ const POLICY_SEL = 'notice:policy'; // the one row of all the job policy's warni
 // the old failure of a machine that went offline long ago is not "new", and failures of different machines sort by when they happened.
 function freshFailures(state, now) {
   const extra = sinceSec(state, now);
-  return state.machines
-    .flatMap((m) => m.jobs.filter((j) => j.state === 'failed').map((j) => ({ m, j, age: finishedAge(m, j, now, extra) })))
+  return [
+    ...state.machines.flatMap((m) => visibleJobs(state, m).filter((j) => j.state === 'failed').map((j) => ({ m, j, age: finishedAge(m, j, now, extra) }))),
+    ...runFailures(state, now, FAILED_FRESH_SEC).map((r) => asItem(r, { age: r.age })),
+  ]
     .filter(({ age }) => age < FAILED_FRESH_SEC)
     .sort((a, b) => a.age - b.age);
+}
+
+// What the journal adds to Needs attention besides failures: an entry whose dispatcher is gone, a wait of ten minutes or more while a
+// machine is unreachable, a journal that cannot be read. The wait row names it ("gate waiting 12m: Laptop unreachable since 14:02").
+function journalAttention(state, now) {
+  const nameOf = nameOfIn(state);
+  const rows = [];
+  for (const r of runsOf(state)) {
+    if (isLiveEntry(r.e) && r.e.dispatcherGone) rows.push(runRow('attention', state, r, now));
+  }
+  for (const r of runsOf(state)) {
+    const wait = longWait(r.e, nameOf, now);
+    if (!wait) continue;
+    const row = runRow('attention', state, r, now, `waiting ${coarse(wait.waitedSec)}: ${wait.text}`);
+    rows.push({ ...row, key: `attention:wait:${runSel(r.e)}`, accText: `waiting ${coarse(wait.waitedSec)}`, accTone: 'orange', st: 'warn' });
+  }
+  for (const s of state.journal?.sources ?? []) {
+    if (s.ok !== false) continue;
+    const m = state.machines.find((x) => x.id === s.machine);
+    rows.push({ key: `attention:journal:${s.machine}`, sel: `machine:${s.machine}`, type: 'notice', title: 'Job journal cannot be read', sub: `${m?.name || s.machine}: ${s.error || 'no data'}`, tone: 'orange', icon: 'warn', state: 'degraded', accText: '', accTone: '', search: `job journal ${s.machine} ${s.error || ''}` });
+  }
+  return rows;
 }
 
 const troubledMachines = (state) => state.machines.filter((m) => !m.paused && (m.status === 'offline' || m.status === 'degraded'));
@@ -253,7 +363,7 @@ function policyRow(state) {
   if (!n) return [];
   return [{ key: 'attention:notice:policy', sel: POLICY_SEL, type: 'notice', title: `${n} ${n === 1 ? 'job' : 'jobs'} ${POLICY_WARN}`, sub: 'Select to see them', tone: 'orange', icon: 'warn', state: 'degraded', accText: '', accTone: '', search: `job policy ${POLICY_WARN}` }];
 }
-const attentionAll = (state, now, failures) => [...failures.map(({ m, j }) => jobRow('attention', state, m, j, now)), ...troubledMachines(state).map((m) => machineRow('attention', state, m, true)), ...noticeRows(state), ...policyRow(state)];
+const attentionAll = (state, now, failures) => [...failures.map((item) => rowOf('attention', state, item, now)), ...journalAttention(state, now), ...troubledMachines(state).map((m) => machineRow('attention', state, m, true)), ...noticeRows(state), ...policyRow(state)];
 
 // Everything under Needs attention, uncapped (what the "+N more" row opens).
 export const attentionRows = (state, now) => attentionAll(state, now, freshFailures(state, now));
@@ -267,24 +377,27 @@ function capAttention(rows) {
 // The list for `state` at the page clock `now` (ms). `query` filters rows by fuzzy match (empty sections vanish); `filter` is
 // 'running' or 'attention' to show only that section. -> { sections: [{ id, title, rows }], rows (flat, in order), counts }.
 export function buildList(state, now, { query = '', filter = '' } = {}) {
-  const jobs = state.machines.flatMap((m) => m.jobs.map((j) => ({ m, j })));
   const extra = sinceSec(state, now);
   const freshFailed = freshFailures(state, now);
   const troubled = troubledMachines(state);
-  const running = runningJobs(state);
-  const failedIds = new Set(freshFailed.map(({ m, j }) => jobKey(m.id, j.id)));
-  const finished = jobs
-    .filter(({ m, j }) => (j.state === 'done' || j.state === 'failed') && !failedIds.has(jobKey(m.id, j.id)))
-    .map(({ m, j }) => ({ m, j, age: finishedAge(m, j, now, extra) }))
+  const listed = runningJobs(state); // everything running, queued or degraded (what the Running section lists)
+  const running = listed.filter(isCounted); // what the counters and the Overview's cards count: a job once
+  const failedIds = new Set(freshFailed.map(itemKey));
+  const finished = [
+    ...state.machines.flatMap((m) => visibleJobs(state, m).map((j) => ({ m, j }))),
+    ...runsOf(state).filter((r) => !isLiveEntry(r.e)).map((r) => asItem(r)),
+  ]
+    .filter((item) => (item.run ? item.j.state !== 'queued' : item.j.state === 'done' || item.j.state === 'failed') && !failedIds.has(itemKey(item)))
+    .map((item) => ({ ...item, age: finishedAge(item.m, item.j, now, extra) }))
     .sort((a, b) => a.age - b.age);
 
   const all = {
-    fleet: state.machines.length ? [overviewRow(state, { running: running.filter(({ j }) => j.state !== 'queued').length, queued: running.filter(({ j }) => j.state === 'queued').length, failed: freshFailed.length })] : [],
+    fleet: state.machines.length ? [overviewRow(state, { running: running.filter(({ j }) => j.state !== 'queued').length, queued: running.filter(({ j }) => j.state === 'queued').length, failed: freshFailed.length }), ...(hasSource(state) ? [jobSplitRow(state)] : [])] : [],
     attention: attentionAll(state, now, freshFailed),
-    running: running.map(({ m, j }) => jobRow('running', state, m, j, now)),
+    running: listed.map((item) => rowOf('running', state, item, now)),
     machines: state.machines.map((m) => machineRow('machines', state, m, false)),
     projects: groupJobs(state).map((g) => groupRow(g, now)),
-    recent: finished.slice(0, RECENT_LIMIT).map(({ m, j }) => jobRow('recent', state, m, j, now)),
+    recent: finished.slice(0, RECENT_LIMIT).map((item) => rowOf('recent', state, item, now)),
   };
   const q = query.trim();
   const sections = [];
@@ -307,16 +420,14 @@ export function buildList(state, now, { query = '', filter = '' } = {}) {
     total: state.machines.length,
     trouble: trouble ? { name: trouble.name || trouble.id, status: trouble.status, reason: trouble.error || '', sel: machineSel(trouble.id) } : null,
     targets: {
-      running: running.find(({ j }) => j.state !== 'queued') ? jobSel(...ids(running.find(({ j }) => j.state !== 'queued'))) : '',
-      queued: running.find(({ j }) => j.state === 'queued') ? jobSel(...ids(running.find(({ j }) => j.state === 'queued'))) : '',
-      failed: freshFailed[0] ? jobSel(...ids(freshFailed[0])) : '',
+      running: running.find(({ j }) => j.state !== 'queued') ? itemSel(running.find(({ j }) => j.state !== 'queued')) : '',
+      queued: running.find(({ j }) => j.state === 'queued') ? itemSel(running.find(({ j }) => j.state === 'queued')) : '',
+      failed: freshFailed[0] ? itemSel(freshFailed[0]) : '',
       fleet: trouble ? machineSel(trouble.id) : state.machines[0] ? machineSel(state.machines[0].id) : '',
     },
   };
   return { sections, rows: sections.flatMap((s) => s.rows), counts, running };
 }
-
-const ids = ({ m, j }) => [m.id, j.id];
 
 // What the selection `sel` points at in `state`: { type: 'job', machine, job } | { type: 'machine', machine } |
 // { type: 'group', group } | { type: 'notice', name } | { type: 'overview' } | null (nothing there, or no such thing any more).
@@ -329,6 +440,11 @@ export function resolveSelection(state, sel, now = state.generatedAt) {
     const job = machine && machine.jobs.find((j) => j.id === key.slice(at + 1));
     return job ? { type: 'job', machine, job } : null;
   }
+  if (sel.startsWith('run:')) {
+    const run = runsOf(state).find((r) => r.e.key === sel.slice(4));
+    return run ? { type: 'run', entry: run.e, machine: run.m, job: run.j, link: run.link } : null;
+  }
+  if (sel === 'jobs') return state.machines.length ? { type: 'jobs' } : null; // with no collector the pane says how to add one
   if (sel === 'overview') return state.machines.length ? { type: 'overview' } : null;
   if (sel.startsWith('machine:')) {
     const machine = state.machines.find((m) => m.id === sel.slice(8));

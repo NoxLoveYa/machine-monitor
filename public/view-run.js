@@ -1,0 +1,182 @@
+// The detail pane of a journal job (a "run"): where it ran and why, who dispatched it, the timeline of its wait and attempts in plain
+// text, the live numbers of the process it is linked to, and its facts. A gate (a group entry) lists its jobs instead. Built once per
+// selected entry, then updated in place every second: only text that changed is written. Everything is set as text.
+
+import { h, setData, setHidden, setText, syncList } from './dom.js';
+import { agoShort, bytes, clockShort, duration, formatCores, kindTone } from './format.js';
+import { block, banner, factRows, headIcon, setTile, syncItems, syncKv, syncLog, tile } from './detail-parts.js';
+import { kindIcon } from './icons.js';
+import { dispatcherWords, isGroup, isInfra, isLiveEntry, machineOf, outcomeTone, outcomeWords, parentKey, placementWords, skippedWords, timelineOf, waitWords } from './journal-model.js';
+import { nameOfIn, runRow } from './list-model.js';
+import { createRow, updateRow } from './list-row.js';
+import { isLive, jobSince, lastSeen, progressOf, runsOf } from './model.js';
+
+const COMMAND_SHORT = 240;
+const STARTING_SEC = 60; // a running attempt this young with no process seen yet is "starting"
+const PILL_TONE = { green: 'green', red: 'red', orange: 'orange', gray: 'gray' };
+
+// host: { select(row, event) } for the gate, the jobs of a gate and the rows of the folded dispatcher.
+export function mountRun(host) {
+  const head = headIcon();
+  const title = h('h2');
+  const crumbs = h('p', { class: 'crumbs' });
+  const pill = h('span', { class: 'pill' });
+  const note = banner();
+
+  // where and why: a short definition list; the parent is a button, the dispatcher's rows sit behind "Show more"
+  const dl = h('dl', { class: 'kv why' });
+  const cells = {};
+  const labels = {};
+  for (const name of ['Ran on', 'Placement', 'Dispatched from', 'Parent']) {
+    const dd = h('dd');
+    cells[name] = dd;
+    labels[name] = h('dt', { text: name, title: name });
+    dl.append(labels[name], dd);
+  }
+  const parentLink = h('button', { class: 'link', type: 'button' });
+  const parentText = h('span');
+  cells.Parent.append(parentLink, parentText);
+  let parentRow = null;
+  parentLink.addEventListener('click', (e) => parentRow && host.select(parentRow, e));
+  const moreBtn = h('button', { class: 'link', type: 'button', text: 'Show more' });
+  const foldedBody = h('div', { class: 'items', hidden: true });
+  let showFolded = false;
+  const whyBlock = block('Where and why', dl, moreBtn, foldedBody);
+
+  const childrenList = h('div', { class: 'jl', role: 'list', 'aria-label': 'Jobs of this gate' });
+  const childrenBlock = block('Jobs in this gate', childrenList);
+
+  const stepsList = h('div', { class: 'events steps' });
+  const timelineBlock = block('Timeline', stepsList);
+
+  const tiles = [tile('Elapsed'), tile('CPU'), tile('Memory'), tile('Progress')];
+  const tilesEl = h('div', { class: 'tiles' }, ...tiles.map((t) => t.el));
+  const liveNote = h('p', { class: 'muted livenote' });
+  const logBody = h('div', { class: 'log', role: 'log', tabindex: '0', 'aria-live': 'off', 'aria-label': 'Log' });
+  const log = block('Log', logBody);
+  const liveBlock = block('Live', liveNote, tilesEl, log.el);
+
+  const facts = h('dl', { class: 'kv' });
+  const factsBlock = block('Details', facts);
+
+  const el = h('div', { class: 'dv' }, h('div', { class: 'd-head' }, head.el, h('div', { class: 'hx' }, title, crumbs), pill), note.el, whyBlock.el, childrenBlock.el, timelineBlock.el, liveBlock.el, factsBlock.el);
+  let last = null;
+  const redraw = () => last && update(last.data, last.ctx);
+  moreBtn.addEventListener('click', () => {
+    showFolded = !showFolded;
+    redraw();
+  });
+
+  function update(data, ctx) {
+    last = { data, ctx };
+    const { entry: e, link } = data;
+    const { state, now } = ctx;
+    const nameOf = nameOfIn(state);
+    const group = isGroup(e);
+    const live = isLiveEntry(e);
+    const on = machineOf(e);
+    const onName = nameOf(on);
+    const target = state.machines.find((m) => m.id === e.ranOn);
+    const origin = state.machines.find((m) => m.id === e.originMachine);
+    const originName = nameOf(e.originMachine);
+    const tone = outcomeTone(e);
+
+    head.set(group ? 'check' : kindIcon(e.kind), live && e.state !== 'running' ? 'gray' : kindTone(e.kind), isInfra(e) || e.dispatcherGone ? 'warn' : origin && !isLive(origin) ? 'stale' : null);
+    setText(title, e.label);
+    setData(title, 'long', e.label.length > 48 ? '' : null);
+    setText(crumbs, [e.class, [e.project, e.worktree].filter(Boolean).join(' / '), group ? '' : e.kind].filter(Boolean).join(' · '));
+    setData(pill, 'tone', live ? (e.state === 'running' ? 'blue' : 'gray') : PILL_TONE[tone] || 'gray');
+    setText(pill, outcomeWords(e));
+
+    // a state the page cannot be sure about: said in words, grey (the numbers below are the last ones known)
+    if (live && e.dispatcherGone) note.set(`Dispatcher gone · the process on ${originName} that started this job${Number.isFinite(e.owner.pid) ? ` (pid ${e.owner.pid})` : ''} is not running. The job may still run${on ? ` on ${onName}` : ''}; the scheduler marks it stopped when nobody has updated it for 10 minutes.`, 'orange', 'warn');
+    else if (live && target && !isLive(target)) note.set(`${onName} is not answering · showing the last known state; the job may have finished since.`, 'gray', 'warn');
+    else if (live && origin && !isLive(origin)) note.set(`${originName} (the dispatcher) is not answering · ${lastSeen(origin, now)}. The state below is the last one it wrote.`, 'gray', 'warn');
+    else if (isInfra(e)) note.set(`The infrastructure ended this job${e.attempts.at(-1)?.reason ? `: ${e.attempts.at(-1).reason}` : ''}. Every capable machine dropped it, or a machine stayed unreachable.`, 'orange', 'warn');
+    else note.set('', 'orange');
+
+    // where and why
+    const preferred = e.placement?.preferred;
+    setText(cells['Ran on'], on ? `${onName}${preferred ? ` (preferred: ${nameOf(preferred)})` : ''}` : live ? `not yet · ${waitWords(e, nameOf, now) || 'waiting for a free slot'}` : 'no machine (nothing ran)');
+    const skipped = skippedWords(e, nameOf);
+    setText(cells.Placement, [placementWords(e), skipped ? `passed over: ${skipped}` : ''].filter(Boolean).join(' · ') || 'not recorded');
+    setText(cells['Dispatched from'], [originName, Number.isFinite(e.origin.pid) ? `pid ${e.origin.pid}` : '', e.adopted ? 'adopted by another process' : '', live ? dispatcherWords(e) : ''].filter(Boolean).join(' · '));
+    const parent = e.parent ? state.journal.entries.find((x) => x.key === parentKey(e)) : null;
+    parentRow = parent ? { sel: `run:${parent.key}`, key: '' } : null;
+    setHidden(parentLink, !parent);
+    setText(parentLink, parent ? parent.label : '');
+    setText(parentText, e.parent && !parent ? `${e.parent} (no longer in the window)` : '');
+    setHidden(cells.Parent, !e.parent);
+    setHidden(labels.Parent, !e.parent);
+
+    const folded = e.folded.map((f) => ({ f, m: state.machines.find((x) => x.id === f.machine) })).map(({ f, m }) => ({ f, m, j: m?.jobs.find((x) => x.id === f.jobId) })).filter(({ j }) => j);
+    setHidden(moreBtn, folded.length === 0);
+    setText(moreBtn, showFolded ? 'Show less' : 'Show more');
+    setHidden(foldedBody, !showFolded || folded.length === 0);
+    syncItems(foldedBody, folded.map(({ m, j }) => ({ label: j.label || j.id, value: j.state || '', sub: [m.name || m.id, j.summary].filter(Boolean).join(' · ') })));
+
+    // a gate lists its jobs
+    const kids = group ? runsOf(state).filter((r) => parentKey(r.e) === e.key) : [];
+    setHidden(childrenBlock.el, !group);
+    const rows = kids.map((r) => runRow('child', state, r, now));
+    syncList(childrenList, rows, (r) => r.key, () => createRow(host, { inPane: true }), (rowEl, r) => updateRow(rowEl, r, false));
+    if (group && !rows.length) setText(childrenBlock.heading, 'Jobs in this gate · none in the window');
+    else setText(childrenBlock.heading, 'Jobs in this gate');
+
+    // the timeline: text, a time and a duration per step, no animation
+    const steps = timelineOf(e, nameOf, now);
+    syncList(
+      stepsList,
+      steps.map((s, i) => ({ ...s, i })),
+      (s) => s.i,
+      () => h('div', { class: 'ev' }, h('time'), h('span')),
+      (stepEl, s) => {
+        setText(stepEl.firstChild, s.at ? clockShort(s.at) : '');
+        setText(stepEl.lastChild, s.text);
+        setData(stepEl.lastChild, 'tone', s.tone || null);
+      },
+    );
+
+    // live: the process row the entry is linked to
+    const running = e.state === 'running' && !group;
+    setHidden(liveBlock.el, !running);
+    const linkMachine = link ? state.machines.find((m) => m.id === e.links[0]?.machine) : undefined;
+    setHidden(tilesEl, !link);
+    setHidden(log.el, !(link && link.log && link.log.length));
+    if (running && link && linkMachine) {
+      const p = progressOf(link, jobSince(linkMachine, now));
+      const elapsed = Number.isFinite(link.elapsedSec) ? link.elapsedSec + jobSince(linkMachine, now) : null;
+      setText(liveNote, `Live numbers of the process on ${nameOf(linkMachine.id)}.`);
+      setTile(tiles[0], elapsed === null ? '—' : duration(elapsed), '', 'process running');
+      setTile(tiles[1], link.cpu !== undefined ? formatCores(link.cpu).short.split(' ')[0] : '—', link.cpu !== undefined ? 'cores' : '', link.cpu !== undefined ? `on ${nameOf(linkMachine.id)}` : 'no data');
+      setTile(tiles[2], link.rssBytes ? bytes(link.rssBytes).split(' ')[0] : '—', link.rssBytes ? bytes(link.rssBytes).split(' ')[1] || '' : '', link.rssBytes ? (link.children ? `${link.children} child ${link.children === 1 ? 'process' : 'processes'}` : 'resident') : 'no data');
+      setTile(tiles[3], p.pct === null ? '—' : String(p.pct), p.pct === null ? '' : '%', p.label || (p.pct === null ? 'no total reported' : ''));
+      syncLog(logBody, link.log || []);
+    } else if (running) {
+      const attempt = e.attempts.at(-1);
+      const young = attempt && Number.isFinite(attempt.started) && now - attempt.started < STARTING_SEC * 1000;
+      setText(liveNote, young ? `Starting on ${onName}: no process seen there yet.` : `No process seen on ${onName || 'the machine'} yet. A command that no process rule of that machine matches shows no live numbers.`);
+    }
+
+    // the facts the header does not say
+    const attempt = e.attempts.at(-1);
+    const started = Number.isFinite(e.times.started) ? e.times.started : attempt?.started;
+    const ended = Number.isFinite(e.times.ended) ? e.times.ended : undefined;
+    const requested = e.times.requested;
+    const command = e.command || '';
+    const factsList = [
+      ['Command', command.length > COMMAND_SHORT ? `${command.slice(0, COMMAND_SHORT)}…` : command],
+      ['Run id', [...new Set(e.attempts.map((a) => a.runId).filter(Boolean))].join(', ')],
+      ['Log', attempt?.log || ''],
+      ['Exit code', Number.isInteger(e.exit) ? String(e.exit) : ''],
+      ['Wall time', Number.isFinite(started) ? duration(Math.max(0, ((ended ?? now) - started) / 1000)) : ''],
+      ['Queue wait', Number.isFinite(requested) && Number.isFinite(started) ? duration(Math.max(0, (started - requested) / 1000)) : ''],
+      ['Finished', ended ? agoShort(Math.max(0, (now - ended) / 1000)) : ''],
+    ];
+    const shown = factRows(factsList);
+    setHidden(factsBlock.el, shown.length === 0);
+    syncKv(facts, shown);
+  }
+
+  return { el, update };
+}

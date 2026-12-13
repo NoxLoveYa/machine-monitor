@@ -24,11 +24,19 @@ const sizeParts = (n) => {
   return [v, u || ''];
 };
 
-export function mountJob() {
+// host (optional): { select(row, event) } for the line that opens the scheduler's job this process belongs to.
+export function mountJob(host) {
   const title = h('h2');
   const crumbs = h('p', { class: 'crumbs' });
   const pill = h('span', { class: 'pill' });
   const failed = banner();
+  // a process the job journal knows (linked: it is the job; folded: it is what dispatched it): where and why is in the job's pane
+  const placed = h('p', { class: 'muted placed' });
+  const placedLink = h('button', { class: 'link', type: 'button' });
+  const placedText = h('span');
+  placed.append(placedText, placedLink);
+  let placedRow = null;
+  placedLink.addEventListener('click', (e) => placedRow && host && host.select(placedRow, e));
   const bigText = h('span', { class: 'big' });
   const big = ticker(bigText);
   const phase = h('div', { class: 'phase' }); // a running job with no total: what it is doing, in the place of the percentage
@@ -52,6 +60,7 @@ export function mountJob() {
     { class: 'dv' },
     h('div', { class: 'd-head' }, head.el, h('div', { class: 'hx' }, title, crumbs), pill),
     failed.el,
+    placed,
     hero,
     bar,
     tilesEl,
@@ -137,6 +146,12 @@ export function mountJob() {
     if (stale) failed.set(`${name} ${status}${away} · showing the last values; the job may have finished since.`, 'gray', 'warn');
     else if (policyOf(m, j)) failed.set(policyWords(j, true), policyOf(m, j) === 'warn' ? 'orange' : 'gray', 'warn');
     else failed.set(j.state === 'failed' ? `Failed ${ago}${took !== null ? ` after ${duration(took)}` : ''}${j.detail ? ` · ${j.detail}` : ''}` : '', 'red', 'x');
+
+    const entry = j.journalId || j.foldedInto ? ctx.state.journal?.entries.find((x) => x.key === (j.journalId || j.foldedInto)) : undefined;
+    placedRow = entry ? { sel: `run:${entry.key}`, key: '' } : null;
+    setHidden(placed, !entry);
+    setText(placedText, entry ? (j.journalId ? 'The scheduler placed this job: ' : 'This process dispatched a job: ') : '');
+    setText(placedLink, entry ? `${entry.label} · where and why` : '');
 
     // The hero: the percentage when the collector knows a total. Without one there is no big number (the elapsed time has its own
     // cell); the sentence below it stands alone.

@@ -191,3 +191,19 @@ scheduler placed the job on purpose. Rows that are not linked are judged as befo
 
 `worktree` is the folder name of the checkout (`app-wt-docs`). The server tests it, after a `/`, with the `projectPatterns` of
 the `processes` entries of the same project id, so the label is the one the process rows get.
+
+## On the page
+
+The page shows [what each part says](../README.md#the-page): one row per job in place of the process rows it links or folds, a
+Jobs pane with the split over the machines, and a pane per job with its timeline. Its counting rules, which a scheduler's own
+history report can follow to get the same numbers:
+
+- The window is the live entries and the newest 100 finished ones (by `times.ended`). Only leaf entries count; a `group` entry is a gate.
+- A leaf ran on the machine of its **last attempt**; a leaf with no attempt ran nowhere and is in no figure.
+- Busy time sums the attempts that ended, on the machine of each attempt, infra attempts included (shown apart). A live attempt adds none.
+- A fallback is `placement.kind` `fallback`, `-Local` is `owner`. A failure is outcome `failed` or `limit`, an infra failure `infra`.
+- By class: the preferred machine is the newest `placement.preferred`; "ran there 34 of 36" is the entries that ran on it of those that
+  ran anywhere; the median wait is of `times.started - times.requested` (two middle values: the mean, rounded down).
+
+`test/fixtures/journal-100` holds 100 finished and 3 live entries with invented names and the table of counts they give
+(`expected.json`); `test/ui-journal-model.test.mjs` asserts it.

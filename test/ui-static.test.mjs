@@ -168,7 +168,10 @@ test('style.css: text on the window glass and on a tile reaches 4.5:1 even over 
     assert.ok(m, `${selector} is two white film stops`);
     return Math.max(Number(m[1]), Number(m[2]));
   };
-  const cardAlpha = { 'a machine card': cardFilm('\\.mcard'), 'a hovered machine card': cardFilm('\\.mcard:hover'), 'a job card': cardFilm('\\.jcard'), 'a hovered job card': cardFilm('\\.jcard:hover') };
+  // the job journal's surfaces (a machine's split card, a row of the by-class table) are the tile's film: not lighter than it
+  const journalFilm = cardFilm('\\.jm, \\.jt \\.jrow:not\\(\\.jhead\\)');
+  assert.ok(journalFilm <= film[1], 'the split card and the table row are no lighter than a tile');
+  const cardAlpha = { 'a machine card': cardFilm('\\.mcard'), 'a hovered machine card': cardFilm('\\.mcard:hover'), 'a job card': cardFilm('\\.jcard'), 'a hovered job card': cardFilm('\\.jcard:hover'), 'a split card of the Jobs pane': journalFilm };
   const hex = (rgb) => `#${rgb.map((v) => v.toString(16).padStart(2, '0')).join('')}`;
   const token = (name) => new RegExp(`--${name}:\\s*(#[0-9a-f]{6})\\b`, 'i').exec(css)?.[1];
   for (const { rgb, alpha } of stops) {
@@ -330,6 +333,11 @@ test('style.css: text on the window glass and on a tile reaches 4.5:1 even over 
     }
     check('a tile under the spotlight', over(over(g, white, films(/\.tile\s*\{[^}]*linear-gradient\(180deg,\s*rgba\(255,\s*255,\s*255,\s*([\d.]+)\),\s*rgba\(255,\s*255,\s*255,\s*([\d.]+)\)\)/, 'the tile film')), white, spot));
     for (const [what, a] of Object.entries(cardAlpha)) check(`${what} under the spotlight`, over(over(g, white, a), white, spot));
+    // the words the journal colours (a failure, an infra drop, a weak "ran there"): red and amber hold 4.5:1 on its card and on the bare glass
+    for (const name of ['red', 'amber']) {
+      assert.ok(contrast(token(name), hex(over(g, white, journalFilm))) >= 4.5, `--${name} on a split card ${hex(over(g, white, journalFilm))}`);
+      assert.ok(contrast(token(name), hex(g)) >= 4.5, `--${name} on the glass (a badge, a word on the right of a row) ${hex(g)}`);
+    }
     glyph('the footer', over(over(g, white, footFilm), white, kbdTop));
     assert.ok(contrast(token('amber'), hex(over(g, white, footFilm))) >= 4.5, `--amber (the footer while the server does not answer) on the footer ${hex(over(g, white, footFilm))}`);
     assert.ok(contrast(token('text-3'), hex(over(g, white, footFilm))) >= 4.5, '--text-3 (the footer\'s fleet line) on the footer');
@@ -605,4 +613,19 @@ test('readHash: the first occurrence counts, unknown values and bad machine ids 
   assert.deepEqual(readHash('#f=bad&f=running'), { view: '', f: '', m: '', sel: '' }, 'an invalid first value is not replaced by a later one');
   const written = hashWith('#f=attention&f=running', { f: 'running' });
   assert.equal(readHash(written).f, 'running', 'what hashWith writes, readHash reads');
+});
+
+test('style.css and the journal modules: no loop; the bars glide once and end at once with reduced motion; no hovered surface the contrast model does not know; text, never HTML', () => {
+  const css = read('style.css').replace(/\/\*[\s\S]*?\*\//g, '');
+  assert.match(css, /\.jbar > i \{[^}]*transition: transform \.6s var\(--ease-out\);/, 'a bar glides once when its length changes (a transform, as every bar)');
+  const reduced = /@media \(prefers-reduced-motion: reduce\) \{([\s\S]*?)\n\}\n/.exec(css)?.[1] ?? '';
+  assert.match(reduced, /\*, \*::before, \*::after \{[^}]*transition-duration: 1ms !important;/, 'the one rule that ends every transition covers the bars');
+  const journal = css.slice(css.indexOf('.row .tt {'), css.indexOf('@media (prefers-reduced-motion: reduce)'));
+  assert.ok(journal.length > 1000, 'the journal block is found');
+  assert.doesNotMatch(journal, /animation\s*:|infinite/, 'no animation at all in the journal block');
+  assert.doesNotMatch(journal, /:hover\s*\{[^}]*background/, 'no hovered surface that the contrast model would have to know');
+  for (const f of ['journal-model.js', 'view-jobs.js', 'view-run.js', 'list-model.js']) assert.doesNotMatch(read(f), /innerHTML|insertAdjacentHTML|outerHTML|\.style\.|setAttribute\('style'/, `${f} sets text, never HTML or an inline style`);
+  // a new background is a film the model knows: the split card and the by-class row (a tile's film), the filter fields (a darkening)
+  const bgs = [...journal.matchAll(/([^{}]+)\{([^{}]*\bbackground:[^{}]*)\}/g)].map((m) => m[1].replace(/\s+/g, ' ').trim());
+  assert.deepEqual(bgs, ['.jsel, .jq', '.jsel option', '.jm, .jt .jrow:not(.jhead)', '.jbar', '.jbar > i'], 'every background of the journal block is one the contrast test above knows or a darkening');
 });

@@ -1,0 +1,313 @@
+// The job journal as the page reads it (docs/job-journal.md): which jobs a scheduler placed where and why. Pure: no DOM, no clock (the
+// time is an argument), and it imports nothing but format.js, so model.js and list-model.js can build on it.
+//   windowOf     the entries that count: the live ones and the newest 100 finished
+//   splitStats   the counts of the window: per machine (jobs, busy time, fallbacks …) and per class (preferred machine, median wait)
+//   filterEntries / facetsOf   the Jobs pane's filters
+//   placementWords, waitWords, timelineOf, outcomeWords   the sentences of a row and of the job pane
+// The counting rules are the plan's (shared with the scheduler's own history report, and tested against the same fixture): only leaf
+// entries count (a group entry is a gate), a leaf ran on the machine of its last attempt, busy time sums the attempts that ended.
+
+import { clockShort, coarse, duration } from './format.js';
+
+export const KEEP = 100;
+export const LIVE_STATES = new Set(['queued', 'waiting', 'running']);
+export const isLiveEntry = (e) => LIVE_STATES.has(e.state);
+export const isGroup = (e) => e.kind === 'group';
+export const isFailure = (e) => e.outcome === 'failed' || e.outcome === 'limit';
+export const isInfra = (e) => e.outcome === 'infra';
+export const hasSource = (state) => Boolean(state.journal && state.journal.sources.length);
+const num = (v) => (Number.isFinite(v) ? v : undefined);
+const endedOf = (e) => num(e.times?.ended) ?? num(e.updated) ?? 0;
+// The time a finished job ended (the order of the history), a live one's last write.
+export const endedAt = endedOf;
+export const WAIT_ALERT_MS = 10 * 60_000; // a wait that long with a machine unreachable is a thing to look at
+
+// The key of an entry's group (its gate): the same key without the id, then the parent's id. null when it has no parent. (A key is
+// `<machine>/<source name>/<id>`, so a gate and its jobs share the front of it.)
+export const parentKey = (e) => (e.parent ? e.key.slice(0, e.key.length - e.id.length) + e.parent : null);
+
+// The machine an entry ran on: the scheduler's name (mapped to a monitor machine id by the collector's `machines` option) of its last
+// attempt; a group (a gate) has no attempt of its own and takes the machine it was placed on. null: it ran nowhere (yet).
+export const machineOf = (e) => (isGroup(e) ? e.placement?.machine ?? null : e.attempts.at(-1)?.machine ?? null);
+
+// The display name of a machine key: the monitor machine's name, else the scheduler's text.
+export function namer(machines) {
+  const names = new Map(machines.map((m) => [m.id, m.name || m.id]));
+  return (key) => (key ? names.get(key) ?? key : '');
+}
+
+// The window the figures count: every live entry and the newest `keep` finished ones (by end time).
+export function windowOf(entries, keep = KEEP) {
+  const live = entries.filter(isLiveEntry);
+  const finished = entries.filter((e) => !isLiveEntry(e)).sort((a, b) => endedOf(b) - endedOf(a)).slice(0, keep);
+  return { live, finished, all: [...live, ...finished] };
+}
+
+const medianOf = (list) => {
+  if (!list.length) return null;
+  const s = [...list].sort((a, b) => a - b);
+  const mid = s.length >> 1;
+  return s.length % 2 ? s[mid] : Math.floor((s[mid - 1] + s[mid]) / 2);
+};
+const bump = (o, k, n = 1) => {
+  o[k] = (o[k] || 0) + n;
+};
+
+// The figures of a window of entries. -> { window: { finished, live, groups },
+//   machines: { name: { jobs, busyMs, infraMs, fallbacks, owner, failures, infra, byClass: { class: busyMs }, classJobs: { class: n } } },
+//   classes:  { name: { preferred, total, ranThere, elsewhere: { machine: n }, fallbacks, failures, medianWaitMs } } }
+export function splitStats(entries, keep = KEEP) {
+  const w = windowOf(entries, keep);
+  const machines = {};
+  const classes = {};
+  const waits = {};
+  const machine = (name) => (machines[name] ??= { jobs: 0, busyMs: 0, infraMs: 0, fallbacks: 0, owner: 0, failures: 0, infra: 0, byClass: {}, classJobs: {} });
+  for (const e of w.all) {
+    if (isGroup(e)) continue;
+    const cls = e.class || 'other';
+    for (const a of e.attempts) {
+      const start = num(a.started);
+      const end = num(a.ended);
+      if (!a.machine || start === undefined || end === undefined) continue; // a live attempt adds no busy time
+      const ms = Math.max(0, end - start);
+      const m = machine(a.machine);
+      m.busyMs += ms;
+      if (a.outcome === 'infra') m.infraMs += ms;
+      bump(m.byClass, cls, ms);
+    }
+    const on = machineOf(e);
+    if (!on) continue; // it ran nowhere: it is in no figure
+    const m = machine(on);
+    m.jobs++;
+    bump(m.classJobs, cls);
+    if (e.placement?.kind === 'fallback') m.fallbacks++;
+    if (e.placement?.kind === 'owner') m.owner++;
+    if (isFailure(e)) m.failures++;
+    if (isInfra(e)) m.infra++;
+    const c = (classes[cls] ??= { preferred: null, total: 0, ranThere: 0, elsewhere: {}, fallbacks: 0, failures: 0, medianWaitMs: null });
+    c.preferred ??= e.placement?.preferred || null; // the newest entry that knows it (the window is newest first)
+    c.total++;
+    if (e.placement?.kind === 'fallback') c.fallbacks++;
+    if (isFailure(e)) c.failures++;
+    const waited = num(e.times?.started) !== undefined && num(e.times?.requested) !== undefined ? e.times.started - e.times.requested : undefined;
+    if (waited !== undefined) (waits[cls] ??= []).push(waited);
+  }
+  // where each class ran, against its preferred machine (known once every entry has been seen), and the median wait
+  for (const [name, c] of Object.entries(classes)) {
+    for (const e of w.all) {
+      if (isGroup(e) || (e.class || 'other') !== name) continue;
+      const on = machineOf(e);
+      if (!on) continue;
+      if (c.preferred && on === c.preferred) c.ranThere++;
+      else bump(c.elsewhere, on);
+    }
+    c.medianWaitMs = medianOf(waits[name] || []);
+  }
+  return { window: { finished: w.finished.length, live: w.live.length, groups: w.all.filter(isGroup).length }, machines, classes };
+}
+
+// splitStats of one list of entries, worked out once per list (a new poll is a new list).
+const statsCache = new WeakMap();
+export function statsOf(entries) {
+  if (!statsCache.has(entries)) statsCache.set(entries, splitStats(entries));
+  return statsCache.get(entries);
+}
+
+// "last 100 · Laptop 61 · Mac 34 · Desktop 5 (3 fallback)": the split in a line (the Job split row, the Overview).
+export function splitSentence(stats, nameOf) {
+  const rows = Object.entries(stats.machines).filter(([, m]) => m.jobs > 0).sort((a, b) => b[1].jobs - a[1].jobs || (a[0] < b[0] ? -1 : 1));
+  const total = stats.window.finished + stats.window.live;
+  if (!total) return 'No jobs recorded yet.';
+  if (!rows.length) return `last ${stats.window.finished} · no job has run yet`;
+  return [`last ${stats.window.finished}`, ...rows.map(([k, m]) => `${nameOf(k)} ${m.jobs}${m.fallbacks ? ` (${m.fallbacks} fallback)` : ''}`)].join(' · ');
+}
+
+// The machine pane's line: "Last 100: 61 jobs here, 1h 52m busy; win-run 40 · gate 12". '' when nothing ran there.
+export function machineLine(stats, key) {
+  const m = stats.machines[key];
+  if (!m || (!m.jobs && !m.busyMs)) return '';
+  const classes = Object.entries(m.classJobs).sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).slice(0, 4).map(([c, n]) => `${c} ${n}`);
+  return `Last ${stats.window.finished}: ${m.jobs} ${m.jobs === 1 ? 'job' : 'jobs'} here, ${duration(m.busyMs / 1000) || '0s'} busy${classes.length ? `; ${classes.join(' · ')}` : ''}`;
+}
+
+// "Dispatching 3 jobs: Laptop 2, Mac 1": what a machine that runs the scheduler has live. '' when nothing is.
+export function dispatchLine(entries, key, nameOf) {
+  const mine = entries.filter((e) => isLiveEntry(e) && !isGroup(e) && e.originMachine === key);
+  if (!mine.length) return '';
+  const by = {};
+  for (const e of mine) bump(by, machineOf(e) ? nameOf(machineOf(e)) : 'waiting');
+  return `Dispatching ${mine.length} ${mine.length === 1 ? 'job' : 'jobs'}: ${Object.entries(by).map(([k, n]) => `${k} ${n}`).join(', ')}`;
+}
+
+// --- the Jobs pane's filters: machine (m), class (c), project (p), outcome (o), text (q)
+
+export const NO_FILTER = { m: '', c: '', p: '', o: '', q: '' };
+export const OUTCOME_FILTERS = ['ok', 'failed', 'infra', 'stopped'];
+export const filterActive = (f) => Object.values(f).some(Boolean);
+
+const searchText = (e, nameOf) => [e.label, e.kind, e.class, e.project, e.worktree, e.command, e.id, nameOf(machineOf(e)), machineOf(e), ...e.attempts.flatMap((a) => [a.runId, a.machine])].filter(Boolean).join(' ').toLowerCase();
+
+export function filterEntries(entries, f, nameOf = (x) => x) {
+  const terms = f.q.toLowerCase().split(/\s+/).filter(Boolean);
+  return entries.filter((e) => {
+    if (f.m && machineOf(e) !== f.m) return false;
+    if (f.c && e.class !== f.c) return false;
+    if (f.p && e.project !== f.p) return false;
+    if (f.o && !(f.o === 'failed' ? isFailure(e) : e.outcome === f.o)) return false;
+    if (!terms.length) return true;
+    const hay = searchText(e, nameOf);
+    return terms.every((t) => hay.includes(t));
+  });
+}
+
+// What the filters can name: the machines the window ran on, its classes and projects.
+export function facetsOf(entries) {
+  const uniq = (list) => [...new Set(list.filter(Boolean))].sort();
+  return { machines: uniq(entries.map(machineOf)), classes: uniq(entries.map((e) => e.class)), projects: uniq(entries.map((e) => e.project)) };
+}
+
+// --- words
+
+const KIND_WORDS = { fastest: 'fastest free', only: 'only machine for this class', pinned: 'pinned to a machine', fallback: 'fallback', owner: 'this machine was asked for', direct: 'direct run, no placement', fixed: 'work only this machine does' };
+
+// How the scheduler chose the machine, in words: the reason it gave, else the kind's own words.
+export function placementWords(e) {
+  const p = e.placement;
+  if (!p) return '';
+  const reason = p.reason || '';
+  if (p.kind === 'fallback') return reason ? `fallback: ${reason}` : 'fallback';
+  return reason || KIND_WORDS[p.kind] || '';
+}
+
+// "Laptop busy flag · Mac slot taken": the machines passed over and why.
+export const skippedWords = (e, nameOf) => (e.placement?.skipped || []).map((s) => `${nameOf(s.machine)} ${s.why}`.trim()).join(' · ');
+
+// A wait in words: "2 of 3 · Laptop busy flag · Mac unreachable since 14:02, 12m". `now`: the page clock (ms).
+export function waitWords(e, nameOf, now) {
+  const w = e.wait;
+  if (!w) return '';
+  const place = w.position && w.of ? `${w.position} of ${w.of}` : '';
+  const why = (w.machines || []).map((m) => (Number.isFinite(m.downSince) ? `${nameOf(m.machine)} unreachable since ${clockShort(m.downSince)}${now ? `, ${coarse(Math.max(0, (now - m.downSince) / 1000))}` : ''}` : `${nameOf(m.machine)} ${m.why || ''}`.trim()));
+  return [place, ...why].filter(Boolean).join(' · ');
+}
+
+export const waitSince = (e) => num(e.wait?.since) ?? num(e.times?.requested);
+
+// A waiting entry that has waited long while a machine is unreachable: the thing worth a look. -> { waitedSec, machines: [name] } | null
+export function longWait(e, nameOf, now) {
+  if (e.state !== 'waiting' && e.state !== 'queued') return null;
+  const down = (e.wait?.machines || []).filter((m) => Number.isFinite(m.downSince) || /unreachable/i.test(m.why || ''));
+  const since = waitSince(e);
+  if (!down.length || since === undefined || now - since < WAIT_ALERT_MS) return null;
+  const first = down[0];
+  return { waitedSec: (now - since) / 1000, text: `${nameOf(first.machine)} unreachable${Number.isFinite(first.downSince) ? ` since ${clockShort(first.downSince)}` : ''}` };
+}
+
+// Is the dispatcher of a live entry still there, in words. The collector cannot always tell (no start time in the file, no process
+// snapshot, a machine it does not map): `ownerAlive` is then missing, and that is "not known", never "gone".
+export const dispatcherWords = (e) => (e.ownerAlive === true ? 'dispatcher running' : e.ownerAlive === false ? 'dispatcher gone' : 'dispatcher not known');
+
+// What the sources' counters say about the folders read, as notes: files skipped, and the read that stopped at its time budget.
+// The notes the collector put on its machine's pane (an origin name no machine maps, a pidStart that is no time) are repeated here: they
+// say why a dispatcher shows "not known".
+const JOURNAL_NOTES = new Set(['job-journal-origin', 'job-journal-start']);
+export function sourceNotes(sources, machines = []) {
+  const notes = [];
+  for (const s of sources) {
+    const m = machines.find((x) => x.id === s.machine);
+    for (const n of m?.notes || []) if (JOURNAL_NOTES.has(n.id) && n.value) notes.push(`${m.name || m.id}: ${n.value}.`);
+    const k = s.skipped || {};
+    const parts = [k.bad ? `${k.bad} unreadable` : '', k.big ? `${k.big} too big` : '', k.unknownSchema ? `${k.unknownSchema} of an unknown schema` : ''].filter(Boolean);
+    if (parts.length) notes.push(`${s.name || 'job-journal'}: files skipped (${parts.join(', ')}).`);
+    if (k.more) notes.push(`${s.name || 'job-journal'}: the read hit its time budget, so older jobs may be missing from this view.`);
+  }
+  return notes;
+}
+
+// The state of an entry as a word: "Running", "Waiting", "Done", "Failed · exit 101", "Time limit reached", "Infra failure", "Stopped".
+export function outcomeWords(e) {
+  if (e.state === 'running') return 'Running';
+  if (e.state === 'waiting') return 'Waiting';
+  if (e.state === 'queued') return 'Queued';
+  switch (e.outcome) {
+    case 'ok':
+      return 'Done';
+    case 'failed':
+      return Number.isInteger(e.exit) ? `Failed · exit ${e.exit}` : 'Failed';
+    case 'limit':
+      return 'Time limit reached';
+    case 'infra':
+      return 'Infra failure';
+    case 'stopped':
+      return 'Stopped';
+    default:
+      return e.state === 'done' ? 'Done' : e.state === 'stopped' ? 'Stopped' : 'Failed';
+  }
+}
+
+// The same for a row's right column, short: "done", "failed · exit 101", "infra", "time limit", "stopped".
+export function shortOutcome(e) {
+  if (e.outcome === 'failed') return Number.isInteger(e.exit) ? `failed · exit ${e.exit}` : 'failed';
+  if (e.outcome === 'limit') return 'time limit';
+  if (e.outcome === 'ok') return 'done';
+  return e.outcome || e.state;
+}
+
+// The tone a finished entry reads in: failure red, infra amber, done green, stopped grey.
+export const outcomeTone = (e) => (isFailure(e) ? 'red' : isInfra(e) ? 'orange' : e.outcome === 'ok' || e.state === 'done' ? 'green' : 'gray');
+
+// The word badges of a row: `fallback` and `-Local` (grey, the policy's words), `retried` (more than one attempt), `infra`.
+export function badgesOf(e) {
+  const out = [];
+  if (e.placement?.kind === 'fallback') out.push({ text: 'fallback', tone: '' });
+  if (e.placement?.kind === 'owner') out.push({ text: '-Local', tone: '' });
+  if (e.attempts.length > 1) out.push({ text: 'retried', tone: '' });
+  if (isInfra(e) || (e.attempts.some((a) => a.outcome === 'infra') && e.state === 'running')) out.push({ text: 'infra', tone: 'orange' });
+  return out;
+}
+
+const attemptWords = (a, i, nameOf, now) => {
+  const start = num(a.started);
+  const end = num(a.ended);
+  const took = start !== undefined ? duration(Math.max(0, ((end ?? now) - start) / 1000)) : '';
+  const head = `Attempt ${a.n ?? i + 1} on ${nameOf(a.machine) || 'an unknown machine'}`;
+  const exit = Number.isInteger(a.exit) ? `exit ${a.exit}` : '';
+  switch (a.outcome) {
+    case 'running':
+      return `${head} · running ${took}`.trim();
+    case 'ok':
+      return [head, took, exit || 'exit 0'].filter(Boolean).join(' · ');
+    case 'infra':
+      return [head, took ? `dropped after ${took}` : 'dropped', `infra${a.reason ? `: ${a.reason}` : ''}`].join(' · ');
+    case 'limit':
+      return [head, took, 'time limit reached'].filter(Boolean).join(' · ');
+    case 'stopped':
+      return [head, took ? `stopped after ${took}` : 'stopped', a.reason].filter(Boolean).join(' · ');
+    default:
+      return [head, took, `failed${exit ? `, ${exit}` : ''}`, a.reason].filter(Boolean).join(' · ');
+  }
+};
+
+// The timeline of an entry, in text: requested, the wait, each attempt, the end. -> [{ at (ms | null), text, tone }]
+export function timelineOf(e, nameOf, now) {
+  const steps = [];
+  const requested = num(e.times?.requested);
+  const started = num(e.times?.started) ?? num(e.attempts[0]?.started);
+  if (requested !== undefined) steps.push({ at: requested, text: 'Requested', tone: '' });
+  if (isLiveEntry(e) && started === undefined) {
+    const since = waitSince(e);
+    const reasons = waitWords(e, nameOf, now);
+    steps.push({ at: since ?? null, text: `Waiting ${since !== undefined ? duration(Math.max(0, (now - since) / 1000)) : ''}${reasons ? ` · ${reasons}` : ''}`.replace(/\s+/g, ' ').trim(), tone: 'orange' });
+  } else if (requested !== undefined && started !== undefined) {
+    const waited = (started - requested) / 1000;
+    const reasons = waitWords(e, nameOf, now);
+    if (waited >= 1 || reasons) steps.push({ at: requested, text: `Waited ${duration(Math.max(0, waited))}${reasons ? ` · ${reasons}` : ''}`, tone: '' });
+  }
+  e.attempts.forEach((a, i) => steps.push({ at: num(a.started) ?? null, text: attemptWords(a, i, nameOf, now), tone: a.outcome === 'infra' ? 'orange' : a.outcome === 'failed' || a.outcome === 'limit' ? 'red' : '' }));
+  const ended = num(e.times?.ended);
+  if (!isLiveEntry(e)) {
+    const total = requested !== undefined && ended !== undefined ? ` · ${duration(Math.max(0, (ended - requested) / 1000))} from request to end` : '';
+    steps.push({ at: ended ?? null, text: `${outcomeWords(e)}${total}`, tone: outcomeTone(e) === 'green' ? '' : outcomeTone(e) });
+  }
+  return steps;
+}

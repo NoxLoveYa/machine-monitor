@@ -2,6 +2,7 @@
 // the time is always an argument, so every function here can be tested with invented data.
 
 import { agoShort, VERB } from './format.js';
+import { isFailure, isGroup, isInfra, isLiveEntry, parentKey } from './journal-model.js';
 import { jobKey } from './url.js';
 
 const LIVE = new Set(['online', 'degraded']);
@@ -38,7 +39,115 @@ export const sinceSec = (state, now) => (now === undefined ? 0 : Math.max(0, (no
 // `updatedAt` falls back to `extra`, the time since the snapshot (see sinceSec); no `now`: the bare `finishedAgoSec`.
 export const finishedAge = (machine, job, now, extra = 0) => finite(job.finishedAgoSec, 0) + (now !== undefined && machine.updatedAt ? Math.max(0, (now - machine.updatedAt) / 1000) : extra);
 
-// v1 `{ generatedAt, machines }` and v2 state both come out in one shape: config (version 1 for v1), projects, and per machine
+const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : null);
+
+// `journal` of /api/state (docs/job-journal.md) with every list a list and every object an object, so the views index into it without
+// checks. No `journal` (an older server, or no collector): no entries and no sources.
+function cleanJournal(j) {
+  const o = obj(j) || {};
+  const entries = objects(o.entries)
+    .filter((e) => typeof e.key === 'string' && e.key && typeof e.id === 'string')
+    .map((e) => ({
+      ...e,
+      kind: text(e.kind) || 'run',
+      label: text(e.label) || e.id,
+      class: text(e.class),
+      project: text(e.project),
+      worktree: text(e.worktree),
+      times: obj(e.times) || {},
+      placement: obj(e.placement) ? { ...e.placement, skipped: objects(e.placement.skipped) } : null,
+      wait: obj(e.wait) ? { ...e.wait, machines: objects(e.wait.machines) } : null,
+      attempts: objects(e.attempts).map((a) => ({ ...a, link: arr(a.link).map(String) })),
+      links: objects(e.links),
+      folded: objects(e.folded),
+      origin: obj(e.origin) || {},
+      owner: obj(e.owner) || {},
+    }));
+  return { entries, sources: objects(o.sources) };
+}
+
+// --- the job journal's entries among the jobs
+// A process row the server linked to a journal entry (journalId) or folded into one (foldedInto: the dispatcher) is that entry's: the
+// entry is the row, the process row leaves the lists (it stays in the machine's own data).
+export const isMerged = (j) => Boolean(j.journalId || j.foldedInto);
+const COVER_MS = 45_000;
+
+// The process rows of finished jobs have no link (the server links only what runs): a finished row whose machine and kind match an
+// attempt of a journal entry that ended within COVER_MS of it is that attempt, and is not listed twice.
+const coverCache = new WeakMap();
+function coveredByJournal(state, m, j) {
+  if (!state.journal?.sources.length || (j.state !== 'done' && j.state !== 'failed') || !Number.isFinite(j.finishedAgoSec)) return false;
+  let index = coverCache.get(state);
+  if (!index) {
+    index = new Map();
+    for (const e of state.journal.entries) {
+      if (isGroup(e)) continue;
+      for (const a of e.attempts) if (a.machine && Number.isFinite(a.ended)) index.set(a.machine, [...(index.get(a.machine) || []), { kind: e.kind, ended: a.ended }]);
+    }
+    coverCache.set(state, index);
+  }
+  const endedAt = (m.updatedAt || state.generatedAt) - j.finishedAgoSec * 1000;
+  return (index.get(m.id) || []).some((x) => x.kind === j.kind && Math.abs(x.ended - endedAt) <= COVER_MS);
+}
+
+// The process rows of a machine that the lists show: not the ones that are a journal entry's.
+export const visibleJobs = (state, m) => m.jobs.filter((j) => !isMerged(j) && !coveredByJournal(state, m, j));
+
+// What an entry reads as in the job states of the page: running, queued (waiting), done, failed (infra and the time limit too), stopped.
+function jobStateOfEntry(e) {
+  if (e.state === 'running') return 'running';
+  if (e.state === 'queued' || e.state === 'waiting') return 'queued';
+  if (isFailure(e) || e.outcome === 'infra') return 'failed';
+  if (e.outcome === 'stopped' || e.state === 'stopped') return 'stopped';
+  return e.state === 'failed' ? 'failed' : 'done';
+}
+
+// Every journal entry as { e, m, j }: the entry, the machine it ran on (else the one that dispatched it, else an empty placeholder with
+// id ''), and a job-shaped copy `j` (state, times as of the machine's report, the progress of the process row it is linked to), so
+// the groups, sentences and rows that know jobs know entries. Worked out once per state.
+const runCache = new WeakMap();
+export function runsOf(state) {
+  let out = runCache.get(state);
+  if (out) return out;
+  const byId = new Map(state.machines.map((m) => [m.id, m]));
+  const none = { id: '', name: '', status: 'online', paused: false, jobs: [], updatedAt: state.generatedAt };
+  out = (state.journal?.entries ?? []).map((e) => {
+    const m = (e.ranOn && byId.get(e.ranOn)) || byId.get(e.originMachine) || none;
+    const asOf = m.updatedAt || state.generatedAt;
+    const link = e.links[0] ? byId.get(e.links[0].machine)?.jobs.find((x) => x.id === e.links[0].jobId) : undefined;
+    const since = Number.isFinite(e.times.started) ? e.times.started : Number.isFinite(e.attempts[0]?.started) ? e.attempts[0].started : e.times.requested;
+    const ended = Number.isFinite(e.times.ended) ? e.times.ended : e.updated;
+    const live = isLiveEntry(e);
+    const j = { id: e.key, kind: e.kind, label: e.label, state: jobStateOfEntry(e), projectId: e.projectId, worktree: e.worktree, project: e.project, journal: true };
+    if (e.state === 'running' && Number.isFinite(since)) j.elapsedSec = Math.max(0, (asOf - since) / 1000);
+    if (!live && Number.isFinite(ended)) {
+      j.finishedAgoSec = Math.max(0, (asOf - ended) / 1000);
+      if (Number.isFinite(since)) j.durationSec = Math.max(0, (ended - since) / 1000);
+    }
+    if (link?.progress) j.progress = link.progress;
+    return { e, m, j, link };
+  });
+  runCache.set(state, out);
+  return out;
+}
+
+// The entries that ran (or run) on machine `id`, leaves only.
+export const runsOn = (state, id) => runsOf(state).filter((r) => r.e.ranOn === id && !isGroup(r.e));
+
+// The failed runs younger than `limitSec`, newest first: [{ e, m, j, age }]. A gate (group) that failed because of a job of its own is
+// not listed again: the job is the failure. A gate whose failing job is gone from the window still is one.
+export function runFailures(state, now, limitSec) {
+  const runs = runsOf(state);
+  const bad = runs.filter((r) => !isLiveEntry(r.e) && (isFailure(r.e) || isInfra(r.e)));
+  const parents = new Set(bad.filter((r) => !isGroup(r.e) && r.e.parent).map((r) => parentKey(r.e)));
+  return bad
+    .filter((r) => !isGroup(r.e) || !parents.has(r.e.key))
+    .map((r) => ({ ...r, age: Math.max(0, (now - (Number.isFinite(r.e.times.ended) ? r.e.times.ended : r.e.updated ?? 0)) / 1000) }))
+    .filter((r) => r.age < limitSec)
+    .sort((a, b) => a.age - b.age);
+}
+
+// v1 `{ generatedAt, machines }` and v2 state both come out in one shape: config (version 1 for v1), projects, journal, and per machine
 // `paused`, `projects`, `jobs`, `queues`, `notes`. Copies what it changes; the input is left alone.
 export function normalizeState(raw) {
   const s = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
@@ -46,6 +155,7 @@ export function normalizeState(raw) {
   const e = c.error && typeof c.error === 'object' ? c.error : null;
   return {
     generatedAt: finite(s.generatedAt, 0),
+    journal: cleanJournal(s.journal),
     config: {
       version: finite(c.version, 1),
       generation: finite(c.generation, 0),
@@ -110,6 +220,8 @@ export function fleetOf(state, now) {
     const qRunning = items.filter((i) => i.state === 'running').length;
     const qWaiting = items.filter((i) => i.state !== 'running' && i.state !== 'unknown').length;
     const queue = [qRunning ? `${qRunning} running` : '', qWaiting ? `${qWaiting} waiting` : ''].filter(Boolean).join(' · ');
+    const jobs = visibleJobs(state, m);
+    const runs = runsOn(state, m.id);
     return {
       id: m.id,
       name: m.name || m.id,
@@ -123,8 +235,8 @@ export function fleetOf(state, now) {
       mem: hl.mem?.total ? (hl.mem.used / hl.mem.total) * 100 : null,
       gpu: gpuSummary(hl),
       reason: m.error || (noData.length ? `no data: ${noData.join(', ')}` : ''),
-      running: m.jobs.filter((j) => j.state === 'running' || j.state === 'degraded').length,
-      failed: m.jobs.filter((j) => j.state === 'failed' && finishedAge(m, j, now, extra) < TILE_FAILED_SEC).length,
+      running: jobs.filter((j) => j.state === 'running' || j.state === 'degraded').length + runs.filter((r) => r.e.state === 'running').length,
+      failed: jobs.filter((j) => j.state === 'failed' && finishedAge(m, j, now, extra) < TILE_FAILED_SEC).length + runFailures(state, now, TILE_FAILED_SEC).filter((r) => r.e.ranOn === m.id).length,
       policy: m.jobs.filter((j) => policyOf(m, j) === 'warn').length,
       queue: queue ? `queue ${queue}` : '',
       power: hl.power || null,
@@ -145,25 +257,31 @@ export function groupJobs(state) {
     if (!groups.has(key)) groups.set(key, { key, ...init, active: false, idle: false, counts: { running: 0, queued: 0, degraded: 0, failed: 0, done: 0, stale: 0 }, asOf: state.generatedAt, machines: [], rows: [] });
     return groups.get(key);
   };
-  for (const m of state.machines) {
-    m.jobs.forEach((job, index) => {
-      let group;
-      if (job.projectId) {
-        const worktree = job.worktree || 'main';
-        group = add(`${job.projectId}\0${worktree}`, { type: 'project', projectId: job.projectId, name: names.get(job.projectId) || job.projectId, worktree });
-      } else if (job.project) {
-        group = add(`\0label\0${job.project}`, { type: 'label', projectId: '', name: job.project, worktree: '' });
-      } else {
-        group = add('\0unassigned', { type: 'unassigned', projectId: '', name: 'Unassigned', worktree: '' });
-      }
-      const live = isLive(m);
-      group.rows.push({ key: jobKey(m.id, job.id), machineId: m.id, machineName: m.name || m.id, updatedAt: m.updatedAt, live, job, order: [STATE_ORDER[job.state] ?? 5, machineOrder.get(m.id), index] });
-      // What "is running" says nothing about a machine that is not live: those rows are counted apart, as stale.
-      if (!live && RUNNING_LIKE.has(job.state)) group.counts.stale++;
-      else if (job.state in group.counts && job.state !== 'stale') group.counts[job.state]++;
-      if (!group.machines.includes(m.name || m.id)) group.machines.push(m.name || m.id);
-    });
-  }
+  // A process row (`run` undefined) or a journal entry (`run`: the entry, `job` its job-shaped copy) is one row of its group.
+  const nowhere = { id: '', name: '', status: 'online', paused: false, jobs: [], updatedAt: state.generatedAt };
+  const place = (machine, job, index, run) => {
+    // an entry that has not run anywhere yet (waiting) is on no machine: the sentence of a project never names the dispatcher
+    const m = run && !run.ranOn ? nowhere : machine;
+    let group;
+    if (job.projectId) {
+      const worktree = job.worktree || 'main';
+      group = add(`${job.projectId}\0${worktree}`, { type: 'project', projectId: job.projectId, name: names.get(job.projectId) || job.projectId, worktree });
+    } else if (job.project) {
+      group = add(`\0label\0${job.project}`, { type: 'label', projectId: '', name: job.project, worktree: '' });
+    } else {
+      group = add('\0unassigned', { type: 'unassigned', projectId: '', name: 'Unassigned', worktree: '' });
+    }
+    const live = isLive(m);
+    const key = run ? `run:${run.key}` : jobKey(m.id, job.id);
+    group.rows.push({ key, machineId: m.id, machineName: m.name || m.id, updatedAt: m.updatedAt, live, job, run, order: [STATE_ORDER[job.state] ?? 5, machineOrder.get(m.id) ?? 1e9, index] });
+    // What "is running" says nothing about a machine that is not live: those rows are counted apart, as stale.
+    if (!live && RUNNING_LIKE.has(job.state)) group.counts.stale++;
+    else if (job.state in group.counts && job.state !== 'stale') group.counts[job.state]++;
+    if ((m.name || m.id) && !group.machines.includes(m.name || m.id)) group.machines.push(m.name || m.id);
+  };
+  for (const m of state.machines) m.jobs.forEach((job, index) => (isMerged(job) || coveredByJournal(state, m, job) ? undefined : place(m, job, index, undefined)));
+  // a gate (a group entry) is not a job of a project: the jobs it started are
+  runsOf(state).forEach(({ e, m, j }, index) => (isGroup(e) ? undefined : place(m, j, 1e6 + index, e)));
   for (const g of groups.values()) {
     g.rows.sort((a, b) => a.order[0] - b.order[0] || a.order[1] - b.order[1] || a.order[2] - b.order[2]);
     for (const r of g.rows) delete r.order;
@@ -197,7 +315,7 @@ export function groupSentence(group, now) {
   const clause = (verb, tone, row, agoSec) => {
     let c = clauses.find((x) => x.verb === verb);
     if (!c) clauses.push((c = { verb, machines: [], tone, ...(agoSec === undefined ? {} : { agoSec }) }));
-    if (!c.machines.includes(row.machineName)) c.machines.push(row.machineName);
+    if (row.machineName && !c.machines.includes(row.machineName)) c.machines.push(row.machineName); // a waiting entry has no machine yet
     if (agoSec !== undefined) c.agoSec = Math.min(c.agoSec, agoSec);
   };
   const live = group.rows.filter((r) => r.live);
@@ -367,7 +485,8 @@ function durationOf(was, seenAt, next) {
 // config error; else `ok`.
 export function mood(state, wentOffline = new Set(), now) {
   const extra = sinceSec(state, now);
-  if (state.machines.some((m) => m.jobs.some((j) => j.state === 'failed' && finishedAge(m, j, now, extra) < MOOD_FAILED_SEC))) return 'bad';
+  if (state.machines.some((m) => visibleJobs(state, m).some((j) => j.state === 'failed' && finishedAge(m, j, now, extra) < MOOD_FAILED_SEC))) return 'bad';
+  if (runFailures(state, now, MOOD_FAILED_SEC).length) return 'bad';
   if (state.machines.some((m) => m.status === 'offline' && wentOffline.has(m.id))) return 'bad';
   if (state.machines.some((m) => m.status === 'degraded') || state.machines.some((m) => m.jobs.some((j) => jobState(m, j) === 'degraded')) || state.machines.some((m) => m.jobs.some((j) => policyOf(m, j) === 'warn')) || state.config.error) return 'warn';
   return 'ok';
