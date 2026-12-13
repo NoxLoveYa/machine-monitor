@@ -105,7 +105,7 @@ export function mountJob() {
     const since = jobSince(m, now);
     const p = progressOf(j, since);
     const run = j.state === 'running' || j.state === 'degraded';
-    const finished = j.state === 'done' || j.state === 'failed';
+    const finished = j.state === 'done' || j.state === 'failed' || j.state === 'stopped';
     const live = isLive(m);
     // A job of a machine that is offline or paused: its numbers are the last report's, so it is grey, "Unknown", and not running.
     const stale = jobState(m, j) === 'stale';

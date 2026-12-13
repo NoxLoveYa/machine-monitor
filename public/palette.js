@@ -100,7 +100,7 @@ const item = (id, type, title, sub, target, extra = {}) => ({ id, type, title, s
 const jobText = (j, extraSec, stale = '', age = 0) => {
   if (stale) return stale;
   if (j.state === 'running' || j.state === 'degraded') return j.elapsedSec === undefined ? j.state : `${j.state} ${duration(j.elapsedSec + extraSec)}`;
-  if (j.state === 'done' || j.state === 'failed') return Number.isFinite(j.finishedAgoSec) ? `${j.state} ${agoShort(age)}` : j.state;
+  if (j.state === 'done' || j.state === 'failed' || j.state === 'stopped') return Number.isFinite(j.finishedAgoSec) ? `${j.state} ${agoShort(age)}` : j.state;
   return j.state || 'job';
 };
 

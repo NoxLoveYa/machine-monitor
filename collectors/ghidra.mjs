@@ -6,8 +6,8 @@
 // logged since the analysis started (the phases), the first and last line of `<project>.progress.log` and its "done in" lines.
 // Nothing is written.
 //
-// A project with no analyser process is finished: the progress log's last line ("done in ..." or "failed after ...")
-// decides, else the log's markers, else it is failed ("ended without a success marker"). Finished rows stay for
+// A project with no analyser process is finished: the progress log's last line ("done in ..." or "failed after ...";
+// a failure that says "stopped by user" is state `stopped`, not failed) decides, else the log's markers, else it is failed ("ended without a success marker"). Finished rows stay for
 // `keepFinishedHours`. Only the last run in the log counts (see RUN_START); a log is read from its last 8 MB.
 // Several files in one `-import` are one run: the first file is shown, and one failed file makes the run failed (an
 // OutOfMemoryError that Ghidra survived still counts as failed: the log cannot say it recovered).
@@ -43,6 +43,9 @@ const RUN_START = 'HEADLESS: execution starts';
 const RUN_START_LATE = 'REPORT: Processing input files';
 const TAIL_BYTES = 8 * 1024 * 1024;
 const PROJECTS_SHOWN = 6;
+// The supervisor keeps a copy of each attempt's logs ("<project>.attempt2.ghidra.log", older "<project>.killed.analyze.out"):
+// those names are copies of a project, not projects. Same pattern for grep -E and PowerShell -match.
+export const COPY_NAME = '\\.attempt[0-9]+$|\\.killed(\\.|$)';
 // No success marker, no process and a log written this recently: the analyser is probably finishing up (the wrapper has not written its last line yet).
 const GRACE_SEC = 20;
 
@@ -65,7 +68,7 @@ function windowsBlock(dir) {
 $d = ${dir}
 $now = Get-Date
 $ext = '\\.(ghidra\\.log|progress\\.log|analyze\\.out)$'
-Get-ChildItem -LiteralPath $d -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -match $ext } | Sort-Object LastWriteTime -Descending | ForEach-Object { $_.Name -replace $ext, '' } | Select-Object -Unique | Select-Object -First ${PROJECTS_SHOWN} | ForEach-Object {
+Get-ChildItem -LiteralPath $d -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -match $ext } | Sort-Object LastWriteTime -Descending | ForEach-Object { $_.Name -replace $ext, '' } | Select-Object -Unique | Where-Object { $_ -notmatch '${COPY_NAME}' } | Select-Object -First ${PROJECTS_SHOWN} | ForEach-Object {
 $name = $_
 $fs = foreach ($x in 'ghidra.log','progress.log','analyze.out') { Get-Item -LiteralPath (Join-Path $d "$name.$x") -ErrorAction SilentlyContinue }
 if (-not $fs) { return }
@@ -104,7 +107,7 @@ function posixBlock(dir, mtime) {
   return `
 d=${dir}
 now=$(date +%s)
-ls -t "$d"/*.ghidra.log "$d"/*.progress.log "$d"/*.analyze.out 2>/dev/null | sed -e 's#.*/##' -e 's#\\.ghidra\\.log$##' -e 's#\\.progress\\.log$##' -e 's#\\.analyze\\.out$##' | awk '!s[$0]++' | head -n ${PROJECTS_SHOWN} | while IFS= read -r name; do
+ls -t "$d"/*.ghidra.log "$d"/*.progress.log "$d"/*.analyze.out 2>/dev/null | sed -e 's#.*/##' -e 's#\\.ghidra\\.log$##' -e 's#\\.progress\\.log$##' -e 's#\\.analyze\\.out$##' | awk '!s[$0]++' | grep -v -E '${COPY_NAME}' | head -n ${PROJECTS_SHOWN} | while IFS= read -r name; do
 mt=$(${mtime} "$d/$name.ghidra.log" "$d/$name.progress.log" "$d/$name.analyze.out" 2>/dev/null | sort -n | tail -n 1)
 [ -n "$mt" ] || continue
 printf '##project\\t%s\\t%s\\n' "$name" $((now - mt))
@@ -185,9 +188,10 @@ export function lastInfo(lines) {
 }
 
 // "<time>Z done in 0.3 min: 1582 functions, 79501 instructions" / "<time>Z running 0.1 min, java 0.5 GB RAM, ..." /
-// "<time>Z failed after 40 min: exit 1 OutOfMemoryError" / "<time>Z analyze <file> as '<project>', heap 19G, ..."
+// "<time>Z failed after 40 min: exit 1 OutOfMemoryError" / "<time>Z analyze <file> as '<project>', heap 19G, ..." /
+// "<time>Z stopped by user before the analysis started; not retrying" (no attempt ran: its own line, state "stopped")
 export function parseProgress(line) {
-  const m = /^\S+ \S+Z\s+(done|running|failed|analyze)\b\s*(.*)$/.exec(line || '');
+  const m = /^\S+ \S+Z\s+(done|running|failed|analyze|stopped)\b\s*(.*)$/.exec(line || '');
   if (!m) return null;
   return { state: m[1], text: m[2].replace(/;?\s*log:.*$/, '').trim() };
 }
@@ -259,10 +263,21 @@ function reasonFromText(text) {
   return t.slice(0, 100) || 'failed';
 }
 
+// The supervisor ends a run the user stopped with "failed after 65.8 min: exit 1 stopped by user" and then
+// "failed after 1 attempt(s): stopped by user; not retrying": not a failure, the state is "stopped".
+const STOPPED = /\bstopped by user\b/;
+
 // What happened to a project without an analyser process: { state, detail, durationSec } or null (not decided yet).
 function outcome(proj, prog) {
   const hard = hardFailure(proj.marks);
   const logSpan = spanSec(proj.first, [...proj.lines].reverse().find((l) => logSeconds(l) !== null));
+  // the before-start line decides at once: the marks are the previous run's, not this one's
+  if (prog && prog.state === 'stopped') {
+    return { state: 'stopped', detail: `stopped ${prog.text}`.slice(0, 100), durationSec: spanSec(proj.progressFirst, proj.progress) ?? logSpan };
+  }
+  if (prog && prog.state === 'failed' && STOPPED.test(prog.text)) {
+    return { state: 'stopped', detail: reasonFromText(prog.text), durationSec: statedSec(prog.text) ?? spanSec(proj.progressFirst, proj.progress) ?? logSpan };
+  }
   if (prog && prog.state === 'failed') {
     return { state: 'failed', detail: hard || reasonFromText(prog.text), durationSec: statedSec(prog.text) ?? spanSec(proj.progressFirst, proj.progress) ?? logSpan };
   }

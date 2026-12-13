@@ -220,7 +220,7 @@ test('failed: out of memory, abort, timeout, error and a vanished process', () =
   assert.equal(other.detail, 'exit 2 bad option');
   // a wrapper may put a second figure in brackets: "after 38.9 min (2331 s): stopped by user; not retrying"
   const stopped = jobsOf(one('x', 50, '##progress\n>2026-01-02 09:31:40Z failed after 38.9 min (2331 s): stopped by user; not retrying'))[0];
-  assert.deepEqual([stopped.detail, stopped.durationSec], ['stopped by user; not retrying', 2334]);
+  assert.deepEqual([stopped.state, stopped.detail, stopped.durationSec], ['stopped', 'stopped by user; not retrying', 2334]);
   // the analyser's own output format
   const out = jobsOf(one('x', 50, `##marks\n${lines('ERROR Unexpected exception running timer task (GTimerTask) java.lang.OutOfMemoryError: Java heap space', 'ERROR Abort due to Headless analyzer error: Java heap space (HeadlessAnalyzer) java.lang.OutOfMemoryError: Java heap space')}`))[0];
   assert.equal(out.detail, 'out of memory (Java heap space)');
@@ -242,6 +242,30 @@ test('failed: out of memory, abort, timeout, error and a vanished process', () =
   assert.deepEqual([gone.state, gone.detail], ['failed', 'ended without a success marker']);
   // ... except in the first seconds: the wrapper may not have written its last line yet
   assert.deepEqual(jobsOf(one('fresh', 5, `${lines('2026-01-02 03:00:00 INFO  (SomeAnalyzer) working')}\n##marks`)), []);
+});
+
+test('stopped: a run the user stopped is neutral, not failed; other failures stay failed', () => {
+  const state = (progress, marks = '') => jobsOf(one('x', 50, `##marks\n${marks}\n##progress\n>${progress}`))[0];
+  const first = state('2026-01-02 09:31:40Z failed after 65.8 min: exit 1 stopped by user');
+  assert.deepEqual([first.state, first.detail, first.durationSec], ['stopped', 'exit 1 stopped by user', 3948]);
+  const last = state('2026-01-02 09:31:41Z failed after 1 attempt(s): stopped by user; not retrying');
+  assert.deepEqual([last.state, last.detail], ['stopped', 'stopped by user; not retrying']);
+  assert.equal(state('2026-01-02 09:31:41Z failed after 2 attempt(s): stopped by user; not retrying').state, 'stopped');
+  assert.equal(state('2026-01-02 09:31:41Z failed after 2 attempt(s): exit 1 OutOfMemoryError; not retrying').state, 'failed');
+  // the before-start line (no attempt ran) is stopped too, whatever the previous run's log marks say
+  const before = state('2026-01-02 09:31:41Z stopped by user before the analysis started; not retrying', 'ERROR (GTimerTask) java.lang.OutOfMemoryError: Java heap space');
+  assert.deepEqual([before.state, before.detail], ['stopped', 'stopped by user before the analysis started; not retrying']);
+  assert.equal(normalizeResult({ jobs: [first] }).jobs[0].state, 'stopped', 'normalization keeps the state');
+  assert.equal(jobsOf(one('x', 50, `##progress\n>2026-01-02 09:31:41Z failed after 1 attempt(s): stopped by user; not retrying`), { keepFinishedHours: 0 }).length, 0, 'kept like done and failed: keepFinishedHours applies');
+});
+
+test('the project listing skips the supervisor\'s per-attempt copies', () => {
+  const copy = new RegExp(ghidra.COPY_NAME);
+  for (const name of ['demo-101321.attempt1', 'demo-101321-t12.attempt12', 'demo.killed', 'demo.killed.2', '.killed.demo']) assert.ok(copy.test(name), name);
+  for (const name of ['demo-101321', 'demo-101321-t12', 'attempt1', 'killed-demo', 'demo.attempts']) assert.equal(copy.test(name), false, name);
+  const script = ghidra.script('windows', { projectsDir: 'C:/work/projects' }, helpers);
+  assert.ok(script.includes(`-notmatch '${ghidra.COPY_NAME}'`), 'the Windows listing filters the names');
+  assert.ok(ghidra.script('linux', { projectsDir: '/work/projects' }, helpers).includes(`grep -v -E '${ghidra.COPY_NAME}'`), 'the POSIX listing filters the names');
 });
 
 test('a running process wins over old failure markers in the same project', () => {
