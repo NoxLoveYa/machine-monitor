@@ -23,6 +23,36 @@ export const isFailure = (e) => hasFailed(e) && !isExpectedFail(e);
 export const isInfra = (e) => e.outcome === 'infra';
 export const hasSource = (state) => Boolean(state.journal && state.journal.sources.length);
 const num = (v) => (Number.isFinite(v) ? v : undefined);
+
+// --- "fixed since": a failure that a later run of the same command in the same worktree has passed
+// A finished entry that failed, hit its time limit or ended in an infra failure, and is no fail-first run (`expect: "fail"` keeps its own
+// words). A fail-first run that passed is no pass either: it says the test did not catch the bug.
+export const isFixable = (e) => !isLiveEntry(e) && e.expect !== 'fail' && (hasFailed(e) || isInfra(e));
+const isPass = (e) => !isLiveEntry(e) && e.outcome === 'ok' && e.expect !== 'fail';
+// The command as the rule compares it: whitespace runs collapsed, nothing else. The label stands in for a missing command. '' = none.
+export const commandKey = (e) => String(e.command || e.label || '').replace(/\s+/g, ' ').trim();
+const sameRun = (e) => `${e.project ?? ''}\0${e.worktree ?? ''}\0${commandKey(e)}`;
+
+// Map: failed entry (the object) -> the first entry that passed after it with the same project, worktree and command. Only entries
+// with an end time count. Gates are worked out in model.js (they have children as well).
+export function fixedSinceOf(entries) {
+  const passes = new Map(); // project, worktree, command -> passes, oldest first
+  for (const e of entries) {
+    if (!isPass(e) || num(e.times?.ended) === undefined || !commandKey(e)) continue;
+    const k = sameRun(e);
+    if (!passes.has(k)) passes.set(k, []);
+    passes.get(k).push(e);
+  }
+  for (const list of passes.values()) list.sort((a, b) => a.times.ended - b.times.ended);
+  const out = new Map();
+  for (const e of entries) {
+    const ended = num(e.times?.ended);
+    if (!isFixable(e) || ended === undefined || !commandKey(e)) continue;
+    const pass = passes.get(sameRun(e))?.find((p) => p.times.ended > ended);
+    if (pass) out.set(e, pass);
+  }
+  return out;
+}
 const endedOf = (e) => num(e.times?.ended) ?? num(e.updated) ?? 0;
 // The time a finished job ended (the order of the history), a live one's last write.
 export const endedAt = endedOf;
@@ -70,7 +100,8 @@ const bump = (o, k, n = 1) => {
 //   classes:  { name: { preferred, total, ranThere, elsewhere: { machine: n }, fallbacks, failures, nowhere, medianWaitMs } } }
 // Every entry of the window is in exactly one count: a gate (groups), a live job on no machine yet (waiting), a finished job that ran
 // on no machine (nowhere), or a job of a machine (machines[..].jobs), so finished + live = groups + waiting + nowhere.jobs + the jobs of the machines.
-export function splitStats(entries, keep = KEEP) {
+// `fixed` (a fixedSinceOf map): the failures in it are not counted in `failures`. Left out, every failure counts: the plain rules.
+export function splitStats(entries, keep = KEEP, fixed = new Map()) {
   const w = windowOf(entries, keep);
   const machines = {};
   const classes = {};
@@ -108,13 +139,13 @@ export function splitStats(entries, keep = KEEP) {
     bump(m.classJobs, cls);
     if (e.placement?.kind === 'fallback') m.fallbacks++;
     if (e.placement?.kind === 'owner') m.owner++;
-    if (isFailure(e)) m.failures++;
+    if (isFailure(e) && !fixed.has(e)) m.failures++;
     if (isInfra(e)) m.infra++;
     const c = klass(cls);
     c.preferred ??= e.placement?.preferred || null; // the newest entry that knows it (the window is newest first)
     c.total++;
     if (e.placement?.kind === 'fallback') c.fallbacks++;
-    if (isFailure(e)) c.failures++;
+    if (isFailure(e) && !fixed.has(e)) c.failures++;
     const waited = num(e.times?.started) !== undefined && num(e.times?.requested) !== undefined ? e.times.started - e.times.requested : undefined;
     if (waited !== undefined) (waits[cls] ??= []).push(waited);
   }
@@ -132,10 +163,11 @@ export function splitStats(entries, keep = KEEP) {
   return { window: { finished: w.finished.length, live: w.live.length, groups: w.all.filter(isGroup).length, waiting, nowhere }, machines, classes };
 }
 
-// splitStats of one list of entries, worked out once per list (a new poll is a new list).
+// splitStats of one list of entries, worked out once per list (a new poll is a new list). The page's figures leave out the failures that
+// are fixed since; `splitStats` alone keeps the plain counting rules (the shared fixture's table).
 const statsCache = new WeakMap();
 export function statsOf(entries) {
-  if (!statsCache.has(entries)) statsCache.set(entries, splitStats(entries));
+  if (!statsCache.has(entries)) statsCache.set(entries, splitStats(entries, KEEP, fixedSinceOf(entries)));
   return statsCache.get(entries);
 }
 
@@ -316,6 +348,9 @@ export function badgesOf(e) {
   if (isInfra(e) || (e.attempts.some((a) => a.outcome === 'infra') && e.state === 'running')) out.push({ text: 'infra', tone: 'orange' });
   return out;
 }
+
+// "fixed since 14:02": the neutral word of a failure that a later run (`pass`, an entry) of the same command passed.
+export const fixedWords = (pass) => `fixed since ${clockShort(pass.times.ended)}`;
 
 // --- what a job needed, what the machine had, what the attempt used (all optional: a missing figure says nothing)
 

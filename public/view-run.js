@@ -6,7 +6,7 @@ import { h, setData, setHidden, setText, syncList } from './dom.js';
 import { agoShort, bytes, clockShort, duration, formatCores, kindTone } from './format.js';
 import { block, banner, factRows, headIcon, setTile, syncItems, syncKv, syncLog, tile } from './detail-parts.js';
 import { kindIcon } from './icons.js';
-import { dispatcherWords, isFailPassed, isGroup, isInfra, isLiveEntry, machineOf, needWords, outcomeTone, outcomeWords, parentKey, placementWords, roomWords, skippedWords, timelineOf, waitWords } from './journal-model.js';
+import { dispatcherWords, fixedWords, isFailPassed, isGroup, isInfra, isLiveEntry, machineOf, needWords, outcomeTone, outcomeWords, parentKey, placementWords, roomWords, skippedWords, timelineOf, waitWords } from './journal-model.js';
 import { nameOfIn, runRow } from './list-model.js';
 import { createRow, updateRow } from './list-row.js';
 import { isLive, jobSince, lastSeen, progressOf, runsOf } from './model.js';
@@ -27,7 +27,7 @@ export function mountRun(host) {
   const dl = h('dl', { class: 'kv why' });
   const cells = {};
   const labels = {};
-  for (const name of ['Ran on', 'Placement', 'Dispatched from', 'Parent', 'Capacity']) {
+  for (const name of ['Ran on', 'Placement', 'Dispatched from', 'Parent', 'Fixed by', 'Capacity']) {
     const dd = h('dd');
     cells[name] = dd;
     labels[name] = h('dt', { text: name, title: name });
@@ -38,6 +38,10 @@ export function mountRun(host) {
   cells.Parent.append(parentLink, parentText);
   let parentRow = null;
   parentLink.addEventListener('click', (e) => parentRow && host.select(parentRow, e));
+  const fixedLink = h('button', { class: 'link', type: 'button' }); // the run that passed after this failure
+  cells['Fixed by'].append(fixedLink);
+  let fixedRow = null;
+  fixedLink.addEventListener('click', (e) => fixedRow && host.select(fixedRow, e));
   const moreBtn = h('button', { class: 'link', type: 'button', text: 'Show more' });
   const foldedBody = h('div', { class: 'items', hidden: true });
   let showFolded = false;
@@ -73,7 +77,7 @@ export function mountRun(host) {
 
   function update(data, ctx) {
     last = { data, ctx };
-    const { entry: e, link } = data;
+    const { entry: e, link, fixedBy } = data;
     const { state, now } = ctx;
     const nameOf = nameOfIn(state);
     const group = isGroup(e);
@@ -89,18 +93,23 @@ export function mountRun(host) {
     setText(title, e.label);
     setData(title, 'long', e.label.length > 48 ? '' : null);
     setText(crumbs, [e.class, [e.project, e.worktree].filter(Boolean).join(' / '), group ? '' : e.kind].filter(Boolean).join(' · '));
-    setData(pill, 'tone', live ? (e.state === 'running' ? 'blue' : 'gray') : PILL_TONE[tone] || 'gray');
+    setData(pill, 'tone', live ? (e.state === 'running' ? 'blue' : 'gray') : fixedBy ? 'gray' : PILL_TONE[tone] || 'gray');
     setText(pill, outcomeWords(e));
 
     // a state the page cannot be sure about: said in words, grey (the numbers below are the last ones known)
     if (live && e.dispatcherGone) note.set(`Dispatcher gone · the process on ${originName} that started this job${Number.isFinite(e.owner.pid) ? ` (pid ${e.owner.pid})` : ''} is not running. The job may still run${on ? ` on ${onName}` : ''}; the scheduler marks it stopped when nobody has updated it for 10 minutes.`, 'orange', 'warn');
     else if (live && target && !isLive(target)) note.set(`${onName} is not answering · showing the last known state; the job may have finished since.`, 'gray', 'warn');
     else if (live && origin && !isLive(origin)) note.set(`${originName} (the dispatcher) is not answering · ${lastSeen(origin, now)}. The state below is the last one it wrote.`, 'gray', 'warn');
+    else if (fixedBy) note.set(`${fixedWords(fixedBy)} · a later run of the same command in this worktree passed, so this failure is no longer counted.`, 'gray', 'check');
     else if (isFailPassed(e)) note.set('Fail-first run passed · this run was made against old code and was expected to fail, to show that the new test catches the bug. It did not.', 'orange', 'warn');
     else if (isInfra(e)) note.set(`The infrastructure ended this job${e.attempts.at(-1)?.reason ? `: ${e.attempts.at(-1).reason}` : ''}. Every capable machine dropped it, or a machine stayed unreachable.`, 'orange', 'warn');
     else note.set('', 'orange');
 
     // where and why
+    fixedRow = fixedBy ? { sel: `run:${fixedBy.key}`, key: '' } : null;
+    setHidden(cells['Fixed by'], !fixedBy);
+    setHidden(labels['Fixed by'], !fixedBy);
+    setText(fixedLink, fixedBy ? `${fixedBy.label} · ${clockShort(fixedBy.times.ended)}` : '');
     const preferred = e.placement?.preferred;
     setText(cells['Ran on'], on ? `${onName}${preferred ? ` (preferred: ${nameOf(preferred)})` : ''}` : live ? `not yet · ${waitWords(e, nameOf, now) || 'waiting for a free slot'}` : 'no machine (nothing ran)');
     const skipped = skippedWords(e, nameOf);

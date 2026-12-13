@@ -150,10 +150,10 @@ export function buildIndex(state, now, { view = '', filter = '', keysOn = true, 
   }
   // the jobs of the job journal (and its gates): found by label, class, machine and run id (`!`)
   const nameOf = namer(state.machines);
-  for (const { e, m, j, originLive } of runsOf(state)) {
+  for (const { e, m, j, originLive, fixedBy } of runsOf(state)) {
     const stale = isStale(m, j) || !originLive; // originLive is false only for a live entry whose dispatcher machine does not answer
     const on = machineOf(e);
-    const failedNow = (isFailure(e) || isInfra(e) || isFailPassed(e)) && finishedAge(m, j, now, extra) < FAILED_FRESH_SEC;
+    const failedNow = !fixedBy && (isFailure(e) || isInfra(e) || isFailPassed(e)) && finishedAge(m, j, now, extra) < FAILED_FRESH_SEC;
     const pct = !stale && j.state === 'running' ? progressOf(j, jobSince(m, now)).pct : null;
     const runIds = e.attempts.flatMap((a) => [a.runId, a.machine]).filter(Boolean).join(' ');
     out.push(item(`run:${e.key}`, 'job', e.label, [on ? nameOf(on) : isLiveEntry(e) ? 'waiting' : 'no machine', e.class, jobText(j, extra, stale ? lastSeen(m, now) : '', finishedAge(m, j, now, extra)), placementWords(e)].filter(Boolean).join(' · '), { kind: 'run', key: e.key }, { tone: stale ? 'gray' : JOB_TONE[j.state] || 'gray', iconTone: stale ? 'gray' : j.state === 'queued' ? 'gray' : kindTone(j.kind), st: jobDot(j.state, stale), icon: isGroup(e) ? 'check' : kindIcon(e.kind), right: pct !== null ? `${pct}%` : stale ? 'last seen' : j.state, keywords: `${e.kind} ${e.project} ${e.class} ${e.id} ${runIds}`, attention: failedNow }));

@@ -123,6 +123,23 @@ catch the bug: it is an amber warning, "fail-first run passed", in Needs attenti
 is still a failure, whatever `expect` says, and so is an exit of 126 or 127 (the command could not start, so no test ran). A gate
 whose failing jobs all failed as expected is an expected failure too (no red, not counted). Entries without the field are counted as before.
 
+**Fixed since.** A session iterates: a test fails, the code is fixed, the same command passes. A finished entry with outcome `failed`,
+`limit` or `infra` is **fixed since** when a later finished entry (`times.ended` strictly after its own) ended `ok` and has the same
+`project`, the same `worktree` and the same command. The command is `command` with every run of whitespace collapsed to one space and
+the ends trimmed (`label` stands in when `command` is missing); nothing else is normalised, so `cargo test -p a` never clears
+`cargo test -p b`, and the case, the flags and the order of the words all count. An entry that is no `ok` run does not clear
+(a failure, a stop, a live run, a pass with no end time), and a fail-first run (`expect: "fail"`) neither is cleared nor clears:
+it keeps "failed as expected" and "fail-first run passed". The first later pass is the one the badge links to.
+
+A fixed failure is out of Needs attention and out of every red "failed" count (the header chip, the Overview, the fleet tiles, the
+Jobs pane's machine cards and class table, the project groups, the page's mood). It is still a job that ran: it stays in Recently
+finished, in the Jobs pane's history and under the `failed` outcome filter, in grey, with the badge "fixed since 14:02" and, in its
+pane, a "Fixed by" link to the passing run. A failure with no later pass is a failure, as before. A gate (`kind: "group"`) is fixed
+since when its own command has a later pass, or when every one of its failing jobs failed as expected or is fixed since and at least one
+is fixed (the link is the latest of those passes); a gate with a job that still fails is no fixed gate, and that job is the failure.
+The Jobs pane's "infra" figure counts what happened and is not reduced. The shared counting rules (`splitStats` with no `fixed` argument,
+the `journal-100` fixture's table) still count every failure.
+
 ## Reading it
 
 Add the collector to the machine that runs the scheduler (the origin):

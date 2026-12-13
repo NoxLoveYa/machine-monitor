@@ -2,7 +2,7 @@
 // the time is always an argument, so every function here can be tested with invented data.
 
 import { agoShort, VERB } from './format.js';
-import { hasFailed, isExpectedFail, isFailure, isGroup, isInfra, isLiveEntry, parentKey } from './journal-model.js';
+import { fixedSinceOf, hasFailed, isExpectedFail, isFailure, isFixable, isGroup, isInfra, isLiveEntry, parentKey } from './journal-model.js';
 import { jobKey } from './url.js';
 
 const LIVE = new Set(['online', 'degraded']);
@@ -84,27 +84,40 @@ export const isCoveredRow = (state, j) => Boolean(j.inWorktreeOf) && runsOf(stat
 export const countedJobs = (state, m) => visibleJobs(state, m).filter((j) => !isCoveredRow(state, j));
 
 // What an entry reads as in the job states of the page: running, queued (waiting), done, failed (infra and the time limit too), stopped.
-function jobStateOfEntry(e, wantedGate = false) {
+function jobStateOfEntry(e, wantedGate = false, fixed = false) {
   if (e.state === 'running') return 'running';
   if (e.state === 'queued' || e.state === 'waiting') return 'queued';
   if (isExpectedFail(e) || wantedGate) return 'done'; // a fail-first run that failed did what it was for: not a failed job
+  if (fixed) return 'done'; // a later run of the same command passed: the failure is history, not a job that needs a look
   if (isFailure(e) || e.outcome === 'infra') return 'failed';
   if (e.outcome === 'stopped' || e.state === 'stopped') return 'stopped';
   return e.state === 'failed' ? 'failed' : 'done';
 }
 
-// The keys of the gates (groups) that failed only because jobs of theirs failed as expected: they have a finished child that failed
-// and no child that failed for real (nor an infra one). Such a gate failed as expected too.
-function expectedGatesOf(entries) {
-  const kids = new Map(); // gate key -> { failed, wanted }
+// What the gates (groups) are worth, from their finished children that failed. `wanted`: the keys of the gates that failed only because
+// jobs of theirs failed as expected (a failed child and none that failed for real, nor an infra one): they failed as expected too.
+// `fixed` (the entries' fixedSinceOf map): a gate whose failing children are all expected or fixed since, with at least one fixed, is
+// fixed since too: gate -> the latest of its children's passing runs. A gate that has its own later pass is in the map already.
+function gatesOf(entries, fixed) {
+  const kids = new Map(); // gate key -> { failed, wanted, fixed, pass }
   for (const e of entries) {
     if (isGroup(e) || !e.parent || isLiveEntry(e) || !(hasFailed(e) || isInfra(e))) continue;
-    const k = kids.get(parentKey(e)) ?? { failed: 0, wanted: 0 };
+    const k = kids.get(parentKey(e)) ?? { failed: 0, wanted: 0, fixed: 0, pass: null };
     k.failed++;
+    const pass = fixed.get(e);
     if (isExpectedFail(e)) k.wanted++;
+    else if (pass) {
+      k.fixed++;
+      if (!k.pass || pass.times.ended > k.pass.times.ended) k.pass = pass;
+    }
     kids.set(parentKey(e), k);
   }
-  return new Set([...kids].filter(([, k]) => k.failed === k.wanted).map(([key]) => key));
+  const wanted = new Set([...kids].filter(([, k]) => k.failed === k.wanted).map(([key]) => key));
+  for (const e of entries) {
+    const k = isGroup(e) && isFixable(e) && !fixed.has(e) ? kids.get(e.key) : undefined;
+    if (k && k.fixed && k.failed === k.wanted + k.fixed) fixed.set(e, k.pass);
+  }
+  return wanted;
 }
 
 // Every journal entry as { e, m, j }: the entry, the machine it ran on (else the one that dispatched it, else an empty placeholder with
@@ -116,7 +129,8 @@ export function runsOf(state) {
   if (out) return out;
   const byId = new Map(state.machines.map((m) => [m.id, m]));
   const none = { id: '', name: '', status: 'online', paused: false, jobs: [], updatedAt: state.generatedAt };
-  const wantedGates = expectedGatesOf(state.journal?.entries ?? []);
+  const fixed = fixedSinceOf(state.journal?.entries ?? []);
+  const wantedGates = gatesOf(state.journal?.entries ?? [], fixed);
   out = (state.journal?.entries ?? []).map((e) => {
     const m = (e.ranOn && byId.get(e.ranOn)) || byId.get(e.originMachine) || none;
     const asOf = m.updatedAt || state.generatedAt;
@@ -127,14 +141,14 @@ export function runsOf(state) {
     const since = Number.isFinite(e.times.started) ? e.times.started : Number.isFinite(e.attempts[0]?.started) ? e.attempts[0].started : e.times.requested;
     const ended = Number.isFinite(e.times.ended) ? e.times.ended : e.updated;
     const live = isLiveEntry(e);
-    const j = { id: e.key, kind: e.kind, label: e.label, state: jobStateOfEntry(e, isGroup(e) && isFailure(e) && wantedGates.has(e.key)), projectId: e.projectId, worktree: e.worktree, project: e.project, journal: true };
+    const j = { id: e.key, kind: e.kind, label: e.label, state: jobStateOfEntry(e, isGroup(e) && isFailure(e) && wantedGates.has(e.key), fixed.has(e)), projectId: e.projectId, worktree: e.worktree, project: e.project, journal: true };
     if (e.state === 'running' && Number.isFinite(since)) j.elapsedSec = Math.max(0, (asOf - since) / 1000);
     if (!live && Number.isFinite(ended)) {
       j.finishedAgoSec = Math.max(0, (asOf - ended) / 1000);
       if (Number.isFinite(since)) j.durationSec = Math.max(0, (ended - since) / 1000);
     }
     if (link?.progress) j.progress = link.progress;
-    return { e, m, j, link, originLive };
+    return { e, m, j, link, originLive, fixedBy: fixed.get(e) ?? null };
   });
   runCache.set(state, out);
   return out;
@@ -145,10 +159,10 @@ export const runsOn = (state, id) => runsOf(state).filter((r) => r.e.ranOn === i
 
 // The failed runs younger than `limitSec`, newest first: [{ e, m, j, age }]. A gate (group) that failed because of a job of its own is
 // not listed again: the job is the failure, or, when the job failed as expected, nothing is. A gate whose failing job is gone from the
-// window still is one.
+// window still is one. A failure that a later run of the same command passed (`fixedBy`) is none.
 export function runFailures(state, now, limitSec) {
   const runs = runsOf(state);
-  const bad = runs.filter((r) => !isLiveEntry(r.e) && (isFailure(r.e) || isInfra(r.e)));
+  const bad = runs.filter((r) => !isLiveEntry(r.e) && !r.fixedBy && (isFailure(r.e) || isInfra(r.e)));
   const parents = new Set(runs.filter((r) => !isLiveEntry(r.e) && !isGroup(r.e) && r.e.parent && (hasFailed(r.e) || isInfra(r.e))).map((r) => parentKey(r.e)));
   return bad
     .filter((r) => !isGroup(r.e) || !parents.has(r.e.key))

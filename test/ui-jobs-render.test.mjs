@@ -140,10 +140,10 @@ test('the Job split row is in the list with the split in a line; it opens the Jo
   // by class: "ran there 30 of 39"
   const byClass = Object.fromEntries(p.pane().querySelectorAll('.jbody .jrow').map((r) => [r.querySelector('[role="cell"]').textContent, r.querySelectorAll('[role="cell"]').map((c) => c.textContent)]));
   assert.deepEqual(Object.keys(byClass), ['compile', 'heavy-test', 'portable-test', 'bash-test', 'gate']);
-  assert.deepEqual(byClass.compile, ['compile', 'Mini', '30 of 39 · 1 never ran', 'Builder 7 · Main 2', '2', '3', '20s']);
+  assert.deepEqual(byClass.compile, ['compile', 'Mini', '30 of 39 · 1 never ran', 'Builder 7 · Main 2', '2', '0', '20s']); // expected.json counts 3 failures here; the page leaves out those fixed since (a later pass of the same command)
   assert.equal(byClass['heavy-test'][2], '28 of 31 · 2 never ran');
   assert.equal(byClass.gate[2], '4 of 4', 'nothing to say when everything ran');
-  assert.deepEqual(byClass.gate, ['gate', 'Builder', '4 of 4', 'none', '0', '1', '3s']);
+  assert.deepEqual(byClass.gate, ['gate', 'Builder', '4 of 4', 'none', '0', '0', '3s']); // its 1 failure in expected.json is fixed since
   // the queue (the waiting entry, with its reasons) and the history (the 100 finished and the 2 running ones)
   const [queue, history] = p.lists();
   assert.deepEqual(p.rows(queue).map((r) => p.sub(r)), ['heavy-test · 2 of 3 · Builder busy flag · Mini slot taken']);

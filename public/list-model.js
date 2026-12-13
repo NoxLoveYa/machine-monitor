@@ -13,7 +13,7 @@
 
 import { agoShort, coarse, jobDot, jobTone, kindTone, machineDot, OS_NAME, STATUS } from './format.js';
 import { kindIcon, machineIcon } from './icons.js';
-import { badgesOf, hasSource, isExpectedFail, isFailPassed, isFailure, isGroup, isInfra, isLiveEntry, longWait, machineOf, namer, outcomeTone, placementWords, shortOutcome, splitSentence, statsOf, waitSince, waitWords } from './journal-model.js';
+import { badgesOf, fixedWords, hasSource, isExpectedFail, isFailPassed, isFailure, isGroup, isInfra, isLiveEntry, longWait, machineOf, namer, outcomeTone, placementWords, shortOutcome, splitSentence, statsOf, waitSince, waitWords } from './journal-model.js';
 import { FAILED_FRESH_SEC, finishedAge, groupJobs, groupOfJob, groupSentence, isCoveredRow, isLive, jobSince, jobState, lastSeen, policyOf, POLICY_WARN, policyWords, progressOf, runFailures, runsOf, runsOn, sinceSec, visibleJobs } from './model.js';
 import { fuzzy } from './palette.js';
 import { jobKey } from './url.js';
@@ -142,9 +142,11 @@ export function runRow(section, state, r, now, text = '') {
     const word = shortOutcome(e);
     accText = e.outcome === 'failed' && Number.isInteger(e.exit) ? word : `${word}${agoShort(age) ? ` · ${agoShort(age)}` : ''}`;
     const fresh = age < FAILED_FRESH_SEC;
-    accTone = isFailure(e) && j.state === 'failed' ? (fresh ? 'red' : 'muted') : isInfra(e) || isFailPassed(e) ? (fresh ? 'orange' : 'muted') : '';
+    accTone = r.fixedBy ? '' : isFailure(e) && j.state === 'failed' ? (fresh ? 'red' : 'muted') : isInfra(e) || isFailPassed(e) ? (fresh ? 'orange' : 'muted') : '';
   }
   const gone = live && e.dispatcherGone;
+  // a failure that a later run passed: neutral, with the word that says so (its pane links to that run)
+  const badges = r.fixedBy ? [{ text: fixedWords(r.fixedBy), tone: '' }, ...badgesOf(e).map((b) => (b.tone ? { ...b, tone: '' } : b))] : badgesOf(e);
   return {
     ...base,
     key: `${section}:${runSel(e)}`,
@@ -152,13 +154,13 @@ export function runRow(section, state, r, now, text = '') {
     type: 'run',
     title: e.label,
     sub: text || parts.join(' · '),
-    tone: stale ? 'gray' : isInfra(e) || isFailPassed(e) || isExpectedFail(e) ? outcomeTone(e) : base.tone,
+    tone: stale || r.fixedBy ? 'gray' : isInfra(e) || isFailPassed(e) || isExpectedFail(e) ? outcomeTone(e) : base.tone,
     icon: isGroup(e) ? 'check' : kindIcon(e.kind),
-    st: stale ? 'stale' : gone || isInfra(e) || isFailPassed(e) ? 'warn' : base.st,
+    st: stale ? 'stale' : r.fixedBy ? base.st : gone || isInfra(e) || isFailPassed(e) ? 'warn' : base.st,
     accText,
     accTone,
-    badges: badgesOf(e),
-    search: `${base.search} ${e.class} ${on || ''} ${ranName} ${e.project} ${e.attempts.flatMap((a) => [a.runId, a.machine]).filter(Boolean).join(' ')} ${placementWords(e)} ${badgesOf(e).map((b) => b.text).join(' ')}${gone ? ' dispatcher gone' : ''}`,
+    badges,
+    search: `${base.search} ${e.class} ${on || ''} ${ranName} ${e.project} ${e.attempts.flatMap((a) => [a.runId, a.machine]).filter(Boolean).join(' ')} ${placementWords(e)} ${badges.map((b) => b.text).join(' ')}${gone ? ' dispatcher gone' : ''}`,
   };
 }
 
@@ -467,7 +469,7 @@ export function resolveSelection(state, sel, now = state.generatedAt) {
   }
   if (sel.startsWith('run:')) {
     const run = runsOf(state).find((r) => r.e.key === sel.slice(4));
-    return run ? { type: 'run', entry: run.e, machine: run.m, job: run.j, link: run.link } : null;
+    return run ? { type: 'run', entry: run.e, machine: run.m, job: run.j, link: run.link, fixedBy: run.fixedBy } : null;
   }
   if (sel === 'jobs') return state.machines.length ? { type: 'jobs' } : null; // with no collector the pane says how to add one
   if (sel === 'overview') return state.machines.length ? { type: 'overview' } : null;
