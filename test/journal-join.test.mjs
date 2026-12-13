@@ -5,6 +5,7 @@ import { validateConfig } from '../src/config.mjs';
 import { Poller } from '../src/poller.mjs';
 import { reportCheck } from '../src/cli.mjs';
 import { journalVerdict } from '../src/policy.mjs';
+import { cleanEntry, joinJournal, keepChains } from '../src/journal.mjs';
 import { ago, live, finished, line, listing, NOW, ORIGIN_NOW } from './support/journal-fixtures.mjs';
 
 const { registry } = await loadCollectors();
@@ -39,12 +40,13 @@ const procsText = (rows, skewS = 0) => [`now=${ORIGIN_NOW - skewS * 1000}`, ...r
 const MAIN_PROCS = procsText(MAIN_ROWS);
 
 // builder: a runner started by a scheduled task (an -Interactive run), whose command line holds the run id.
-const BUILDER_PROCS = procsText([
+const BUILDER_ROWS = [
   [10, 1, 'svchost.exe', 3000, 'svchost.exe -k netsvcs -s Schedule'],
   [11, 10, 'powershell.exe', 90, `powershell -File C:\\run\\${RUN_ID}\\runner.ps1`],
   [12, 11, 'cargo.exe', 85, 'cargo test -p core'],
   [13, 12, 'rustc.exe', 80, 'rustc --crate-name core'],
-]);
+];
+const BUILDER_PROCS = procsText(BUILDER_ROWS);
 
 const JOURNAL = (extra = []) => listing([
   line(live(ID.job, { pid: 4242, startedAgo: 120_000, link: RUN_ID })),
@@ -63,14 +65,19 @@ const RULES = [
   { path: '[\\\\/]target[\\\\/]', kind: 'test', label: '{exe}' }, // the default rule for a test binary
 ];
 
-function machines({ policy = { warnKinds: ['build', 'test'] } } = {}) {
+// A second project, for the rows of another project that carry the same worktree label.
+const TOOL = '[\\\\/]tool(?:-wt-(?<wt>[\\w-]+))?(?=[\\\\/\\s"]|$)';
+
+function machines({ policy = { warnKinds: ['build', 'test'] }, builderRules = false, builderOs = 'windows', match = MATCH } = {}) {
   const { machines: list } = validateConfig({
     machines: [
       {
         id: 'main', transport: 'local', os: 'windows', jobPolicy: policy,
         collectors: [{ id: 'processes', options: { rules: RULES, projectPatterns: [{ match: MATCH, label: '{wt|main}', projectId: 'app', worktree: '{wt|main}' }] } }, { id: 'job-journal', options: { dir: 'C:\\jobs\\journal' } }],
       },
-      { id: 'builder', transport: 'local', os: 'windows', collectors: ['processes'] },
+      builderRules
+        ? { id: 'builder', transport: 'local', os: builderOs, jobPolicy: policy, collectors: [{ id: 'processes', options: { rules: RULES, projectPatterns: [{ match, label: '{wt|main}', projectId: 'app', worktree: '{wt|main}' }, { match: TOOL, label: '{wt|main}', projectId: 'tool', worktree: '{wt|main}' }] } }] }
+        : { id: 'builder', transport: 'local', os: 'windows', collectors: ['processes'] },
     ],
   }, registry);
   list[0].collectors[1].project = 'app'; // what a version 2 config's `project` does
@@ -86,8 +93,8 @@ function runner(answers) {
   };
 }
 
-async function polled({ journal = JOURNAL(), policy, main = MAIN_PROCS, builder = BUILDER_PROCS } = {}) {
-  const poller = new Poller(machines({ policy }), registry, { now: () => NOW, runner: runner({ main: { _procs: main, 'job-journal': journal }, builder: { _procs: builder } }) });
+async function polled({ journal = JOURNAL(), policy, builderRules, builderOs, match, main = MAIN_PROCS, builder = BUILDER_PROCS } = {}) {
+  const poller = new Poller(machines({ policy, builderRules, builderOs, match }), registry, { now: () => NOW, runner: runner({ main: { _procs: main, 'job-journal': journal }, builder: { _procs: builder } }) });
   for (const m of poller.machines) await poller.pollOnce(m);
   const state = JSON.parse(JSON.stringify({ machines: poller.snapshot(), journal: poller.journal() })); // as /api/state serves it
   const job = (machine, pid) => state.machines.find((m) => m.id === machine).jobs.find((j) => j.id === `proc-${pid}`);
@@ -255,6 +262,197 @@ test('link: a process whose path holds the running job\'s run id as a folder (ta
   assert.equal(other.job('builder', 30).journalId, undefined);
 });
 
+// A program a running job starts through a launcher carries neither the run id nor the dispatcher, but it runs in the job's checkout,
+// which the producer names `<worktree>-<8 hex>` on a remote machine (the entry says `app-wt-docs`, the row's worktree is `docs-0a1b2c3d`).
+const hostRow = (pid, folder, elapsed = 20) => { const exe = `C:\\scratch\\${folder}\\target\\debug\\host.exe`; return [pid, 1, 'host.exe', elapsed, `"${exe}" --serve`, exe]; };
+const withHost = (...hosts) => procsText([...BUILDER_ROWS, ...hosts]);
+const DOCS = 'app-wt-docs-0a1b2c3d';
+const KEY = (id) => `main/job-journal/${id}`;
+
+test('link by worktree: a row of the checkout `<worktree>-<hash>` of a job running on the machine is that job\'s row', async () => {
+  const { entry, job } = await polled({ builderRules: true, builder: withHost(hostRow(40, DOCS)) });
+  assert.equal(job('builder', 40).journalId, KEY(ID.job));
+  assert.equal(job('builder', 40).worktree, 'docs-0a1b2c3d');
+  assert.deepEqual(entry(ID.job).links.map((l) => l.jobId).sort(), ['proc-12', 'proc-40']);
+  assert.deepEqual(entry(ID.recycled).links, []);
+  // the same row from a worktree of another name stays its own row
+  const other = await polled({ builderRules: true, builder: withHost(hostRow(40, 'app-wt-other-0a1b2c3d')) });
+  assert.equal(other.job('builder', 40).journalId, undefined);
+});
+
+test('link by worktree: of several running jobs of the worktree the newest attempt owns the row, whatever the order of the files', async () => {
+  const older = live('20261213130000000-9001-aaa', { pid: 9001, startedAgo: 3_600_000, link: 'run-older-0001' });
+  const newer = live('20261213140000000-9002-bbb', { pid: 9002, startedAgo: 120_000, link: 'run-newer-0001' });
+  for (const order of [[older, newer], [newer, older]]) {
+    const { job, entry } = await polled({ builderRules: true, journal: listing(order.map(line)), builder: withHost(hostRow(40, DOCS)) });
+    assert.equal(job('builder', 40).journalId, KEY(newer.id), order.map((e) => e.id).join(' then '));
+    assert.deepEqual(entry(older.id).links, []);
+    assert.deepEqual(entry(newer.id).links, [{ machine: 'builder', jobId: 'proc-40' }]);
+  }
+});
+
+test('link by worktree: an entry whose worktree is the row\'s exactly beats one that needs the hash, however old', async () => {
+  const hashed = live('20261213140000000-9003-ccc', { pid: 9003, startedAgo: 60_000, link: 'run-hashed-0001', worktree: 'app-wt-docs' });
+  const exact = live('20261213130000000-9004-ddd', { pid: 9004, startedAgo: 600_000, link: 'run-exact-0001', worktree: DOCS });
+  const { job, entry } = await polled({ builderRules: true, journal: listing([line(hashed), line(exact)]), builder: withHost(hostRow(40, DOCS)) });
+  assert.equal(job('builder', 40).journalId, KEY(exact.id));
+  assert.deepEqual(entry(hashed.id).links, []);
+});
+
+test('link by worktree: the row keeps the warning it has on its own and says it was linked by its worktree; a run id link still replaces it', async () => {
+  const { job } = await polled({ builderRules: true, builder: withHost(hostRow(40, DOCS)) });
+  assert.deepEqual(job('builder', 40).policy, { state: 'warn' }, 'linked, and still flagged');
+  assert.equal(job('builder', 40).linkedBy, 'worktree', 'the page words it "runs in the worktree of", not "the scheduler placed it"');
+  assert.equal(job('builder', 12).policy, undefined, 'the row of the run id takes the entry\'s verdict: none for a placement on purpose');
+  assert.equal(job('builder', 12).linkedBy, undefined);
+});
+
+test('link by worktree: a machine that stops answering keeps the row linked, still by its worktree', async () => {
+  const { poller } = await polled({ builderRules: true, builder: withHost(hostRow(40, DOCS)) });
+  poller.machines[1].status = 'offline';
+  const row = poller.snapshot().find((m) => m.id === 'builder').jobs.find((j) => j.id === 'proc-40');
+  assert.equal(row.journalId, KEY(ID.job));
+  assert.equal(row.linkedBy, 'worktree');
+  assert.equal(row.policy, undefined, 'no verdict of a machine that does not answer');
+});
+
+test('link by worktree: with no running job of the worktree on the machine a row stays a row with its warning', async () => {
+  const idle = listing([line(finished('20261213130000000-4242-fff')), line(live('20261213140900000-4242-c7a', { worktree: 'app-wt-other' }))]);
+  const { job, entry } = await polled({ builderRules: true, journal: idle, builder: withHost(hostRow(40, DOCS)) });
+  assert.equal(job('builder', 40).journalId, undefined);
+  assert.equal(job('builder', 40).linkedBy, undefined);
+  assert.deepEqual(job('builder', 40).policy, { state: 'warn' });
+  assert.deepEqual(entry('20261213140900000-4242-c7a').links, []);
+});
+
+test('link by worktree: the worktree is matched whole, with an optional hash of exactly 8 lowercase hex digits', async () => {
+  const journal = listing([line(live(ID.job, { link: RUN_ID, worktree: 'app-wt-x2' }))]);
+  const builder = withHost(hostRow(40, 'app-wt-x2-extra-0a1b2c3d'), hostRow(41, 'app-wt-x2-0a1b2c3d'), hostRow(42, 'app-wt-x2'), hostRow(43, 'app-wt-x2-0a1b'), hostRow(44, 'app-wt-x2-xyz12345'));
+  const { job } = await polled({ builderRules: true, journal, builder });
+  const linked = [40, 41, 42, 43, 44].filter((pid) => job('builder', pid).journalId);
+  assert.deepEqual(linked, [41, 42]);
+  // a date, a short hash and a 7-digit one are other worktrees: `audit` does not take `audit-20261213` or `audit-cafe12`
+  const audit = listing([line(live(ID.job, { link: RUN_ID, worktree: 'app-wt-audit' }))]);
+  const rows = withHost(hostRow(40, 'app-wt-audit-20261213'), hostRow(41, 'app-wt-audit-cafe12'), hostRow(42, 'app-wt-audit-0a1b2c3'), hostRow(43, 'app-wt-audit-0a1b2c3d'), hostRow(44, 'app-wt-audit-0a1b2c3d4'));
+  const second = await polled({ builderRules: true, journal: audit, builder: rows });
+  assert.deepEqual([40, 41, 42, 43, 44].filter((pid) => second.job('builder', pid).journalId), [43]);
+});
+
+// A unix machine's rows are `ps` lines: pid ppid rss cputime etime args.
+const psRow = (pid, elapsed, exe) => `${pid} 1 1000 00:00:01 00:${String(elapsed).padStart(2, '0')} ${exe} --serve`;
+const psProcs = (...rows) => [`now=${ORIGIN_NOW}`, ...rows].join('\n');
+
+test('link by worktree: case is ignored on Windows and macOS (case-insensitive file systems), not on Linux', async () => {
+  const journal = listing([line(live(ID.job, { link: RUN_ID, worktree: 'app-wt-Docs-Tree' }))]);
+  const win = await polled({ builderRules: true, journal, builder: withHost(hostRow(40, 'app-wt-docs-tree-0A1B2C3D')) });
+  assert.equal(win.job('builder', 40).journalId, KEY(ID.job), 'windows');
+  assert.equal(win.entry(ID.job).links.filter((l) => l.jobId === 'proc-12').length, 1, 'the run id row is linked once');
+  for (const [os, linked] of [['macos', true], ['linux', false]]) {
+    const { job } = await polled({ builderRules: true, builderOs: os, journal, builder: psProcs(psRow(40, 20, '/scratch/app-wt-docs-tree-0a1b2c3d/target/debug/host')) });
+    assert.equal(Boolean(job('builder', 40).journalId), linked, os);
+    assert.equal(job('builder', 40).worktree, 'docs-tree-0a1b2c3d', `${os}: the row is a row of the project`);
+  }
+});
+
+test('link by worktree: a row linked by its run id stays linked to that entry, once, though its path names a worktree too', async () => {
+  const exe = `C:\\scratch\\${DOCS}\\target\\${RUN_ID}\\host.exe`;
+  const both = [41, 1, 'host.exe', 20, `"${exe}" --serve`, exe];
+  const worker = live('20261213141000000-9005-eee', { pid: 9005, startedAgo: 30_000, link: 'run-worker-0001' });
+  const journal = listing([line(live(ID.job, { link: RUN_ID })), line(worker)]);
+  const { job, entry } = await polled({ builderRules: true, journal, builder: withHost(both) });
+  assert.equal(job('builder', 41).journalId, KEY(ID.job), 'the run id wins, though `worker` is the newer job of the worktree');
+  assert.equal(job('builder', 41).linkedBy, undefined);
+  assert.equal(entry(ID.job).links.filter((l) => l.jobId === 'proc-41').length, 1);
+  assert.deepEqual(entry(worker.id).links, []);
+});
+
+test('link by worktree: a process older than the attempt is a leftover, not the job\'s row (15 s of slack, then none)', async () => {
+  // ID.job's attempt started 115 s before the poll
+  const journal = listing([line(live(ID.job, { link: RUN_ID }))]); // alone: an older job of the worktree could own the older process
+  const at = async (elapsed) => (await polled({ builderRules: true, journal, builder: withHost(hostRow(40, DOCS, elapsed)) })).job('builder', 40);
+  assert.equal((await at(20)).journalId, KEY(ID.job));
+  assert.equal((await at(130)).journalId, KEY(ID.job), 'exactly the slack');
+  assert.equal((await at(131)).journalId, undefined);
+  const stray = await at(7200);
+  assert.equal(stray.journalId, undefined, 'a leftover of two hours ago stays a row');
+  assert.deepEqual(stray.policy, { state: 'warn' });
+  const { entry } = await polled({ builderRules: true, journal, builder: withHost(hostRow(40, DOCS, 7200)) });
+  assert.deepEqual(entry(ID.job).links.map((l) => l.jobId), ['proc-12'], 'and it is not among the entry\'s links');
+});
+
+test('link by project: a row of another project with the same worktree label is not the job\'s; a row of the project is', async () => {
+  const journal = listing([line(live(ID.job, { link: RUN_ID, worktree: 'app' }))]);
+  const { job, entry } = await polled({ builderRules: true, journal, builder: withHost(hostRow(40, 'tool'), hostRow(41, 'app')) });
+  assert.equal(job('builder', 40).projectId, 'tool');
+  assert.equal(job('builder', 40).worktree, 'main');
+  assert.equal(entry(ID.job).worktree, 'main');
+  assert.equal(job('builder', 40).journalId, undefined);
+  assert.equal(job('builder', 41).journalId, KEY(ID.job));
+  // a row that belongs to no project is not linked either
+  const bare = await polled({ builderRules: true, journal, builder: withHost([42, 1, 'host.exe', 20, '"C:\\scratch\\elsewhere\\target\\debug\\host.exe"', 'C:\\scratch\\elsewhere\\target\\debug\\host.exe']) });
+  assert.equal(bare.job('builder', 42).journalId, undefined);
+});
+
+test('link by worktree: the main checkout\'s folder `<Project>-<hash>` links when the pattern names it, and stays a row when it does not', async () => {
+  const journal = listing([line(live(ID.job, { link: RUN_ID, worktree: 'app' }))]);
+  const loose = '[\\\\/]app(?:-wt-(?<wt>[\\w-]+))?'; // no lookahead: the match stops at `app`, the rest of the folder name is not read
+  const named = await polled({ builderRules: true, match: loose, journal, builder: withHost(hostRow(40, 'app-0a1b2c3d')) });
+  assert.equal(named.job('builder', 40).worktree, 'main');
+  assert.equal(named.job('builder', 40).journalId, KEY(ID.job));
+  const unnamed = await polled({ builderRules: true, journal, builder: withHost(hostRow(40, 'app-0a1b2c3d')) });
+  assert.equal(unnamed.job('builder', 40).projectId, undefined, 'the strict pattern does not name it: no project, no link');
+  assert.equal(unnamed.job('builder', 40).journalId, undefined);
+});
+
+test('link by worktree: a job running on another machine does not link the row of this one', async () => {
+  const journal = listing([line(live(ID.job, { machine: 'main', link: 'run-on-main-0001' }))]);
+  const { job, entry } = await polled({ builderRules: true, journal, builder: withHost(hostRow(40, DOCS)) });
+  assert.equal(job('builder', 40).journalId, undefined);
+  assert.deepEqual(entry(ID.job).links, []);
+});
+
+// The rules before the worktree one keep what they took; the join is run on hand-made machine states to put a row in each case.
+const stateOf = (id, jobs, journals = []) => ({ cfg: { id, os: 'windows' }, status: 'online', updatedAt: ORIGIN_NOW, collectors: [], view: { jobs }, journals });
+const rowOf = (id, over = {}) => ({ id, kind: 'test', label: 'host', state: 'running', projectId: 'app', worktree: 'docs-0a1b2c3d', elapsedSec: 20, ...over });
+const cleaned = (raw, extra = {}) => ({ ...cleanEntry(raw), ...extra });
+const withFacts = (jobs, facts) => { keepChains(jobs, jobs.map((j) => ({ texts: [], pids: [], ancestors: [], ...facts[j.id] }))); return jobs; };
+const joined = (jobs, facts, entries) => joinJournal([
+  stateOf('main', [], [{ name: 'job-journal', ok: true, projectId: 'app', entries, skipped: {} }]),
+  stateOf('builder', withFacts(jobs, facts)),
+]);
+const building = (over = {}) => cleaned(live(ID.job, { link: 'nothing-links-this', worktree: 'docs', ...over }), { ownerAlive: false, originAlive: false });
+
+test('link by worktree: a degraded row is linked like a running one; a finished or queued one is not', () => {
+  const jobs = [rowOf('a', { state: 'degraded' }), rowOf('b', { state: 'done' }), rowOf('c', { state: 'queued' })];
+  const { patches, entries } = joined(jobs, {}, [building()]);
+  assert.deepEqual([...patches.get('builder').keys()], ['a']);
+  assert.equal(patches.get('builder').get('a').linkedBy, 'worktree');
+  assert.deepEqual(entries[0].links, [{ machine: 'builder', jobId: 'a' }]);
+});
+
+test('link by worktree: a row with no elapsed time, or an attempt with no start, links nothing', () => {
+  const noElapsed = joined([rowOf('a', { elapsedSec: undefined }), rowOf('b', { elapsedSec: NaN })], {}, [building()]);
+  assert.deepEqual(noElapsed.entries[0].links, []);
+  const unstarted = building();
+  unstarted.attempts[0].started = undefined;
+  assert.deepEqual(joined([rowOf('a')], {}, [unstarted]).entries[0].links, [], 'an attempt without a start is not compared to 0');
+});
+
+test('link by worktree: a row a fold or a dispatcher took stays theirs', () => {
+  // `b` holds the pid of a live dispatcher (pid 9100 of the entry `gate`, which started on builder), `c` is below it, `a` is neither
+  const gate = cleaned(live('20261213141100000-9100-fff', { link: 'nothing-links-gate', pid: 9100, startedAgo: 200_000, kind: 'group', class: 'gate', attempts: [], placement: null }), { ownerAlive: true, originAlive: true });
+  gate.origin.machine = 'builder';
+  const jobs = [rowOf('a'), rowOf('b'), rowOf('c')];
+  const side = joinJournal([
+    stateOf('main', [], [{ name: 'job-journal', ok: true, projectId: 'app', entries: [building()], skipped: {} }]),
+    { ...stateOf('builder', withFacts(jobs, { b: { pids: [9100] }, c: { ancestors: [9100] } }), [{ name: 'job-journal', ok: true, projectId: 'app', entries: [gate], skipped: {} }]) },
+  ]);
+  const taken = side.entries.find((e) => e.id === gate.id);
+  assert.deepEqual(taken.folded.map((f) => f.jobId), ['b'], 'the dispatcher row folds into the gate');
+  assert.deepEqual(taken.links.map((l) => l.jobId), ['c'], 'the row below it is the gate\'s');
+  assert.deepEqual(side.entries.find((e) => e.id === ID.job).links.map((l) => l.jobId), ['a'], 'only the free row is the running job\'s');
+});
+
 // Nothing hides a stray: while journaled jobs run on a machine, a target binary that is no job's keeps its own row and its warning.
 const STRAY_EXE = 'C:\\scratch\\repro\\target\\debug\\repro.exe';
 const STRAY = [9100, 1, 'repro.exe', 7200, `"${STRAY_EXE}" --nocapture`, STRAY_EXE]; // hand-started 2 h before any journaled job
@@ -279,6 +477,11 @@ test('a hand-started target binary, or a runaway of a finished run, keeps its ro
   const rows = await polled({ main });
   assert.equal(rows.job('main', 40).worktree, 'docs');
   for (const pid of [40, 41, 5000]) assert.equal(rows.job('main', pid).foldedInto, undefined, String(pid));
+  // ID.fixed runs on main from app-wt-docs and was dispatched there: the worktree rule is for the machines it was sent to, so the
+  // row of the same worktree on the dispatcher's own machine is not its row, and keeps its warning
+  assert.equal(rows.job('main', 40).journalId, undefined);
+  assert.deepEqual(rows.job('main', 40).policy, { state: 'warn' });
+  assert.equal(rows.entry(ID.fixed).links.some((l) => l.jobId === 'proc-40'), false);
 });
 
 test('the same entry id from two collector entries of one machine is two entries with two keys', async () => {

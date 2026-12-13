@@ -316,6 +316,10 @@ test('a journal job\'s pane: where and why, who dispatched it, the timeline of i
   assert.match(q.els.detail.querySelector('.placed').textContent, /^The scheduler placed this job: cargo check -p core · where and why$/);
   q.els.detail.querySelector('.placed .link').click();
   assert.equal(q.title(), 'cargo check -p core');
+  // a row the server linked only by its worktree was not placed by the scheduler: the pane says where it runs
+  const byTree = raw(now, { entries, machines: { builder: { jobs: [{ id: 'p1', kind: 'build', label: 'cargo check', state: 'running', elapsedSec: 40, journalId: live.key, linkedBy: 'worktree' }] } } });
+  const w = await boot({ hash: '#sel=job%3Abuilder%2Fp1', state: byTree });
+  assert.match(w.els.detail.querySelector('.placed').textContent, /^Runs in the worktree of: cargo check -p core · where and why$/);
 });
 
 test('a gate lists its jobs; a job of it links back to the gate', async () => {

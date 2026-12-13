@@ -241,6 +241,16 @@ test('buildIndex: a journal job says where it is: the machine, "waiting" (live, 
   assert.deepEqual([r1.right, r1.tone], ['last seen', 'gray']);
 });
 
+test('buildIndex: a machine counts its running jobs as the fleet strip does: a row that is an entry\'s is not counted, the entry is', () => {
+  const entry = run('r1', { state: 'running', outcome: null, exit: null, attempts: [{ n: 1, machine: 'laptop', started: T - 60_000, outcome: 'running', link: [] }], times: { requested: T - 70_000, started: T - 60_000 } });
+  const s = normalizeState({
+    generatedAt: T,
+    machines: [machine('desktop', 'Desktop', []), machine('laptop', 'Laptop', [job('stray'), job('linked', { journalId: entry.key }), job('by-tree', { journalId: entry.key, linkedBy: 'worktree' })])],
+    journal: { entries: [entry], sources: [{ machine: 'desktop', name: 'job-journal', ok: true, entries: 1, live: 1, skipped: {} }] },
+  });
+  assert.equal(buildIndex(s, T).find((i) => i.id === 'machine:laptop').sub, 'online · 2 running', 'the stray and the entry');
+});
+
 test('buildIndex: a running job with a total shows its percentage on the right', () => {
   const s = normalizeState({ generatedAt: T, machines: [machine('m', 'M', [job('p', { progress: { done: 45, total: 100 } })])] });
   assert.equal(buildIndex(s, T).find((i) => i.id === 'job:m/p').right, '45%');

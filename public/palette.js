@@ -4,7 +4,7 @@
 import { agoShort, duration, jobDot, kindTone, machineDot, OS_NAME, STATUS } from './format.js';
 import { kindIcon, machineIcon } from './icons.js';
 import { hasSource, isFailPassed, isFailure, isGroup, isInfra, isLiveEntry, machineOf, namer, placementWords } from './journal-model.js';
-import { FAILED_FRESH_SEC, finishedAge, groupJobs, groupSentence, isLive, isStale, jobSince, lastSeen, progressOf, runsOf } from './model.js';
+import { FAILED_FRESH_SEC, finishedAge, groupJobs, groupSentence, isLive, isStale, jobSince, lastSeen, progressOf, runsOf, runsOn, visibleJobs } from './model.js';
 
 const MAX_RESULTS = 50;
 const WORD_START = new Set([' ', '/', '-', '_', '·', '.']);
@@ -126,7 +126,7 @@ export function buildIndex(state, now, { view = '', filter = '', keysOn = true, 
   for (const m of state.machines) {
     const live = isLive(m);
     const hl = m.health || {};
-    const running = m.jobs.filter((j) => j.state === 'running' || j.state === 'degraded').length;
+    const running = visibleJobs(state, m).filter((j) => j.state === 'running' || j.state === 'degraded').length + runsOn(state, m.id).filter((r) => r.e.state === 'running').length; // as the fleet strip counts
     const jobsText = !running ? '' : live ? `${running} running` : `${running} not seen`;
     const status = (STATUS[m.paused ? 'paused' : m.status] || STATUS.offline)[1].toLowerCase();
     const sub = [status, jobsText, live && Number.isFinite(hl.cpu?.pct) ? `CPU ${Math.round(hl.cpu.pct)}%` : ''].filter(Boolean).join(' · ');

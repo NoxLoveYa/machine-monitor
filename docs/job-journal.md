@@ -197,9 +197,37 @@ be alive in the sense above, so a recycled pid never folds an unrelated process.
 `owner` is linked to that entry too: `journalId`, the entry's `links` and its verdict. With nested dispatchers the nearest one above the
 row owns it, whatever the order of the files; a row that is folded into a job is not linked to anything above it.
 
+**Rows of the job's worktree.** A program a job starts through a launcher has neither a link string nor the dispatcher in its
+chain, but it runs in the job's checkout, and the producer checks each worktree out on a remote machine as `<worktree>-<hash>`.
+A running or degraded job row that no rule above took is linked to a live entry when all of these hold:
+
+- the entry's newest attempt is `running` on the row's machine, which is **not** the machine that dispatched the entry (there the
+  rules above already link the dispatcher's chain, and the producer never puts two jobs of one worktree on the same remote machine);
+- the row and the entry are of the same project (`projectId`);
+- the row's `worktree` is the entry's (its label or the text in the file) or the entry's plus `-` and exactly 8 lowercase hex
+  digits, at least one of them a letter (a date such as `20261213` is not a hash; the rare real hash of 8 digits stays a row):
+  `^<worktree>(-(?=[0-9]*[a-f])[0-9a-f]{8})?$`, the whole text. Case is ignored on Windows and macOS (their file systems are
+  case-insensitive by default), not on Linux. `app-wt-audit` does not match `app-wt-audit-20261213`, `app-wt-audit-cafe12` or
+  `app-wt-audit-26393d7`, and `app-wt-x2` does not match `app-wt-x2-extra-0a1b2c3d`; `app-wt-audit-0a1b2c3d` matches;
+- the process started no earlier than 15 s before the attempt did: `updatedAt` of the machine minus the row's `elapsedSec`,
+  against the attempt's `started`. An older process, such as a leftover of an earlier run, stays a row. A row with no elapsed time,
+  or an attempt with no start, links nothing.
+
+When several running entries fit, the one whose worktree text equals the row's exactly wins over one that needs the hash, then
+the one whose attempt started last. Without such an entry the row stays a row. This rule runs after all the others, so it never
+takes a row a link string, a fold or a dispatcher has claimed. A linked row is served with `linkedBy: "worktree"` (it keeps it
+while its machine does not answer), and the page words it "Runs in the worktree of: …", not "The scheduler placed this job".
+
+The main checkout's remote folder is `<Project>-<hash>`: it links only if the machine's project pattern names it. A pattern with
+a lookahead right after the project name (`app(?=[\\/])`) does not match `app-1a2b3c4d`, so that row has no project and stays a row;
+a pattern without it labels the row `main`, which is the label of an entry for the main checkout. Configuration note: the processes
+collector uses the first pattern that matches a folder, and a pattern with no `worktree` key takes its label; put the project's own
+pattern before any older, broader one, or the row is labelled by the older one.
+
 **Job policy.** A linked or folded row takes its [job policy](../README.md#job-policy) verdict from the entry: a placement of
 `fallback` or `owner` reads as a fallback with the entry's reason, and any other placement gives no verdict, because the
-scheduler placed the job on purpose. Rows that are not linked are judged as before.
+scheduler placed the job on purpose. Rows that are not linked are judged as before. A row linked only by its worktree keeps a
+`warn` of its own (the worktree says where it ran, not that the scheduler placed it); a fallback of its own takes the entry's verdict.
 
 **Decoys.** A test of a scheduler's own runner may start a harmless process on purpose, to check that the runner stops strays: a
 copy of a system program, put under `target/<run id>/leftover.exe`. The run id in its path links it to its job like any other row

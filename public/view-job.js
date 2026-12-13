@@ -150,7 +150,7 @@ export function mountJob(host) {
     const entry = j.journalId || j.foldedInto ? ctx.state.journal?.entries.find((x) => x.key === (j.journalId || j.foldedInto)) : undefined;
     placedRow = entry ? { sel: `run:${entry.key}`, key: '' } : null;
     setHidden(placed, !entry);
-    setText(placedText, entry ? (j.journalId ? 'The scheduler placed this job: ' : 'This process dispatched a job: ') : '');
+    setText(placedText, entry ? (j.linkedBy === 'worktree' ? 'Runs in the worktree of: ' : j.journalId ? 'The scheduler placed this job: ' : 'This process dispatched a job: ') : '');
     setText(placedLink, entry ? `${entry.label} · where and why` : '');
 
     // The hero: the percentage when the collector knows a total. Without one there is no big number (the elapsed time has its own
