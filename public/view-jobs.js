@@ -11,7 +11,7 @@ import { facetsOf, filterActive, filterEntries, hasSource, isGroup, isLiveEntry,
 import { nameOfIn, runRow } from './list-model.js';
 import { createRow, updateRow } from './list-row.js';
 import { runsOf } from './model.js';
-import { waitFigures, waitLine } from './steer-model.js';
+import { countedEntries, waitFigures, waitLine } from './steer-model.js';
 import { mountSteer } from './view-steer.js';
 
 const HISTORY_LIMIT = 100;
@@ -205,7 +205,7 @@ export function mountJobs(host) {
       (row, { name, c }) => {
         const elsewhere = Object.entries(c.elsewhere).sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).map(([k, n]) => `${nameOf(k)} ${n}`).join(' · ');
         const wf = waits.classes[name];
-        const values = [name, c.preferred ? nameOf(c.preferred) : '—', `${c.ranThere} of ${c.total}${c.nowhere ? ` · ${c.nowhere} never ran` : ''}`, elsewhere || 'none', String(c.fallbacks), String(c.failures), c.medianWaitMs === null ? '—' : duration(c.medianWaitMs / 1000) || '0s', wf?.n ? duration(wf.totalMs / 1000) || '0s' : '—', wf?.n ? duration(wf.p90Ms / 1000) || '0s' : '—', wf?.n ? String(wf.slow) : '—'];
+        const values = [name, c.preferred ? nameOf(c.preferred) : '—', `${c.ranThere} of ${c.total}${c.nowhere ? ` · ${c.nowhere} never ran` : ''}`, elsewhere || 'none', String(c.fallbacks), String(c.failures), c.medianWaitMs === null ? '—' : duration(c.medianWaitMs / 1000) || '0s', wf?.n ? duration(wf.totalMs / 1000) || '0s' : '—', wf?.p90Ms != null ? duration(wf.p90Ms / 1000) || '0s' : '—', wf?.n ? String(wf.slow) : '—']; // fewer than 5 waits: no p90 (steer-model.js P90_MIN_JOBS)
         values.forEach((v, i) => setText(row.parts.cells[i], v));
         setData(row.parts.cells[2], 'weak', c.ranThere < c.total ? '' : null); // less than all of them ran on the preferred machine: the line to look at
         setData(row.parts.cells[9], 'weak', wf?.slow ? '' : null); // jobs that waited over 5 minutes: the other line to look at
@@ -241,7 +241,7 @@ export function mountJobs(host) {
     projectSelect.set('All projects', facets.projects, f.p);
     if (search.value !== f.q) search.value = f.q;
 
-    const waits = waitFigures(entries, now);
+    const waits = waitFigures(countedEntries(state), now);
     updateSplit(stats, nameOf, waits);
     updateClasses(stats, nameOf, waits);
     steer.update(state, now);

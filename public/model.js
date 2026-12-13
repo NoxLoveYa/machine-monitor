@@ -186,6 +186,7 @@ export function normalizeState(raw) {
       loadedAt: finite(c.loadedAt, null),
       error: e ? { at: finite(e.at, 0), messages: arr(e.messages).map(String) } : null,
       warnings: arr(c.warnings).map(String),
+      ...(c.steering && typeof c.steering === 'object' && !Array.isArray(c.steering) ? { steering: c.steering } : {}), // the setup's words and limit (journal-model.js, setSteering)
     },
     projects: arr(s.projects)
       .filter((p) => p && typeof p.id === 'string' && p.id)
@@ -193,8 +194,18 @@ export function normalizeState(raw) {
     // A machine needs a text id, a job an object shape: the views key everything by them.
     machines: arr(s.machines)
       .filter((m) => m && typeof m === 'object' && typeof m.id === 'string' && m.id)
-      .map((m) => ({ ...m, paused: m.paused === true || m.status === 'paused', projects: arr(m.projects), jobs: objects(m.jobs), queues: objects(m.queues), notes: arr(m.notes) })),
+      .map((m) => staleMachine({ ...m, paused: m.paused === true || m.status === 'paused', projects: arr(m.projects), jobs: objects(m.jobs), queues: objects(m.queues), notes: arr(m.notes) }, finite(s.generatedAt, 0))),
   };
+}
+
+// A machine that says "online" but has not reported for longer than a poll can take (two intervals and the time limit of one poll: what
+// the runner waits before it ends a session that says nothing) is not known to be there: it reads as offline, with its last data greyed
+// out as "last seen". Only when the state carries both times (a stream that stalled keeps its last status until the session is ended).
+function staleMachine(m, generatedAt) {
+  if (!LIVE.has(m.status) || m.paused || !Number.isFinite(m.intervalMs) || !Number.isFinite(m.timeoutMs) || !Number.isFinite(m.updatedAt)) return m;
+  const age = Number.isFinite(m.ageMs) ? m.ageMs : generatedAt - m.updatedAt;
+  if (age <= 2 * m.intervalMs + m.timeoutMs) return m;
+  return { ...m, status: 'offline', error: m.error || `no update for ${agoShort(age / 1000).replace(' ago', '')}` };
 }
 
 const VENDORS = new Set(['nvidia', 'amd', 'intel', 'apple', 'other']);

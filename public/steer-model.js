@@ -1,27 +1,42 @@
 // What the owner needs to steer build and test throughput, worked out of the job journal (docs/job-journal.md, "Steering figures"):
-// as few runs as keep quality, as many at once as fit, the desktop only when a job would otherwise wait over an hour. Pure: no DOM, no
-// clock (the time is an argument), no import but the journal model and the text formatters.
+// as few runs as keep quality, as many at once as fit, the dispatching machine (the "desktop") only when a job would otherwise wait over
+// its limit (an hour by default, journal-model.js setSteering). Pure: no DOM, no clock (the time is an argument); it imports the journal
+// model, the page model (runsOf, for countedEntries) and the text formatters.
+//   countedEntries the entries the figures count: a waiting entry whose dispatcher is gone or silent waits for nobody
 //   waitFigures    total wait, median, p90 and the jobs that waited over 5 min, per class and per machine
 //   idleCapacity   machines that have room while jobs wait, for how long, and why the scheduler says it holds them
-//   lostTime       time lost to failed gates (and the step), hangs and limits, stops
+//   lostTime       time lost to failed gates (and the step), plain failures, hangs and limits, stops
 //   gateRepeats    gates per worktree and day, a worktree with more than 3 flagged
 //   desktopUse     what ran on the dispatching machine, and whether the laptop wait estimate backs it
 //   dailyOf        the days of the optional history.csv collector
 //   producerGaps   what the journal lacks for a figure (a step name, a wave, the laptop estimate)
 
 import { coarse } from './format.js';
-import { DESKTOP_WAIT_MS, hasFailed, isExpectedFail, isFailure, isGroup, isInfra, isLiveEntry, KEEP, machineOf, parentKey, reasonKind, windowOf } from './journal-model.js';
+import { desktopWaitMs, hasFailed, isExpectedFail, isFailure, isGroup, isInfra, isLiveEntry, KEEP, machineOf, parentKey, reasonKind, windowOf } from './journal-model.js';
+import { runsOf } from './model.js';
 
 export const SLOW_WAIT_MS = 5 * 60_000; // "waited over 5 min"
 export const GATE_REPEAT_LIMIT = 3; // more gates than this for one worktree on one day is a repeat to look at
 export const IDLE_NOTICE_MS = 60_000; // a machine idle this long while jobs wait is listed
 export const IDLE_ALERT_MS = 10 * 60_000; // and this long is a row in Needs attention
+export const P90_MIN_JOBS = 5; // fewer waits than this have no p90 worth showing: the line says how many there are instead
+export const BUSY_CPU_PCT = 50; // a machine whose CPU is this busy now is not idle, whatever the journal says it runs
 const DISPATCH_GRACE_MS = 30_000; // a job that waited less than this waited for the dispatch, not for room
 
 const num = (v) => (Number.isFinite(v) ? v : undefined);
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const klass = (e) => e.class || 'other';
-const leaves = (entries, keep) => windowOf(entries, keep).all.filter((e) => !isGroup(e));
+const isWaiting = (e) => e.state === 'waiting' || e.state === 'queued';
+// A waiting entry whose dispatcher process is gone waits for nobody: it is no wait and holds no machine back.
+const leaves = (entries, keep) => windowOf(entries, keep).all.filter((e) => !isGroup(e) && !(isWaiting(e) && e.ownerAlive === false));
+
+// The entries of the state that the figures count (what the steering block and Needs attention both work from). A waiting entry whose
+// dispatcher is gone (`ownerAlive === false`) or whose dispatcher machine does not answer is dropped: nobody will ever place it. The
+// running attempts of such an entry stay, as load on the machine they run on. -> [entry]
+export function countedEntries(state) {
+  const silent = new Set(runsOf(state).filter((r) => !r.originLive).map((r) => r.e));
+  return (state.journal?.entries ?? []).filter((e) => !(isWaiting(e) && (e.ownerAlive === false || silent.has(e))));
+}
 
 // --- the wait
 
@@ -30,12 +45,13 @@ const medianOf = (sorted) => {
   return sorted.length % 2 ? sorted[mid] : Math.floor((sorted[mid - 1] + sorted[mid]) / 2);
 };
 
-// { n, totalMs, medianMs, p90Ms, maxMs, slow, pending } of a list of waits in ms. p90 is the nearest rank. `pending`: how many of them are
-// jobs still waiting (their wait so far counts: it is the least they will have waited).
+// { n, totalMs, medianMs, p90Ms, maxMs, slow, pending } of a list of waits in ms. p90 is the nearest rank, and null with fewer than
+// P90_MIN_JOBS waits (with three jobs it is just the longest). `pending`: how many of them are jobs still waiting (their wait so far
+// counts: it is the least they will have waited).
 export function figureOf(waits, pending = 0) {
   const s = [...waits].sort((a, b) => a - b);
   if (!s.length) return { n: 0, totalMs: 0, medianMs: null, p90Ms: null, maxMs: null, slow: 0, pending: 0 };
-  return { n: s.length, totalMs: s.reduce((a, b) => a + b, 0), medianMs: medianOf(s), p90Ms: s[Math.max(0, Math.ceil(s.length * 0.9) - 1)], maxMs: s.at(-1), slow: s.filter((w) => w > SLOW_WAIT_MS).length, pending };
+  return { n: s.length, totalMs: s.reduce((a, b) => a + b, 0), medianMs: medianOf(s), p90Ms: s.length >= P90_MIN_JOBS ? s[Math.max(0, Math.ceil(s.length * 0.9) - 1)] : null, maxMs: s.at(-1), slow: s.filter((w) => w > SLOW_WAIT_MS).length, pending };
 }
 
 // The waits of the window's jobs (`times.started - times.requested`; a job that still waits counts as `now - requested`), as figures:
@@ -60,22 +76,26 @@ export function waitFigures(entries, now, keep = KEEP) {
   return { all: done(groups.all), classes: Object.fromEntries(Object.entries(groups.classes).map(([k, g]) => [k, done(g)])), machines: Object.fromEntries(Object.entries(groups.machines).map(([k, g]) => [k, done(g)])) };
 }
 
-// "2h 28m lost · p90 6m · 14 over 5m": a figure in a line ('' for no waits).
+// "2h 28m in all · p90 6m · 14 over 5m": a figure in a line ('' for no waits). Under P90_MIN_JOBS waits: "n=3" in place of the p90.
 export function waitLine(f) {
   if (!f || !f.n) return '';
-  return `${coarse(f.totalMs / 1000)} in all · p90 ${coarse(f.p90Ms / 1000)} · ${f.slow} over 5m`;
+  return `${coarse(f.totalMs / 1000)} in all · ${f.p90Ms === null ? `n=${f.n}` : `p90 ${coarse(f.p90Ms / 1000)}`} · ${f.slow} over 5m`;
 }
 
 // --- idle capacity while jobs wait
 
 const answers = (m) => !m.paused && (m.status === 'online' || m.status === 'degraded');
 
-// For each machine that answers: is it idle (no job running, or at most half of its threads in use), how long has it been idle with a job
-// waiting that it could have taken, how many wait now and what the scheduler says about it, and the time the window lost that way.
-// A job "could be taken" by a machine that has run its class in the window, is its class's preferred one, or is named in its wait.
+// For each machine that answers: is it idle (no job running, or at most half of its threads in use, and its CPU not busy now), how long
+// has it been idle with a job waiting that it could have taken, how many wait now and what the scheduler says about it, and the time the
+// window lost that way. A job "could be taken" by a machine that has run its class in the window, is its class's preferred one, or is named
+// in its wait. The machine that dispatched the entry (`originMachine`, the "desktop") does not become one of those by running a class once
+// (-Local, a fallback): it takes a job only past the wait limit (desktopWaitMs), or when the wait names it.
+// One sweep over the sorted change points of each machine: O(P log P) for P runs and waits.
 // -> [{ id, capacity, usedThreads, freeThreads, running, idle, idleWaitingMs, waitingNow, classes, reasons: [{ why, kind, n }], lostMs }]
 export function idleCapacity(entries, machines, now, keep = KEEP) {
   const all = leaves(entries, keep);
+  const limit = desktopWaitMs();
   const capable = new Map(); // class -> machine keys
   const can = (cls, m) => {
     if (!m) return;
@@ -83,9 +103,9 @@ export function idleCapacity(entries, machines, now, keep = KEEP) {
     capable.get(cls).add(m);
   };
   for (const e of all) {
-    for (const a of e.attempts) can(klass(e), a.machine);
+    for (const a of e.attempts) if (a.machine !== e.originMachine) can(klass(e), a.machine);
     can(klass(e), e.placement?.preferred);
-    can(klass(e), machineOf(e));
+    if (machineOf(e) !== e.originMachine) can(klass(e), machineOf(e));
   }
   const waits = [];
   for (const e of all) {
@@ -94,45 +114,70 @@ export function idleCapacity(entries, machines, now, keep = KEEP) {
     const started = num(e.times?.started) ?? num(e.attempts[0]?.started);
     const to = started ?? (isLiveEntry(e) ? now : undefined);
     // the first seconds of every wait are the dispatch itself, not a machine left idle
-    if (to !== undefined && to > from + DISPATCH_GRACE_MS) waits.push({ e, from: from + DISPATCH_GRACE_MS, to, cls: klass(e), still: started === undefined });
+    if (to !== undefined && to > from + DISPATCH_GRACE_MS) waits.push({ e, from: from + DISPATCH_GRACE_MS, to, cls: klass(e), still: started === undefined, past: from + limit });
   }
   return machines.filter(answers).map((m) => {
     const key = m.id;
     const cap = num(m.health?.cpu?.cores);
-    const runs = all.flatMap((e) =>
-      e.attempts
-        .filter((a) => a.machine === key && num(a.started) !== undefined)
-        .map((a) => ({ from: a.started, to: num(a.ended) ?? (a.outcome === 'running' ? Infinity : undefined), threads: num(a.threads) ?? num(e.placement?.need?.threads), exclusive: e.placement?.need?.exclusive === true }))
-        .filter((r) => r.to !== undefined),
-    );
-    const mine = waits.filter((w) => capable.get(w.cls)?.has(key) || w.e.wait?.machines?.some((x) => x.machine === key));
-    const usedAt = (t) => {
-      const u = { jobs: 0, threads: 0, unknown: 0 };
-      for (const r of runs) {
-        if (r.from > t || r.to <= t) continue;
-        u.jobs++;
-        if (r.exclusive && cap !== undefined) u.threads += cap;
-        else if (r.threads !== undefined) u.threads += r.threads;
-        else u.unknown++;
+    const pct = num(m.health?.cpu?.pct);
+    const busyNow = pct !== undefined && pct >= BUSY_CPU_PCT;
+    const mine = [];
+    for (const w of waits) {
+      const named = w.e.wait?.machines?.some((x) => x.machine === key);
+      const dispatching = key === w.e.originMachine && !named; // the machine that dispatched the job is a candidate once the limit has passed
+      if (!named && !dispatching && !capable.get(w.cls)?.has(key)) continue;
+      const from = dispatching ? Math.max(w.from, w.past) : w.from;
+      if (w.to > from) mine.push({ ...w, from });
+    }
+    // change points: [time, jobs, threads, jobs of unknown threads, waiters]; the ones after `now` do not exist yet
+    const events = [];
+    for (const e of all) {
+      for (const a of e.attempts) {
+        const from = num(a.started);
+        if (a.machine !== key || from === undefined) continue;
+        const to = num(a.ended) ?? (a.outcome === 'running' ? (isLiveEntry(e) ? Infinity : num(e.times?.ended) ?? num(e.updated)) : undefined);
+        if (to === undefined || from > now) continue;
+        const threads = num(a.threads) ?? num(e.placement?.need?.threads);
+        const d = e.placement?.need?.exclusive === true && cap !== undefined ? [1, cap, 0] : threads !== undefined ? [1, threads, 0] : [1, 0, 1];
+        events.push([from, ...d, 0]);
+        if (to <= now) events.push([to, ...d.map((x) => -x), 0]);
       }
-      return u;
-    };
+    }
+    for (const w of mine) {
+      if (w.from > now) continue;
+      events.push([w.from, 0, 0, 0, 1]);
+      if (w.to <= now) events.push([w.to, 0, 0, 0, -1]);
+    }
+    events.sort((a, b) => a[0] - b[0]);
     const idleAt = (u) => u.jobs === 0 || (cap !== undefined && u.unknown === 0 && u.threads <= cap / 2);
-    const times = [...new Set([now, ...runs.flatMap((r) => [r.from, r.to]), ...mine.flatMap((w) => [w.from, w.to])].filter((t) => t <= now))].sort((a, b) => a - b);
+    const u = { jobs: 0, threads: 0, unknown: 0, waiters: 0 };
+    const segments = []; // [length, idle with a waiter] of every stretch between two change points, oldest first
+    let at = events.length ? events[0][0] : now;
+    let i = 0;
+    while (i < events.length) {
+      const t = events[i][0];
+      if (t > at) segments.push([t - at, idleAt(u) && u.waiters > 0]);
+      for (; i < events.length && events[i][0] === t; i++) {
+        u.jobs += events[i][1];
+        u.threads += events[i][2];
+        u.unknown += events[i][3];
+        u.waiters += events[i][4];
+      }
+      at = t;
+    }
+    if (now > at) segments.push([now - at, idleAt(u) && u.waiters > 0]);
     let lostMs = 0;
     let idleWaitingMs = 0;
     let trailing = true; // the run of idle-with-a-waiter segments that ends now
-    for (let i = times.length - 2; i >= 0; i--) {
-      const mid = (times[i] + times[i + 1]) / 2;
-      const hit = idleAt(usedAt(mid)) && mine.some((w) => w.from <= mid && mid < w.to);
+    for (let k = segments.length - 1; k >= 0; k--) {
+      const [length, hit] = segments[k];
       if (hit) {
-        lostMs += times[i + 1] - times[i];
-        if (trailing) idleWaitingMs += times[i + 1] - times[i];
+        lostMs += length;
+        if (trailing) idleWaitingMs += length;
       } else trailing = false;
     }
-    const u = usedAt(now);
     const known = u.unknown === 0 && (u.jobs === 0 || cap !== undefined);
-    const waiting = mine.filter((w) => w.still);
+    const waiting = mine.filter((w) => w.still && w.from <= now);
     const classes = {};
     const why = new Map();
     for (const w of waiting) {
@@ -146,14 +191,24 @@ export function idleCapacity(entries, machines, now, keep = KEEP) {
       usedThreads: known ? u.threads : null,
       freeThreads: known && cap !== undefined ? Math.max(0, cap - u.threads) : null,
       running: u.jobs,
-      idle: idleAt(u),
-      idleWaitingMs: waiting.length ? idleWaitingMs : 0,
+      idle: idleAt(u) && !busyNow,
+      idleWaitingMs: waiting.length && !busyNow ? idleWaitingMs : 0,
       waitingNow: waiting.length,
       classes,
       reasons: [...why].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).map(([text, n]) => ({ why: text, kind: reasonKind(text), n })),
       lostMs,
     };
   });
+}
+
+// idleCapacity of a state's counted entries, worked out once per state and clock reading: the steering block and Needs attention both ask.
+const idleCache = new WeakMap();
+export function idleOf(state, now) {
+  const hit = idleCache.get(state);
+  if (hit && hit.now === now) return hit.value;
+  const value = idleCapacity(countedEntries(state), state.machines, now);
+  idleCache.set(state, { now, value });
+  return value;
 }
 
 // The machines worth a line: idle with a job waiting for at least `minMs`, longest first.
@@ -196,13 +251,15 @@ const attemptMs = (a) => spanMs(a.started, a.ended);
 const startOf = (e) => num(e.times?.started) ?? num(e.attempts[0]?.started) ?? num(e.times?.requested);
 const isHung = (a) => a.outcome === 'limit' || /\bhung\b/i.test(a.reason || '');
 
-// The time the window lost: { gates, hangs, stops, totalMs }, each `{ n, ms, items: [{ e, ms, step?, why }] }` (largest first, 8 at most).
-// gates: gates (group entries) that failed or hit their limit: their whole run, and the step. hangs: jobs that hit their limit or whose
-// attempt says `hung`: the time those attempts ran. stops: stopped jobs and gates: their time up to the stop. The jobs of a gate that is
-// counted are not counted again. A fail-first run that failed as wanted is no loss.
+// The time the window lost: { gates, failed, hangs, stops, totalMs }, each `{ n, ms, items: [{ e, ms, step?, why }] }` (largest first, 8 at most).
+// gates: gates (group entries) that failed or hit their limit: their whole run, and the step. failed: jobs that failed outside a counted
+// gate (a plain test run, a gate that passed or is not in the window): the time of the failed attempts. hangs: jobs that hit their limit
+// or whose attempt says `hung`: the time those attempts ran. stops: stopped jobs and gates: their time up to the stop. The jobs of a gate
+// that is counted are not counted again. A fail-first run that failed as wanted (`isExpectedFail`) is no loss; one that hung or was
+// stopped, or never ran (exit 126, 127), is.
 export function lostTime(entries, keep = KEEP) {
-  const w = windowOf(entries, keep).finished.filter((e) => e.expect !== 'fail' && !isExpectedFail(e));
-  const out = { gates: { n: 0, ms: 0, items: [] }, hangs: { n: 0, ms: 0, items: [] }, stops: { n: 0, ms: 0, items: [] }, totalMs: 0 };
+  const w = windowOf(entries, keep).finished.filter((e) => !isExpectedFail(e));
+  const out = { gates: { n: 0, ms: 0, items: [] }, failed: { n: 0, ms: 0, items: [] }, hangs: { n: 0, ms: 0, items: [] }, stops: { n: 0, ms: 0, items: [] }, totalMs: 0 };
   const kidsOf = (g) => w.filter((e) => !isGroup(e) && e.parent && parentKey(e) === g.key);
   const counted = new Set();
   const put = (bucket, e, ms, extra = {}) => {
@@ -227,8 +284,9 @@ export function lostTime(entries, keep = KEEP) {
     const hung = e.attempts.filter(isHung);
     if (hung.length || e.outcome === 'limit') put(out.hangs, e, hung.reduce((s, a) => s + attemptMs(a), 0) || spanMs(startOf(e), num(e.times?.ended)), { why: hung.find((a) => a.reason)?.reason || 'time limit' });
     else if (e.outcome === 'stopped' || e.state === 'stopped') put(out.stops, e, e.attempts.filter((a) => a.outcome === 'stopped').reduce((s, a) => s + attemptMs(a), 0) || spanMs(startOf(e), num(e.times?.ended)), { why: 'stopped' });
+    else if (isFailure(e)) put(out.failed, e, e.attempts.filter((a) => a.outcome === 'failed').reduce((s, a) => s + attemptMs(a), 0) || spanMs(startOf(e), num(e.times?.ended)), { why: 'failed' });
   }
-  for (const b of [out.gates, out.hangs, out.stops]) {
+  for (const b of [out.gates, out.failed, out.hangs, out.stops]) {
     b.items = b.items.sort((a, c) => c.ms - a.ms).slice(0, 8);
     out.totalMs += b.ms;
   }
@@ -248,20 +306,34 @@ export function dayOf(ms, tz) {
 const isGate = (e) => isGroup(e) || (!e.parent && /^gate/i.test(e.class || ''));
 
 // Gates per worktree and day: [{ day, worktree, n, source: 'history' | 'journal', flagged }], newest day first. A day the history.csv
-// covers is counted from it (it holds every job of the day, the journal only the last 100); the other days from the journal's gates.
+// covers is counted from it (it holds every finished job of the day, the journal only the last 100) plus the gates the journal still has
+// running or waiting (the history gets a job when it ends, and dates it by its end); the other days from the journal's gates.
 // `history`: the days of the history collector ([{ day, gates: { worktree: n } }]) or none. `flagged`: more than GATE_REPEAT_LIMIT.
 export function gateRepeats(entries, history = [], { keep = KEEP, tz } = {}) {
   const counts = new Map();
+  const unfinished = new Map(); // the same, for gates that have not ended
   for (const e of windowOf(entries, keep).all) {
     if (!isGate(e)) continue;
     const at = num(e.times?.requested) ?? num(e.updated);
     if (at === undefined) continue;
     const k = `${dayOf(at, tz)}\0${e.worktree || '(none)'}`;
     counts.set(k, (counts.get(k) ?? 0) + 1);
+    if (isLiveEntry(e)) unfinished.set(k, (unfinished.get(k) ?? 0) + 1);
   }
   const fromHistory = new Set(history.map((d) => d.day));
   const rows = [];
-  for (const d of history) for (const [worktree, n] of Object.entries(d.gates || {})) rows.push({ day: d.day, worktree, n, source: 'history' });
+  const live = new Map(unfinished);
+  for (const d of history) {
+    for (const [worktree, n] of Object.entries(d.gates || {})) {
+      const k = `${d.day}\0${worktree}`;
+      rows.push({ day: d.day, worktree, n: n + (live.get(k) ?? 0), source: 'history' });
+      live.delete(k);
+    }
+  }
+  for (const [k, n] of live) {
+    const [day, worktree] = k.split('\0');
+    if (fromHistory.has(day)) rows.push({ day, worktree, n, source: 'history' });
+  }
   for (const [k, n] of counts) {
     const [day, worktree] = k.split('\0');
     if (!fromHistory.has(day)) rows.push({ day, worktree, n, source: 'journal' });
@@ -281,7 +353,7 @@ export function desktopUse(entries, keep = KEEP) {
     const on = machineOf(e);
     if (!on || on !== e.originMachine) continue;
     const estimateMin = num(e.placement?.waitEstimateMin);
-    const verdict = e.placement?.kind === 'owner' ? 'asked' : estimateMin === undefined ? 'unknown' : estimateMin > DESKTOP_WAIT_MS / 60_000 ? 'backed' : 'short';
+    const verdict = e.placement?.kind === 'owner' ? 'asked' : estimateMin === undefined ? 'unknown' : estimateMin > desktopWaitMs() / 60_000 ? 'backed' : 'short';
     out.n++;
     out[verdict]++;
     out.items.push({ e, verdict, estimateMin, reason: e.placement?.reason || '' });

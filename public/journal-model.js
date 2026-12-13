@@ -57,7 +57,29 @@ const endedOf = (e) => num(e.times?.ended) ?? num(e.updated) ?? 0;
 // The time a finished job ended (the order of the history), a live one's last write.
 export const endedAt = endedOf;
 export const WAIT_ALERT_MS = 10 * 60_000; // a job that has waited this long, for any reason, is a thing to look at
-export const DESKTOP_WAIT_MS = 60 * 60_000; // past this wait the desktop should take the job (the owner's rule)
+export const DESKTOP_WAIT_MS = 60 * 60_000; // the default: past this wait the dispatching machine should take the job (see setSteering)
+
+// The setup's own limit and words (the config's "steering" object, README): the wait after which the dispatching machine (the
+// "desktop") should take a job, what to call that machine's role, and what the producer's wait estimate is an estimate of. The page
+// sets them from every state it takes in; before that, and for a config without them, these defaults stand.
+export const STEERING_DEFAULTS = { desktopWaitMinutes: DESKTOP_WAIT_MS / 60_000, dispatcherRole: 'desktop', waitEstimateLabel: 'laptop wait' };
+let steering = { ...STEERING_DEFAULTS };
+export function setSteering(raw) {
+  const o = raw && typeof raw === 'object' ? raw : {};
+  const text = (v, fallback) => (typeof v === 'string' && v.trim() && v.length <= 30 ? v.trim() : fallback);
+  steering = {
+    desktopWaitMinutes: Number.isFinite(o.desktopWaitMinutes) && o.desktopWaitMinutes >= 1 ? o.desktopWaitMinutes : STEERING_DEFAULTS.desktopWaitMinutes,
+    dispatcherRole: text(o.dispatcherRole, STEERING_DEFAULTS.dispatcherRole),
+    waitEstimateLabel: text(o.waitEstimateLabel, STEERING_DEFAULTS.waitEstimateLabel),
+  };
+}
+export const steeringNow = () => steering;
+export const desktopWaitMs = () => steering.desktopWaitMinutes * 60_000;
+// "an hour", "2 hours", "90 min": the limit in words.
+export function desktopWaitWords() {
+  const m = steering.desktopWaitMinutes;
+  return m === 60 ? 'an hour' : m % 60 === 0 ? `${m / 60} hours` : `${m} min`;
+}
 
 // The key of an entry's group (its gate): the same key without the id, then the parent's id. null when it has no parent. (A key is
 // `<machine>/<source name>/<id>`, so a gate and its jobs share the front of it.)
@@ -299,18 +321,20 @@ export function waitReasons(e, nameOf) {
 }
 
 // A waiting entry that has waited over WAIT_ALERT_MS, whatever the reason (a machine unreachable, held for a gate, full, exclusive, none
-// given): the thing worth a look. -> { waitedSec, text, kinds, overDesktopLimit } | null. `overDesktopLimit`: past the hour after which the
-// desktop should take the job.
+// given): the thing worth a look. -> { waitedSec, text, kinds, overDesktopLimit } | null. `overDesktopLimit`: past the limit after which the
+// dispatching machine should take the job (desktopWaitMs). An entry whose dispatcher process is gone (`ownerAlive === false`) waits for
+// nobody: it is no wait (the "dispatcher gone" row says it).
 export function longWait(e, nameOf, now) {
   if (e.state !== 'waiting' && e.state !== 'queued') return null;
+  if (e.ownerAlive === false) return null;
   const since = waitSince(e);
   if (since === undefined || now - since < WAIT_ALERT_MS) return null;
   const why = waitReasons(e, nameOf);
-  return { waitedSec: (now - since) / 1000, text: why.text || 'no reason in the journal', kinds: why.kinds, overDesktopLimit: now - since >= DESKTOP_WAIT_MS };
+  return { waitedSec: (now - since) / 1000, text: why.text || 'no reason in the journal', kinds: why.kinds, overDesktopLimit: now - since >= desktopWaitMs() };
 }
 
 // "laptop wait ~35 min" from the optional `placement.waitEstimateMin` (the producer's estimate when it chose the machine), else ''.
-export const estimateWords = (e) => (num(e.placement?.waitEstimateMin) !== undefined ? `laptop wait ~${Math.round(e.placement.waitEstimateMin)} min` : '');
+export const estimateWords = (e) => (num(e.placement?.waitEstimateMin) !== undefined ? `${steering.waitEstimateLabel} ~${Math.round(e.placement.waitEstimateMin)} min` : '');
 
 // Is the dispatcher of a live entry still there, in words. The collector cannot always tell (no start time in the file, no process
 // snapshot, a machine it does not map): `ownerAlive` is then missing, and that is "not known", never "gone".

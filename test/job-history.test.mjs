@@ -28,6 +28,17 @@ test('seconds in the writer’s number format: plain, comma thousands, space tho
   assert.equal(secondsOf('fast'), undefined);
 });
 
+test('L5: any number of decimals, the last separator starts them; three digits after a lone separator are a thousands group of nothing readable', () => {
+  assert.equal(secondsOf('95.25'), 95.25);
+  assert.equal(secondsOf('1,234.56'), 1234.56);
+  assert.equal(secondsOf('1 234,567'), 1234.567, 'a space before it: the comma is the decimal one');
+  assert.equal(secondsOf('1,234.567'), 1234.567);
+  assert.equal(secondsOf('95,5'), 95.5);
+  assert.equal(secondsOf('0.05'), 0.05);
+  assert.equal(parseRow('2026-12-13T14:02:11,win-run,builder,95.25,0,False,app-wt-docs').sec, 95.25, 'in a row');
+  for (const unreadable of ['1,234', '1.234.567', '95.123', '95.', '.5', '1.2.3x']) assert.equal(secondsOf(unreadable), undefined, unreadable);
+});
+
 test('a row: the fields around the seconds are fixed, the seconds are what lies between them', () => {
   assert.deepEqual(parseRow(ROWS[1]), { day: '2026-12-13', class: 'gate', machine: 'builder', sec: 1234.5, exit: 0, abandoned: false, worktree: 'app-wt-docs' });
   assert.equal(parseRow(ROWS[4]).exit, null, 'an empty exit is not zero');
@@ -84,4 +95,20 @@ test('the journal entry keeps the optional laptop wait estimate of a placement, 
   assert.equal('waitEstimateMin' in cleanEntry(base).placement, false, 'no key when the writer gave none');
   for (const bad of [-1, '75', null, NaN]) assert.equal('waitEstimateMin' in cleanEntry({ ...base, placement: { ...base.placement, waitEstimateMin: bad } }).placement, false, String(bad));
   assert.equal(cleanEntry(base).placement.reason, 'laptop wait ~75 min > 60: desktop');
+});
+
+test('L4: a read that went to the first line of its window leaves the oldest, partial day out and says how many days it covers', () => {
+  const day = (d, n) => Array.from({ length: n }, (_, i) => `2026-12-${d}T10:${String(i % 60).padStart(2, '0')}:00,win-run,builder,10.0,0,False,app-wt-docs`);
+  const lines = [...day('11', 10), ...day('12', 45), ...day('13', 45)]; // 100 lines: the first day is only the end of its day
+  const cut = collector.parse(lines.join('\n'), { rows: 100 });
+  assert.deepEqual(cut.history.days.map((d) => [d.day, d.jobs]), [['2026-12-13', 45], ['2026-12-12', 45]], 'the partial day would have said 10 jobs');
+  assert.deepEqual([cut.history.truncated, cut.history.covers], [true, 2]);
+  const whole = collector.parse(lines.join('\n'), { rows: 101 });
+  assert.deepEqual(whole.history.days.map((d) => d.jobs), [45, 45, 10], 'a file the read has all of is counted whole');
+  assert.deepEqual([whole.history.truncated, whole.history.covers], [false, 3]);
+  const one = collector.parse(day('13', 100).join('\n'), { rows: 100 });
+  assert.deepEqual([one.history.days.length, one.history.days[0].jobs, one.history.truncated], [1, 100, true], 'the only day is kept: it is all there is, and the flag says it may be partial');
+  assert.equal(aggregate(lines, { cut: true, days: 1 }).days.length, 1);
+  assert.equal(normalizeHistory(cut.history).covers, 2);
+  assert.equal(normalizeHistory(cut.history).truncated, true);
 });

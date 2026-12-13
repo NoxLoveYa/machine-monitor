@@ -53,7 +53,9 @@ export function parse(stdout, options) {
   const lines = String(stdout).split('\n').map((l) => l.replace(/\r$/, ''));
   if (lines[0]?.trim() === '!nofile') return { history: { missing: true, days: [], rows: 0, bad: 0 }, notes: [{ id: 'job-history', label: 'Job history', value: 'file not found', tone: 'orange' }] };
   const gate = compile(options.gateClass ?? '^gate', 'gateClass');
-  const agg = aggregate(lines, { days: options.days ?? DEFAULT_DAYS, gate });
+  // `tail` printed exactly `rows` lines: the file went further back, so its oldest day in them is partial (src/jobhistory.mjs, aggregate).
+  const cut = lines.filter((l) => l.trim()).length >= (options.rows ?? DEFAULT_ROWS);
+  const agg = aggregate(lines, { days: options.days ?? DEFAULT_DAYS, gate, cut });
   const result = { history: agg };
   // A file that is not this format gives rows that parse to nothing: say so instead of an empty table.
   if (agg.bad && agg.bad >= Math.max(5, agg.rows)) result.notes = [{ id: 'job-history', label: 'Job history', value: `${agg.bad} lines are not rows of history.csv`, tone: 'orange' }];

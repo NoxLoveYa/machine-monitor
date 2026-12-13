@@ -127,7 +127,8 @@ export function run(machine, script, { signal } = {}) {
 // `onFrame(text)` is called for every complete frame. Resolves { error, code, frames } when the session ends, whatever the reason:
 // the process ended, `signal` aborted, no frame came for `timeoutMs + 2 * intervalMs` (the connection hangs), or the output grew
 // past MAX_OUTPUT without a frame. Never rejects. The caller opens a new session if it still wants one.
-export function stream(machine, { script, nonce, intervalMs }, { signal, onFrame } = {}) {
+// `spawn` (optional): replaces child_process.spawn, so a test can start a stand-in for ssh on a platform that cannot run a script as a program.
+export function stream(machine, { script, nonce, intervalMs }, { signal, onFrame, spawn: start = spawn } = {}) {
   return new Promise((resolve) => {
     let buffer = '';
     let stderr = '';
@@ -167,7 +168,7 @@ export function stream(machine, { script, nonce, intervalMs }, { signal, onFrame
         command = { file: systemExecutable('ssh', { sshPath: machine.sshPath }), args: sshArgs(machine, plan.command), stdin: plan.stdin, keepStdin: plan.keepStdin };
       }
       file = command.file;
-      child = spawn(file, command.args, { stdio: [command.stdin === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'], windowsHide: true, shell: false, detached: process.platform !== 'win32' });
+      child = start(file, command.args, { stdio: [command.stdin === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'], windowsHide: true, shell: false, detached: process.platform !== 'win32' });
       running.add(child);
       if (command.stdin !== undefined) {
         child.stdin.on('error', () => {});

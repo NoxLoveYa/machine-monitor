@@ -40,6 +40,17 @@ test('the start state is generation 1 with the config\'s version, projects and n
   assert.deepEqual([v1.config.version, v1.projects], [1, []]);
 });
 
+test('the steering keys of the file are in the served config, and follow an edit; without them there is no key', async () => {
+  const { file, reloader } = setup(v2([machine('a')], { steering: { desktopWaitMinutes: 45 } }));
+  assert.deepEqual(reloader.view().config.steering, { desktopWaitMinutes: 45 });
+  writeFileSync(file, JSON.stringify(v2([machine('a')], { steering: { dispatcherRole: 'workstation' } })));
+  assert.equal(await reloader.reload(), true);
+  assert.deepEqual(reloader.view().config.steering, { dispatcherRole: 'workstation' });
+  writeFileSync(file, JSON.stringify(v2([machine('a')])));
+  assert.equal(await reloader.reload(), true);
+  assert.equal('steering' in reloader.view().config, false);
+});
+
 test('a valid edit raises the generation and reaches the poller', async () => {
   const { file, reloader, ids, logs } = setup(v2([machine('a')]));
   writeFileSync(file, JSON.stringify(v2([machine('a'), machine('b')])));

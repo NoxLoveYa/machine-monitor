@@ -13,13 +13,16 @@ export const DEFAULT_DAYS = 14;
 const MAX_NAMES = 12; // classes, machines and worktrees kept per day (the busiest ones)
 const TIME = /^(\d{4}-\d\d-\d\d)T\d\d:\d\d:\d\d/;
 
-// "95.3", "1,234.5", "1 234,5", "1234,5" -> number of seconds, or undefined.
+// "95.3", "95.25", "1,234.5", "1 234,5", "1234,5" -> number of seconds, or undefined. The last separator starts the decimals, however many
+// there are. Three digits after it, behind digits that are themselves groups of three with the same separator ("1,234", "1.234.567",
+// "95.123"), are a thousands group of a number with no decimals, or three decimals: the text does not say, so it is no number.
 export function secondsOf(text) {
   const s = String(text).replace(/[\s\u00a0\u202f]/g, '');
-  const m = /^(\d[\d.,]*?)[.,](\d)$/.exec(s) || /^(\d+)()$/.exec(s);
+  const m = /^(\d[\d.,]*?)[.,](\d+)$/.exec(s) || /^(\d+)()$/.exec(s);
   if (!m) return undefined;
-  const whole = m[1].replace(/[.,]/g, '');
-  return Number(m[2] ? `${whole}.${m[2]}` : whole);
+  const sep = s[m[1].length];
+  if (m[2].length === 3 && new RegExp(`^\\d{1,3}(?:\\${sep}\\d{3})*$`).test(m[1])) return undefined; // "1,234": groups of three, the same separator
+  return Number(m[2] ? `${m[1].replace(/[.,]/g, '')}.${m[2]}` : m[1]);
 }
 
 // One line -> { day, class, machine, sec, exit, abandoned, worktree } or null.
@@ -49,8 +52,10 @@ const bump = (o, k, sec) => {
 const top = (o, by) => Object.fromEntries(Object.entries(o).sort((a, b) => by(b[1]) - by(a[1]) || (a[0] < b[0] ? -1 : 1)).slice(0, MAX_NAMES));
 
 // lines -> { days: [{ day, jobs, busySec, failed, abandoned, byClass, byMachine, gates }] newest first, rows, bad }.
-// `gate`: a RegExp for the class of a gate; `gates` counts them per worktree (the repeat count).
-export function aggregate(lines, { days = DEFAULT_DAYS, gate = /^gate/i } = {}) {
+// `gate`: a RegExp for the class of a gate; `gates` counts them per worktree (the repeat count). `cut`: the lines are the tail of a longer
+// file, so the oldest day in them is only partly there and is left out (unless it is the only one); `covers` is then the number of days
+// that are whole, and `truncated` says that the file went further back.
+export function aggregate(lines, { days = DEFAULT_DAYS, gate = /^gate/i, cut = false } = {}) {
   const byDay = new Map();
   let rows = 0;
   let bad = 0;
@@ -72,7 +77,9 @@ export function aggregate(lines, { days = DEFAULT_DAYS, gate = /^gate/i } = {}) 
     bump(d.byMachine, r.machine, r.sec);
     if (gate.test(r.class) && r.worktree) d.gates[r.worktree] = (d.gates[r.worktree] ?? 0) + 1;
   }
-  const list = [...byDay.values()].sort((a, b) => (a.day < b.day ? 1 : -1)).slice(0, days);
+  const all = [...byDay.values()].sort((a, b) => (a.day < b.day ? 1 : -1));
+  if (cut && all.length > 1) all.pop();
+  const list = all.slice(0, days);
   for (const d of list) {
     d.busySec = Math.round(d.busySec);
     d.byClass = top(d.byClass, (x) => x.sec);
@@ -80,7 +87,7 @@ export function aggregate(lines, { days = DEFAULT_DAYS, gate = /^gate/i } = {}) 
     d.gates = Object.fromEntries(Object.entries(d.gates).sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).slice(0, MAX_NAMES));
     for (const x of [...Object.values(d.byClass), ...Object.values(d.byMachine)]) x.sec = Math.round(x.sec);
   }
-  return { days: list, rows, bad };
+  return { days: list, rows, bad, covers: all.length, truncated: cut };
 }
 
 const count = (v) => (Number.isInteger(v) && v >= 0 ? v : 0);
@@ -98,5 +105,5 @@ export function normalizeHistory(h) {
     byMachine: table(d.byMachine),
     gates: Object.fromEntries(Object.entries(d.gates && typeof d.gates === 'object' ? d.gates : {}).slice(0, MAX_NAMES).map(([k, n]) => [String(k).slice(0, 80), count(n)])),
   }));
-  return { source: str(h?.source, 40) ?? 'history.csv', rows: count(h?.rows), bad: count(h?.bad), missing: h?.missing === true, days };
+  return { source: str(h?.source, 40) ?? 'history.csv', rows: count(h?.rows), bad: count(h?.bad), missing: h?.missing === true, truncated: h?.truncated === true, covers: count(h?.covers), days };
 }

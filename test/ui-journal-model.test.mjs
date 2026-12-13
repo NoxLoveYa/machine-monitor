@@ -279,6 +279,17 @@ test('"dispatcher gone" and a long wait on an unreachable machine are in Needs a
   assert.notEqual(byKey['attention:run:main/job-journal/gone1'].tone, 'red');
 });
 
+test('a waiting entry whose dispatcher process is gone gives the "dispatcher gone" row and nothing else: no wait row, no idle row', () => {
+  const gone = waiting('g1', { ownerAlive: false, dispatcherGone: true, times: { requested: NOW - 180 * MIN }, wait: { since: NOW - 180 * MIN, position: 1, of: 1, machines: [{ machine: 'builder', why: 'busy flag' }] } });
+  const alive = waiting('w1', { ownerAlive: true, times: { requested: NOW - 180 * MIN }, wait: { since: NOW - 180 * MIN, position: 1, of: 1, machines: [{ machine: 'builder', why: 'busy flag' }] } });
+  const attention = (entries) => buildList(stateOf(entries), NOW).sections.find((s) => s.id === 'attention').rows;
+  assert.deepEqual(attention([gone]).map((r) => r.key), ['attention:run:main/job-journal/g1']);
+  const both = attention([gone, alive]);
+  assert.deepEqual(both.map((r) => r.key), ['attention:run:main/job-journal/g1', 'attention:wait:run:main/job-journal/w1', 'attention:idle:builder', 'attention:idle:main'], 'the one that still waits keeps its rows: the machine it names, and the dispatching machine, past its hour');
+  assert.equal(both.some((r) => r.key === 'attention:wait:run:main/job-journal/g1'), false);
+  assert.match(both[1].sub, /waiting 3h 00m \(full\): Builder busy flag . over an hour: the desktop should take it$/, 'past an hour, in the default words');
+});
+
 test('a job on a machine that does not answer is grey "<machine> not answering" and not counted as running; one whose dispatcher machine is offline says last seen', () => {
   const down = MACHINES.map((m) => (m.id === 'builder' ? { ...m, status: 'offline' } : m));
   const state = stateOf([running('r1'), waiting('w1')], down);

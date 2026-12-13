@@ -19,6 +19,16 @@ const errorsOf = (raw) => {
   return '';
 };
 
+test('steering: the optional keys are checked and kept as given; no key, no steering in the result', () => {
+  const ok = validateConfig({ steering: { desktopWaitMinutes: 90, dispatcherRole: ' workstation ', waitEstimateLabel: 'builder wait' }, machines: [machine()] }, registry);
+  assert.deepEqual(ok.steering, { desktopWaitMinutes: 90, dispatcherRole: 'workstation', waitEstimateLabel: 'builder wait' });
+  assert.equal('steering' in validateConfig({ machines: [machine()] }, registry), false, 'the page has the defaults');
+  assert.deepEqual(validateConfig({ steering: {}, machines: [machine()] }, registry).steering, {});
+  for (const [bad, why] of [[{ desktopWaitMinutes: 0 }, /desktopWaitMinutes/], [{ desktopWaitMinutes: '60' }, /desktopWaitMinutes/], [{ desktopWaitMinutes: 2000 }, /desktopWaitMinutes/], [{ dispatcherRole: '' }, /dispatcherRole/], [{ waitEstimateLabel: 'x'.repeat(31) }, /waitEstimateLabel/], [{ dispatcherRole: 'a\nb' }, /dispatcherRole/], [{ desktopWait: 5 }, /unknown key/], ['60', /must be an object/]]) {
+    assert.match(errorsOf({ steering: bad, machines: [machine()] }), why, JSON.stringify(bad));
+  }
+});
+
 test('default config path: APPDATA on Windows, XDG_CONFIG_HOME or ~/.config elsewhere', () => {
   assert.equal(defaultConfigPath({ APPDATA: 'C:\\Roaming' }, 'win32', 'C:\\home'), 'C:\\Roaming\\machine-monitor\\config.json');
   assert.equal(defaultConfigPath({}, 'win32', 'C:\\home'), 'C:\\home\\AppData\\Roaming\\machine-monitor\\config.json');

@@ -24,7 +24,7 @@ export function fileStamp(file) {
 // config: the config the poller started with (validateConfig's result). `poller.apply(machines)` receives every valid change.
 export function createReloader({ file, registry, poller, config, log = () => {}, now = Date.now }) {
   const started = { port: config.port, collectorPaths: JSON.stringify(config.collectorPaths) };
-  const state = { version: config.version, generation: 1, loadedAt: now(), error: null, warnings: config.warnings, projects: config.projects };
+  const state = { version: config.version, generation: 1, loadedAt: now(), error: null, warnings: config.warnings, projects: config.projects, steering: config.steering };
   let timer = null;
   let listener = null;
   let running = Promise.resolve();
@@ -32,7 +32,7 @@ export function createReloader({ file, registry, poller, config, log = () => {},
   // The `config` and `projects` parts of /api/state.
   function view() {
     return {
-      config: { version: state.version, generation: state.generation, loadedAt: state.loadedAt, error: state.error, warnings: clip(state.warnings) },
+      config: { version: state.version, generation: state.generation, loadedAt: state.loadedAt, error: state.error, warnings: clip(state.warnings), ...(state.steering ? { steering: state.steering } : {}) },
       projects: state.projects.slice(0, MAX_PROJECTS),
     };
   }
@@ -55,7 +55,7 @@ export function createReloader({ file, registry, poller, config, log = () => {},
     const warnings = [...next.warnings];
     if (next.port !== started.port) warnings.push('port changed in the file: needs a restart');
     if (JSON.stringify(next.collectorPaths) !== started.collectorPaths) warnings.push('collectorPaths changed in the file: needs a restart (no collector code is loaded while running)');
-    Object.assign(state, { version: next.version, generation: state.generation + 1, loadedAt: now(), error: null, warnings, projects: next.projects });
+    Object.assign(state, { version: next.version, generation: state.generation + 1, loadedAt: now(), error: null, warnings, projects: next.projects, steering: next.steering });
     log(`config reloaded (generation ${state.generation})`);
     return true;
   }

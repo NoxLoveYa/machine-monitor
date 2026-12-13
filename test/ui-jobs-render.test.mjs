@@ -2,6 +2,7 @@ import test, { mock, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { installDom } from './support/fake-dom.mjs';
+import { coarse, duration } from '../public/format.js';
 
 // The Jobs pane, a journal job's pane, the Overview line and the machine line: public/app.js run against the fake DOM on the shared
 // 100-entry fixture (invented names), at the width of a desktop window (1440 px) and of a phone (360 px: the small-screen layout).
@@ -20,6 +21,15 @@ const files = readdirSync(DIR).filter((f) => f.endsWith('.json') && f !== 'expec
 const fixture = files.map((f) => JSON.parse(readFileSync(new URL(f, DIR), 'utf8')));
 const ANCHOR = Math.max(...fixture.map((e) => e.updated));
 const K = (id) => `main/job-journal/${id}`;
+
+// The wait figures worked out from the files by a plain reference: sum, sort, nearest rank. (Never read off the page.) A job's wait is
+// its start minus its request; a group has none, and a job that never started has none.
+const startedAt = (e) => e.times.started ?? e.attempts[0]?.started;
+const ranOn = (e) => (e.state === 'running' ? e.attempts.findLast((a) => a.outcome === 'running')?.machine : e.state === 'waiting' ? undefined : e.attempts.at(-1)?.machine);
+const waitsOf = (pick) => fixture.filter((e) => e.kind !== 'group' && pick(e) && Number.isFinite(startedAt(e))).map((e) => startedAt(e) - e.times.requested).sort((a, b) => a - b);
+const sum = (list) => list.reduce((a, b) => a + b, 0);
+const rank = (list, p) => list[Math.ceil(list.length * p) - 1];
+const medianOf = (list) => (list.length % 2 ? list[(list.length - 1) / 2] : Math.floor((list[list.length / 2 - 1] + list[list.length / 2]) / 2));
 
 // The fixture's entries as /api/state serves them, moved so that the newest write was 30 s ago on the page's clock.
 function served(now, over = (e) => e) {
@@ -130,7 +140,9 @@ test('the Job split row is in the list with the split in a line; it opens the Jo
   assert.match(splitNote.textContent, /^3 jobs ran nowhere \(infra\) · 4 gates\. Busy time is/);
   assert.match(splitNote.textContent, /The figures are the whole window; the filters narrow the queue and the history\.$/);
   assert.equal(p.pane().querySelector('.jbody').attrs.role, 'rowgroup');
-  assert.equal(cards[2].querySelector('.jfig').textContent, '4 fallback · 1 -Local · 0 failed · 0 infra · waited 2m in all · p90 <1m · 0 over 5m', 'the wait figure: the total, the p90 and the long waits, beside the median');
+  const main = waitsOf((e) => ranOn(e) === 'main');
+  assert.equal(main.length, 5, 'the Main card: five jobs ran there');
+  assert.equal(cards[2].querySelector('.jfig').textContent, `4 fallback · 1 -Local · 0 failed · 0 infra · waited ${coarse(sum(main) / 1000)} in all · p90 ${coarse(rank(main, 0.9) / 1000)} · ${main.filter((w) => w > 5 * 60_000).length} over 5m`, 'the wait figure: the total, the p90 and the long waits, beside the median (worked out from the files)');
   // the bar repeats the numbers: layers scaled to where each class ends (Builder, the busiest machine, is the full length)
   const ends = (card) => card.querySelectorAll('.jbar i').map((s) => Number(s.style.getPropertyValue('--p')));
   assert.ok(ends(cards[0]).every((v, i, all) => i === 0 || v < all[i - 1]), 'the longest layer is at the bottom');
@@ -140,10 +152,17 @@ test('the Job split row is in the list with the split in a line; it opens the Jo
   // by class: "ran there 30 of 39"
   const byClass = Object.fromEntries(p.pane().querySelectorAll('.jbody .jrow').map((r) => [r.querySelector('[role="cell"]').textContent, r.querySelectorAll('[role="cell"]').map((c) => c.textContent)]));
   assert.deepEqual(Object.keys(byClass), ['compile', 'heavy-test', 'portable-test', 'bash-test', 'gate']);
-  assert.deepEqual(byClass.compile, ['compile', 'Mini', '30 of 39 · 1 never ran', 'Builder 7 · Main 2', '2', '0', '20s', '13m 23s', '38s', '0']); // the wait columns: total, p90, over 5 minutes; expected.json counts 3 failures here; the page leaves out those fixed since (a later pass of the same command)
+  // the wait columns (median, total, p90, over 5 minutes) are worked out from the files: sum, sort, nearest rank; fewer than 5 waits have no p90
+  const waitCells = (list) => [duration(medianOf(list) / 1000), duration(sum(list) / 1000), list.length < 5 ? '—' : duration(rank(list, 0.9) / 1000), String(list.filter((w) => w > 5 * 60_000).length)];
+  const compile = waitsOf((e) => e.class === 'compile');
+  assert.deepEqual([compile.length, sum(compile)], [39, 803_000], 'the fixture: 39 compile jobs started, 1 failed before it');
+  assert.deepEqual(byClass.compile, ['compile', 'Mini', '30 of 39 · 1 never ran', 'Builder 7 · Main 2', '2', '0', ...waitCells(compile)]); // expected.json counts 3 failures here; the page leaves out those fixed since (a later pass of the same command)
   assert.equal(byClass['heavy-test'][2], '28 of 31 · 2 never ran');
   assert.equal(byClass.gate[2], '4 of 4', 'nothing to say when everything ran');
-  assert.deepEqual(byClass.gate.slice(0, 7), ['gate', 'Builder', '4 of 4', 'none', '0', '0', '3s']); // its 1 failure in expected.json is fixed since
+  const gate = waitsOf((e) => e.class === 'gate');
+  assert.equal(gate.length, 4, 'four gate jobs (the four groups have no wait of their own)');
+  assert.deepEqual(byClass.gate, ['gate', 'Builder', '4 of 4', 'none', '0', '0', ...waitCells(gate)], 'all ten cells; its 1 failure in expected.json is fixed since; four waits: no p90');
+  assert.equal(waitCells(gate)[2], '—');
   // the queue (the waiting entry, with its reasons) and the history (the 100 finished and the 2 running ones)
   const [queue, history] = p.lists();
   assert.deepEqual(p.rows(queue).map((r) => p.sub(r)), ['heavy-test · 2 of 3 · Builder busy flag · Mini slot taken']);

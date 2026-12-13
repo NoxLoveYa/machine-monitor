@@ -3,10 +3,10 @@
 
 import { h, setAttr, setHidden, syncList, setText } from './dom.js';
 import { coarse, duration } from './format.js';
-import { hasSource, isGroup, isLiveEntry, placementWords } from './journal-model.js';
+import { desktopWaitWords, hasSource, isGroup, isLiveEntry, placementWords } from './journal-model.js';
 import { nameOfIn } from './list-model.js';
 import { runsOf } from './model.js';
-import { dailyOf, dayLine, desktopUse, GATE_REPEAT_LIMIT, gateRepeats, idleCapacity, idleSignals, idleWords, lostTime, producerGaps, waitFigures, waitLine } from './steer-model.js';
+import { countedEntries, dailyOf, dayLine, desktopUse, GATE_REPEAT_LIMIT, gateRepeats, idleOf, idleSignals, idleWords, lostTime, producerGaps, waitFigures, waitLine } from './steer-model.js';
 import { block } from './detail-parts.js';
 
 const span = (ms) => coarse(ms / 1000) || '0m';
@@ -50,10 +50,10 @@ export function mountSteer() {
     setHidden(el, !show);
     if (!show) return;
     const nameOf = nameOfIn(state);
-    const entries = state.journal.entries;
+    const entries = countedEntries(state); // the same entries Needs attention counts: a waiter whose dispatcher is gone waits for nobody
 
     // idle capacity: the first thing to look at
-    const capacity = idleCapacity(entries, state.machines, now);
+    const capacity = idleOf(state, now);
     const signals = idleSignals(capacity);
     const lostIdle = capacity.filter((c) => c.lostMs >= 60_000).sort((a, b) => b.lostMs - a.lostMs);
     idle.set([
@@ -76,10 +76,11 @@ export function mountSteer() {
     const l = lostTime(entries);
     const stepWords = (x) => (x.step ? ` at ${x.step.step}${x.step.from === 'job' ? ' (its failing job)' : ''}` : ' (step not in the journal)');
     lost.set(
-      l.totalMs || l.gates.n || l.hangs.n || l.stops.n
+      l.totalMs || l.gates.n || l.failed.n || l.hangs.n || l.stops.n
         ? [
             { key: 'total', text: `${span(l.totalMs)} lost in this window`, tone: 'orange' },
             ...(l.gates.n ? [{ key: 'gates', text: `Failed gates: ${l.gates.n}, ${span(l.gates.ms)}` }, ...l.gates.items.map((x) => ({ key: `g:${x.e.key}`, text: `  ${x.e.label} · ${x.why}${stepWords(x)} · ${span(x.ms)}` }))] : []),
+            ...(l.failed.n ? [{ key: 'failed', text: `Failed jobs outside a gate: ${l.failed.n}, ${span(l.failed.ms)}` }, ...l.failed.items.map((x) => ({ key: `f:${x.e.key}`, text: `  ${x.e.label} · ${span(x.ms)}` }))] : []),
             ...(l.hangs.n ? [{ key: 'hangs', text: `Hangs and limits: ${l.hangs.n}, ${span(l.hangs.ms)}` }, ...l.hangs.items.map((x) => ({ key: `h:${x.e.key}`, text: `  ${x.e.label} · ${x.why} · ${span(x.ms)}` }))] : []),
             ...(l.stops.n ? [{ key: 'stops', text: `Stops: ${l.stops.n}, ${span(l.stops.ms)}` }, ...l.stops.items.map((x) => ({ key: `s:${x.e.key}`, text: `  ${x.e.label} · ${span(x.ms)}` }))] : []),
           ]
@@ -99,7 +100,7 @@ export function mountSteer() {
     desk.set(
       d.n
         ? [
-            { key: 'n', text: `${d.n} ${d.n === 1 ? 'job' : 'jobs'} ran on the dispatching machine: ${d.backed} backed by an estimate over an hour, ${d.short} with an estimate of an hour or less${d.unknown ? `, ${d.unknown} without an estimate` : ''}${d.asked ? `, ${d.asked} asked for (-Local)` : ''}`, tone: d.short ? 'orange' : '' },
+            { key: 'n', text: `${d.n} ${d.n === 1 ? 'job' : 'jobs'} ran on the dispatching machine: ${d.backed} backed by an estimate over ${desktopWaitWords()}, ${d.short} with an estimate of ${desktopWaitWords()} or less${d.unknown ? `, ${d.unknown} without an estimate` : ''}${d.asked ? `, ${d.asked} asked for (-Local)` : ''}`, tone: d.short ? 'orange' : '' },
             ...d.items.slice(0, 6).map((x) => ({ key: x.e.key, text: `  ${x.e.label} · ${placementWords(x.e) || 'no reason or estimate in the journal'}`, tone: x.verdict === 'short' ? 'orange' : '' })),
           ]
         : [],
@@ -114,7 +115,10 @@ export function mountSteer() {
     daily.set(
       hist
         ? hist.days.length
-          ? hist.days.slice(0, 14).map((x) => ({ key: x.day, text: `${x.day} · ${dayLine(x)}${Object.keys(x.byMachine).length ? ` · ${Object.entries(x.byMachine).map(([k, v]) => `${nameOf(k)} ${duration(v.sec)}`).join(', ')}` : ''}` }))
+          ? [
+              ...hist.days.slice(0, 14).map((x) => ({ key: x.day, text: `${x.day} · ${dayLine(x)}${Object.keys(x.byMachine).length ? ` · ${Object.entries(x.byMachine).map(([k, v]) => `${nameOf(k)} ${duration(v.sec)}`).join(', ')}` : ''}` })),
+              ...(hist.truncated ? [{ key: 'covers', text: `The file goes further back than the lines read: ${hist.covers} ${hist.covers === 1 ? 'day' : 'days'} here, the oldest day is left out (raise \`rows\` to read more)`, tone: 'orange' }] : []),
+            ]
           : [{ key: 'none', text: hist.missing ? 'history.csv not found' : 'history.csv has no rows' }]
         : [{ key: 'off', text: 'Add the job-history collector to the machine that runs the scheduler for daily totals (docs/job-journal.md).' }],
     );

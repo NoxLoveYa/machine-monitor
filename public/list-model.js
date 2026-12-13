@@ -13,8 +13,8 @@
 
 import { agoShort, coarse, jobDot, jobTone, kindTone, machineDot, OS_NAME, STATUS } from './format.js';
 import { kindIcon, machineIcon } from './icons.js';
-import { idleCapacity, idleSignals, idleWords, IDLE_ALERT_MS } from './steer-model.js';
-import { badgesOf, fixedWords, hasSource, isExpectedFail, isFailPassed, isFailure, isGroup, isInfra, isLiveEntry, longWait, machineOf, namer, outcomeTone, placementWords, shortOutcome, splitSentence, statsOf, waitSince, waitWords } from './journal-model.js';
+import { idleOf, idleSignals, idleWords, IDLE_ALERT_MS } from './steer-model.js';
+import { badgesOf, desktopWaitWords, fixedWords, hasSource, isExpectedFail, isFailPassed, isFailure, isGroup, isInfra, isLiveEntry, longWait, machineOf, namer, outcomeTone, placementWords, shortOutcome, splitSentence, statsOf, steeringNow, waitSince, waitWords } from './journal-model.js';
 import { FAILED_FRESH_SEC, finishedAge, groupJobs, groupOfJob, groupSentence, isCoveredRow, isLive, jobSince, jobState, lastSeen, policyOf, POLICY_WARN, policyWords, progressOf, runFailures, runsOf, runsOn, sinceSec, visibleJobs } from './model.js';
 import { fuzzy } from './palette.js';
 import { jobKey } from './url.js';
@@ -371,14 +371,13 @@ function journalAttention(state, now) {
     if (!wait) continue;
     // "waiting 31m (held): Laptop held for a gate": any reason counts; the kind (held, full, exclusive) is named unless the machine is down
     const kinds = wait.kinds.length && !(wait.kinds.length === 1 && wait.kinds[0] === 'unreachable') ? ` (${wait.kinds.join(', ')})` : '';
-    const over = wait.overDesktopLimit ? ' · over an hour: the desktop should take it' : '';
+    const over = wait.overDesktopLimit ? ` · over ${desktopWaitWords()}: the ${steeringNow().dispatcherRole} should take it` : '';
     const row = runRow('attention', state, r, now, `waiting ${coarse(wait.waitedSec)}${kinds}: ${wait.text}${over}`);
     rows.push({ ...row, key: `attention:wait:${runSel(r.e)}`, accText: `waiting ${coarse(wait.waitedSec)}`, accTone: 'orange', st: 'warn' });
   }
-  // a machine with room while jobs wait for ten minutes or more: the main steering signal (public/steer-model.js)
-  // (a live entry of a dispatcher that does not answer is old news here too: it is neither waiting nor running)
-  const heardEntries = runsOf(state).filter((r) => r.originLive || !isLiveEntry(r.e)).map((r) => r.e);
-  for (const c of idleSignals(idleCapacity(heardEntries, state.machines, now), IDLE_ALERT_MS)) {
+  // a machine with room while jobs wait for ten minutes or more: the main steering signal (public/steer-model.js). The same counted
+  // entries as the steering block: a waiter whose dispatcher is gone or silent waits for nobody, its running attempts are still load.
+  for (const c of idleSignals(idleOf(state, now), IDLE_ALERT_MS)) {
     rows.push({ key: `attention:idle:${c.id}`, sel: `machine:${c.id}`, type: 'notice', title: idleWords(c, nameOf), sub: 'Idle capacity while jobs wait', tone: 'orange', icon: 'warn', state: 'degraded', accText: `idle ${coarse(c.idleWaitingMs / 1000)}`, accTone: 'orange', search: `idle capacity ${c.id} waiting ${Object.keys(c.classes).join(' ')}` });
   }
   for (const s of state.journal?.sources ?? []) {

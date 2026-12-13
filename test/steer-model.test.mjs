@@ -2,8 +2,9 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { estimateWords, longWait, placementWords, reasonKind, waitReasons } from '../public/journal-model.js';
-import { dailyOf, dayLine, dayOf, desktopUse, failedStepOf, figureOf, gateRepeats, idleCapacity, idleSignals, idleWords, lostTime, producerGaps, waitFigures, waitLine } from '../public/steer-model.js';
+import { desktopWaitWords, estimateWords, longWait, placementWords, reasonKind, setSteering, STEERING_DEFAULTS, waitReasons } from '../public/journal-model.js';
+import { normalizeState } from '../public/model.js';
+import { countedEntries, dailyOf, dayLine, dayOf, desktopUse, failedStepOf, figureOf, gateRepeats, idleCapacity, idleOf, idleSignals, idleWords, IDLE_ALERT_MS, lostTime, producerGaps, waitFigures, waitLine } from '../public/steer-model.js';
 
 const NOW = 1_800_000_000_000;
 const MIN = 60_000;
@@ -182,4 +183,162 @@ test('the daily view: the first machine with a history, a day in a line', () => 
   assert.equal(dailyOf([machine('laptop'), machine('desk', { history: hist })]).machine, 'desk');
   assert.equal(dailyOf([machine('laptop')]), null);
   assert.equal(dayLine(hist.days[0]), '212 jobs · 6h 40m busy · 9 failed · 2 abandoned');
+});
+
+// --- the audit's repros (R1 to R4) and the lows
+
+const stateWith = (entries, machines, extra = {}) => normalizeState({ generatedAt: NOW, config: { version: 2 }, projects: [], machines, journal: { entries, sources: [] }, ...extra });
+const online = (id, over = {}) => machine(id, { updatedAt: NOW - 1000, intervalMs: 3000, ...over });
+
+test('R1: the dispatching machine is no machine for a class after one -Local run: it counts only past the wait limit, or when the wait names it', () => {
+  const local = entry({ id: 'l1', placement: { kind: 'owner', machine: 'desk', skipped: [] }, times: { requested: NOW - 120 * MIN, started: NOW - 120 * MIN, ended: NOW - 100 * MIN }, attempts: [{ n: 1, machine: 'desk', started: NOW - 120 * MIN, ended: NOW - 100 * MIN, outcome: 'ok', link: [] }] });
+  const busy = running({ id: 'r1', placement: { kind: 'fastest', machine: 'laptop', need: { exclusive: true }, skipped: [] }, times: { requested: NOW - 30 * MIN, started: NOW - 30 * MIN }, attempts: [{ n: 1, machine: 'laptop', started: NOW - 30 * MIN, outcome: 'running', link: [] }] });
+  const wait = (min, machines = [{ machine: 'laptop', why: 'exclusive job running' }]) => waiting({ id: 'w1', class: 'win-run', times: { requested: NOW - min * MIN }, wait: { since: NOW - min * MIN, machines } });
+  const signals = (w, minMs) => idleSignals(idleCapacity([local, busy, w], [machine('desk'), machine('laptop')], NOW), minMs).map((c) => c.id);
+  assert.deepEqual(signals(wait(15)), [], 'a quarter of an hour is under the desktop rule: no signal');
+  assert.deepEqual(signals(wait(61)), ['desk'], 'past the limit the desktop is the machine with room');
+  const [desk] = idleCapacity([local, busy, wait(75)], [machine('desk')], NOW);
+  assert.equal(desk.idleWaitingMs, 15 * MIN, 'it counts from the limit, not from the start of the wait');
+  assert.deepEqual(signals(wait(15, [{ machine: 'laptop', why: 'exclusive job running' }, { machine: 'desk', why: 'asked to wait' }])), ['desk'], 'a wait that names the desktop counts at once');
+});
+
+test('R2: a waiting entry whose dispatcher is gone is no wait: no alert, no idle signal, no pending wait, no load; its running attempts stay', () => {
+  const gone = waiting({ id: 'g1', ownerAlive: false, dispatcherGone: true, times: { requested: NOW - 180 * MIN }, wait: { since: NOW - 180 * MIN, machines: [{ machine: 'laptop', why: 'busy flag' }] } });
+  assert.equal(longWait(gone, nameOf, NOW), null);
+  assert.deepEqual(idleSignals(idleCapacity([gone], [machine('laptop')], NOW)), []);
+  assert.equal(waitFigures([gone], NOW).all.pending, 0);
+  assert.equal(waitFigures([gone], NOW).all.n, 0);
+  // the same entry, dispatcher alive or unknown: it waits
+  assert.ok(longWait({ ...gone, ownerAlive: true }, nameOf, NOW));
+  assert.ok(longWait({ ...gone, ownerAlive: undefined }, nameOf, NOW), 'not known is not gone');
+  // the state's counted entries: the gone waiter and the waiter of a silent dispatcher machine leave, running entries of both stay
+  const live = waiting({ id: 'w1', originMachine: 'desk' });
+  const silentWaiter = waiting({ id: 'w2', originMachine: 'far', key: 'far/job-journal/w2' });
+  const silentRunner = running({ id: 'r2', originMachine: 'far', key: 'far/job-journal/r2' });
+  const goneRunner = running({ id: 'r3', ownerAlive: false, dispatcherGone: true });
+  const state = stateWith([gone, live, silentWaiter, silentRunner, goneRunner], [online('desk'), online('laptop'), online('far', { status: 'offline' })]);
+  assert.deepEqual(countedEntries(state).map((e) => e.id), ['w1', 'r2', 'r3']);
+  assert.deepEqual(countedEntries(stateWith([], [])), []);
+  assert.equal(idleOf(state, NOW), idleOf(state, NOW), 'worked out once per state and clock reading');
+});
+
+test('R3: an attempt left "running" in a finished entry holds no machine', () => {
+  const dangling = entry({ id: 'd1', state: 'stopped', outcome: 'stopped', times: { requested: NOW - 240 * MIN, started: NOW - 240 * MIN, ended: NOW - 230 * MIN }, attempts: [{ n: 1, machine: 'laptop', started: NOW - 240 * MIN, outcome: 'running', link: [] }] });
+  const wait = waiting({ id: 'w1', class: 'win-run', times: { requested: NOW - 20 * MIN }, wait: { since: NOW - 20 * MIN, machines: [{ machine: 'laptop', why: 'busy flag' }] } });
+  const [c] = idleCapacity([dangling, wait], [machine('laptop', { health: { cpu: { pct: 1 } } })], NOW);
+  assert.equal(c.running, 0, 'nothing runs: the entry ended 230 minutes ago');
+  assert.equal(c.idle, true);
+  assert.equal(c.idleWaitingMs, 20 * MIN - 30_000);
+  const live = running({ id: 'l1', class: 'win-run', attempts: [{ n: 1, machine: 'laptop', started: NOW - 90 * MIN, outcome: 'running', link: [] }] });
+  assert.equal(idleCapacity([live], [machine('laptop')], NOW)[0].running, 1, 'a live entry\'s running attempt is load');
+});
+
+test('R4 and M5: a failed job that is in no gate is lost time, in its own bucket; a gate\'s failing job is not counted twice', () => {
+  const f = entry({ id: 'f1', state: 'failed', outcome: 'failed', exit: 1, times: { requested: NOW - 60 * MIN, started: NOW - 60 * MIN, ended: NOW - 20 * MIN }, attempts: [{ n: 1, machine: 'laptop', started: NOW - 60 * MIN, ended: NOW - 20 * MIN, outcome: 'failed', link: [] }] });
+  const l = lostTime([f]);
+  assert.equal(l.totalMs, 40 * MIN);
+  assert.deepEqual([l.failed.n, l.failed.ms, l.failed.items[0].e.id], [1, 40 * MIN, 'f1']);
+  const gate = entry({ id: 'g1', kind: 'group', class: 'gate', outcome: 'failed', state: 'failed', exit: 1, times: { requested: NOW - 80 * MIN, started: NOW - 80 * MIN, ended: NOW - 50 * MIN }, attempts: [] });
+  const kid = entry({ id: 'k1', parent: 'g1', outcome: 'failed', state: 'failed', exit: 101, attempts: [{ n: 1, machine: 'laptop', started: NOW - 75 * MIN, ended: NOW - 55 * MIN, outcome: 'failed', link: [] }] });
+  const both = lostTime([gate, kid, f]);
+  assert.deepEqual([both.gates.n, both.failed.n, both.totalMs], [1, 1, 70 * MIN], 'the kid is inside the gate\'s 30 minutes');
+  assert.equal(lostTime([entry({ outcome: 'failed', state: 'failed', expect: 'fail', exit: 1 })]).totalMs, 0, 'a fail-first run that failed as wanted is no loss');
+});
+
+test('L6: a fail-first run that hung or was stopped is still lost time; one that could not start (exit 127) is a failure', () => {
+  const hung = entry({ id: 'h1', expect: 'fail', outcome: 'limit', state: 'failed', attempts: [{ n: 1, machine: 'mac', started: NOW - 40 * MIN, ended: NOW - 25 * MIN, outcome: 'limit', reason: 'hung: no output', link: [] }] });
+  const stopped = entry({ id: 's1', expect: 'fail', outcome: 'stopped', state: 'stopped', attempts: [{ n: 1, machine: 'mac', started: NOW - 20 * MIN, ended: NOW - 17 * MIN, outcome: 'stopped', link: [] }] });
+  const missing = entry({ id: 'x1', expect: 'fail', outcome: 'failed', state: 'failed', exit: 127, attempts: [{ n: 1, machine: 'mac', started: NOW - 12 * MIN, ended: NOW - 10 * MIN, outcome: 'failed', link: [] }] });
+  const l = lostTime([hung, stopped, missing]);
+  assert.deepEqual([l.hangs.ms, l.stops.ms, l.failed.ms], [15 * MIN, 3 * MIN, 2 * MIN]);
+});
+
+test('L7: fewer than five waits have no p90: the line says how many there are', () => {
+  assert.equal(figureOf([3000, 4000, 5000, 6000]).p90Ms, null);
+  assert.equal(waitLine(figureOf([60_000, 120_000, 180_000])), '6m in all · n=3 · 0 over 5m');
+  assert.equal(figureOf([1, 2, 3, 4, 5]).p90Ms, 5, 'five are enough: the nearest rank');
+  assert.equal(waitLine(figureOf([60_000, 120_000, 180_000, 240_000, 300_000])), '15m in all · p90 5m · 0 over 5m');
+});
+
+test('L8: a machine whose CPU is busy now is not idle, whatever the journal says it runs', () => {
+  const wait = waiting({ id: 'w1', class: 'win-build', wait: { since: NOW - 40 * MIN, machines: [{ machine: 'laptop', why: 'held for a gate' }] } });
+  const calm = idleCapacity([wait], [machine('laptop', { health: { cpu: { cores: 32, pct: 49 } } })], NOW)[0];
+  const hot = idleCapacity([wait], [machine('laptop', { health: { cpu: { cores: 32, pct: 50 } } })], NOW)[0];
+  assert.deepEqual([calm.idle, calm.idleWaitingMs > 0], [true, true]);
+  assert.deepEqual([hot.idle, hot.idleWaitingMs, hot.waitingNow], [false, 0, 1]);
+  assert.ok(hot.lostMs > 0, 'the window still lost the time before now');
+});
+
+// A brute-force reading of the same rules, to hold the single sweep to: for every stretch between two change points, the machine's
+// state at its middle.
+function referenceIdle(entries, key, cap, now) {
+  const runs = entries.flatMap((e) => e.attempts.filter((a) => a.machine === key && a.outcome !== 'running' && Number.isFinite(a.ended)).map((a) => ({ from: a.started, to: a.ended, threads: a.threads })));
+  const waits = entries.filter((e) => e.state === 'waiting').map((e) => ({ from: e.times.requested + 30_000, to: now }));
+  const points = [...new Set([now, ...runs.flatMap((r) => [r.from, r.to]), ...waits.map((w) => w.from)])].filter((t) => t <= now).sort((a, b) => a - b);
+  let lost = 0;
+  let trailing = 0;
+  let still = true;
+  for (let i = points.length - 2; i >= 0; i--) {
+    const mid = (points[i] + points[i + 1]) / 2;
+    const used = runs.filter((r) => r.from <= mid && mid < r.to).reduce((s, r) => s + r.threads, 0);
+    const hit = used <= cap / 2 && waits.some((w) => w.from <= mid && mid < w.to);
+    if (hit) {
+      lost += points[i + 1] - points[i];
+      if (still) trailing += points[i + 1] - points[i];
+    } else still = false;
+  }
+  return { lost, trailing };
+}
+
+test('L12: the sweep gives what a stretch-by-stretch reading gives, on many runs and waits', () => {
+  let seed = 7;
+  const rand = (n) => ((seed = (seed * 1103515245 + 12345) % 2147483648) % n);
+  const entries = [];
+  for (let i = 0; i < 70; i++) {
+    const from = NOW - 600 * MIN + rand(580 * MIN);
+    const threads = 1 + rand(10);
+    entries.push(entry({ id: `p${i}`, class: 'win-run', times: { requested: from, started: from, ended: from + (1 + rand(40)) * MIN }, attempts: [{ n: 1, machine: 'laptop', started: from, ended: from + (1 + rand(40)) * MIN, outcome: 'ok', threads, link: [] }] }));
+  }
+  for (let i = 0; i < 60; i++) {
+    const since = NOW - (1 + rand(300)) * MIN;
+    entries.push(waiting({ id: `q${i}`, class: 'win-run', times: { requested: since }, wait: { since, machines: [{ machine: 'laptop', why: 'held for a gate' }] } }));
+  }
+  const [c] = idleCapacity(entries, [machine('laptop')], NOW, 1000);
+  const ref = referenceIdle(entries, 'laptop', 32, NOW);
+  assert.equal(c.lostMs, ref.lost);
+  assert.equal(c.idleWaitingMs, ref.trailing);
+  assert.ok(c.lostMs > 0 && c.lostMs < 300 * MIN, 'the case holds both idle and busy stretches');
+});
+
+test('L9: a gate that still runs or waits is counted on a day the history covers; the history\'s finished gates are not counted twice', () => {
+  const day = dayOf(NOW - 30 * MIN, 0);
+  const finished = entry({ kind: 'group', class: 'gate', worktree: 'app-wt-docs', attempts: [] });
+  const live = entry({ kind: 'group', class: 'gate', state: 'running', outcome: null, worktree: 'app-wt-docs', times: { requested: NOW - 5 * MIN, started: NOW - 5 * MIN }, attempts: [] });
+  const waits = entry({ kind: 'group', class: 'gate', state: 'waiting', outcome: null, worktree: 'app-wt-new', times: { requested: NOW - 2 * MIN }, attempts: [] });
+  const r = gateRepeats([finished, live, waits], [{ day, gates: { 'app-wt-docs': 3 } }], { tz: 0 });
+  assert.deepEqual(r.rows.map((x) => [x.worktree, x.n, x.source]), [['app-wt-docs', 4, 'history'], ['app-wt-new', 1, 'history']]);
+  assert.equal(r.flagged.length, 1, 'three finished plus one running is more than three');
+});
+
+test('L11: the limit and the words of the steering figures come from the config, with the defaults when it says nothing', () => {
+  const held = waiting({ times: { requested: NOW - 31 * MIN }, wait: { since: NOW - 31 * MIN, machines: [{ machine: 'laptop', why: 'held for a gate' }] } });
+  const estimate = entry({ placement: { kind: 'fallback', machine: 'desk', preferred: 'laptop', skipped: [], waitEstimateMin: 20, reason: 'builder busy' } });
+  try {
+    assert.deepEqual(STEERING_DEFAULTS, { desktopWaitMinutes: 60, dispatcherRole: 'desktop', waitEstimateLabel: 'laptop wait' });
+    assert.equal(longWait(held, nameOf, NOW).overDesktopLimit, false);
+    assert.equal(desktopWaitWords(), 'an hour');
+    assert.equal(estimateWords(estimate), 'laptop wait ~20 min');
+    setSteering({ desktopWaitMinutes: 30, dispatcherRole: 'workstation', waitEstimateLabel: 'builder wait' });
+    assert.equal(longWait(held, nameOf, NOW).overDesktopLimit, true, '31 minutes is past a 30-minute limit');
+    assert.equal(desktopWaitWords(), '30 min');
+    assert.equal(estimateWords(estimate), 'builder wait ~20 min');
+    assert.equal(desktopUse([entry({ placement: { kind: 'fallback', machine: 'desk', waitEstimateMin: 45 }, attempts: [{ n: 1, machine: 'desk', started: NOW - 20 * MIN, ended: NOW - 10 * MIN, outcome: 'ok', link: [] }] })]).backed, 1, '45 minutes backs a 30-minute limit');
+    setSteering({ desktopWaitMinutes: 'x', dispatcherRole: '', waitEstimateLabel: 5 });
+    assert.deepEqual(longWait(held, nameOf, NOW).overDesktopLimit, false, 'bad values fall back to the defaults');
+    setSteering({ desktopWaitMinutes: 120 });
+    assert.equal(desktopWaitWords(), '2 hours');
+  } finally {
+    setSteering(undefined);
+  }
+  assert.equal(estimateWords(estimate), 'laptop wait ~20 min');
 });

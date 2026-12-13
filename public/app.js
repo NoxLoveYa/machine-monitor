@@ -8,7 +8,7 @@ import { BEAMS_FRAG, BEAMS_PERIOD_S } from './bg-beams.js';
 import { clockShort } from './format.js';
 import { createHistory } from './history.js';
 import { mountKeys, readKeysOn, saveKeysOn, isTyping } from './keys.js';
-import { NO_FILTER } from './journal-model.js';
+import { NO_FILTER, setSteering } from './journal-model.js';
 import { buildList, groupSel, resolveSelection, stepRow, VIEW_SECTION } from './list-model.js';
 import { createFeed, groupJobs, mood, normalizeState } from './model.js';
 import { mountSpotlight, reduced, rowFxFor } from './motion.js';
@@ -255,6 +255,7 @@ function start() {
 
   function ingest(raw) {
     const next = normalizeState(raw);
+    setSteering(next.config.steering);
     const fresh = app.feed.step(next).reverse(); // the first step is only a baseline: no events
     if (fresh.length) {
       for (const e of fresh) if (!e.seeded && (e.type === 'failed' || e.type === 'done')) announcer.add({ type: e.type, text: `${e.label} ${e.type} on ${e.machineName}` });

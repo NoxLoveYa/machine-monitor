@@ -11,6 +11,8 @@ import { createSamples, WINDOW_MS } from './history.mjs';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+const LIVED_INTERVALS = 3; // a persistent session that lasted this many intervals was healthy: the next reopen is not a retry
+
 // A job without its policy verdict (the verdict of a machine that does not answer is the last poll's, not a fact).
 const withoutPolicy = ({ policy, ...job }) => job;
 
@@ -201,7 +203,7 @@ export class Poller {
   // A machine with `persistent: true`: one session that prints a frame every interval, reopened when it ends. The scripts are built once
   // per session; a collector that asks to run less often than the frame runs in every k-th frame (the remote loop counts frames).
   async streamLoop(m) {
-    let failures = 0; // sessions in a row that ended without a frame
+    let failures = 0; // sessions in a row that were short (lived less than LIVED_INTERVALS intervals)
     while (!this.stopped && !m.stopped) {
       const interval = m.cfg.intervalMs;
       const everyOf = (c) => Math.max(1, Math.round(c.intervalMs / interval));
@@ -216,10 +218,11 @@ export class Poller {
           m.error = String(err?.message || err).slice(0, 160);
         });
       };
-      m.polledAt = this.now();
+      const opened = this.now();
+      m.polledAt = opened;
       let res;
       try {
-        res = await this.streamer(m.cfg, { script: streamScript(m.cfg.os, sections, interval, nonce), nonce, intervalMs: interval }, { signal: m.abort.signal, onFrame });
+        res = await this.streamer(m.cfg, { script: streamScript(m.cfg.os, sections, interval, nonce, m.cfg.timeoutMs), nonce, intervalMs: interval }, { signal: m.abort.signal, onFrame });
       } catch (err) {
         res = { error: String(err?.message || err), frames: 0 };
       }
@@ -227,9 +230,11 @@ export class Poller {
       if (m.stopped || this.stopped) return;
       m.status = 'offline';
       m.error = `${res.frames ? 'connection lost' : 'cannot connect'}: ${res.error || 'the session ended'}`.slice(0, 160);
-      failures = res.frames ? 0 : failures + 1;
-      // a session that carried frames is reopened at once (a dropped link); one that never did backs off up to a minute
-      await this.sleep(res.frames ? 1000 : Math.min(60_000, interval * 2 ** (failures - 1)));
+      // A session that lived a few intervals was a dropped link: it is reopened after one interval. A short one (it never connected, or
+      // it ended after a frame or two, as a host that accepts the login and drops it again does) backs off, up to a minute, whatever
+      // it printed: one frame is no proof that the next login will last.
+      failures = this.now() - opened >= LIVED_INTERVALS * interval ? 0 : failures + 1;
+      await this.sleep(Math.min(60_000, interval * 2 ** Math.max(0, failures - 1)));
     }
   }
 
@@ -240,11 +245,17 @@ export class Poller {
     m.polledAt = at;
     const out = splitSections(text, nonce);
     if (!Object.keys(out).length) {
-      m.status = 'offline';
-      m.error = 'no data';
+      // A frame in which no section was due: the session is alive and says nothing new. The state of the machine stays as it is.
+      if (m.status === 'online' || m.status === 'degraded') m.updatedAt = at;
       return;
     }
-    const due = m.collectors.filter((c) => (plan.asked.has(c.key) ? Boolean(out[c.key]) : at - c.lastRun >= c.intervalMs));
+    // A collector with a script of its own is due when its section is in the frame; one that only reads the shared process snapshot
+    // (it has no script) when that section is in the frame and its own interval has passed; any other when its interval has.
+    const due = m.collectors.filter((c) => {
+      if (plan.asked.has(c.key)) return Boolean(out[c.key]);
+      const late = at - c.lastRun >= c.intervalMs;
+      return c.mod.uses?.includes('procs') ? Boolean(out[PROCS_ID]) && late : late;
+    });
     const needProcs = Boolean(out[PROCS_ID]) && due.some((c) => c.mod.uses?.includes('procs'));
     await this.ingest(m, { due, needProcs, asked: plan.asked, broken: plan.broken, out, partial: null });
   }
@@ -258,8 +269,10 @@ export class Poller {
     if (needProcs) {
       const s = out[PROCS_ID];
       if (s && s.complete) {
-        shared[PROCS_ID] = addCpu(parseProcs(s.text, os), m.memory, finished);
         shared[PROCS_NOW] = parseProcsNow(s.text); // the clock the elapsed times of the rows were measured by
+        // CPU% is a change over the machine's own clock: frames of a persistent session can arrive in a burst (a stalled link that
+        // catches up), and the time they reach this process is no measure of the time between the two snapshots.
+        shared[PROCS_ID] = addCpu(parseProcs(s.text, os), m.memory, shared[PROCS_NOW] ?? finished);
       }
     }
     for (const c of due) {
@@ -378,6 +391,7 @@ export class Poller {
         updatedAt: m.updatedAt,
         ageMs: m.updatedAt ? t - m.updatedAt : null,
         intervalMs: m.cfg.intervalMs,
+        timeoutMs: m.cfg.timeoutMs,
         collectorErrors: m.collectorErrors,
         ...m.view,
         // a machine that does not answer keeps the links of its last poll, but not its verdicts
