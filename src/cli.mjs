@@ -13,7 +13,7 @@ import { createReloader, fileStamp } from './reload.mjs';
 import { Poller } from './poller.mjs';
 import { killAll } from './runner.mjs';
 import { createServer, newToken } from './server.mjs';
-import { demoState } from './demo.mjs';
+import { demoHistory, demoState } from './demo.mjs';
 import { systemExecutable } from './executables.mjs';
 import { scan, scanHistory, formatHits } from './leakcheck.mjs';
 
@@ -81,11 +81,13 @@ async function serve(values) {
   const lan = values.lan === true;
   const token = lan ? newToken() : null;
   let getState;
+  let getHistory;
   let stop = () => {};
   let port = values.port !== undefined ? Number(values.port) : undefined;
   if (values.demo) {
     const startedAt = Date.now();
     getState = () => demoState(startedAt);
+    getHistory = () => demoHistory(startedAt);
     port ??= 8787;
   } else {
     const file = resolveConfigFile(values);
@@ -98,13 +100,14 @@ async function serve(values) {
     const reloader = createReloader({ file, registry, poller, config, log: console.log });
     reloader.watch({ since });
     getState = () => ({ ...reloader.view(), machines: poller.snapshot() });
+    getHistory = () => poller.history();
     stop = () => {
       reloader.stop();
       poller.stop();
     };
   }
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('--port must be a whole number from 0 to 65535');
-  const server = createServer({ getState, token });
+  const server = createServer({ getState, getHistory, token });
   await new Promise((resolve, reject) => {
     server.once('error', (err) => reject(err.code === 'EADDRINUSE' ? new Error(`port ${port} is in use (try --port 0)`) : err));
     server.listen(port, lan ? '0.0.0.0' : '127.0.0.1', resolve);

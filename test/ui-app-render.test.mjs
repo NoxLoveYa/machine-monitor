@@ -90,10 +90,15 @@ async function boot({ hash = '', state = raw(JOBS()), keys = {}, phone = false, 
   const store = new Map(Object.entries(keys));
   const saved = { setInterval: globalThis.setInterval, fetch: globalThis.fetch, localStorage: Object.getOwnPropertyDescriptor(globalThis, 'localStorage') };
   const intervals = [];
-  const calls = { fetch: 0 };
-  const answer = { state };
+  const calls = { fetch: 0, history: 0 };
+  const answer = { state, history: { generatedAt: 0, windowS: 300, machines: {} } };
   globalThis.setInterval = (fn, ms) => intervals.push({ fn, ms });
-  globalThis.fetch = async () => {
+  globalThis.fetch = async (url) => {
+    if (String(url).includes('/api/history')) {
+      calls.history++;
+      if (!answer.history) throw new Error('offline');
+      return { ok: true, json: async () => answer.history };
+    }
     calls.fetch++;
     if (!answer.state) throw new Error('offline');
     return { ok: true, json: async () => answer.state };
@@ -535,8 +540,9 @@ test('a job of a machine that is offline reads "last seen", is grey, and keeps i
   const overview = await boot({ state });
   assert.match(overview.els.detail.textContent, /Nothing is running on the machines that answer\. 2 jobs were running on Alpha/, 'the Overview does not list them as running');
   assert.equal(overview.els.detail.querySelectorAll('.jcard').length, 0);
-  assert.equal(overview.els.detail.querySelector('.empty-box').hidden, false, 'the empty box stands where the cards would');
-  assert.equal(overview.els.detail.querySelector('.empty-box .last').textContent, 'Last: job j3 finished 5m ago', 'and says what finished last (counted from the machine\'s own report)');
+  assert.equal(overview.els.detail.querySelector('.quiet').hidden, false, 'the quiet line stands where the cards would');
+  assert.equal(overview.els.detail.querySelector('.quiet').dataset.long, '', 'a sentence about machines that do not answer wraps in a box of its own');
+  assert.equal(overview.els.detail.querySelector('.quiet .last').textContent, 'Last: job j3 finished 5m ago', 'and says what finished last (counted from the machine\'s own report)');
 });
 
 test('a paused machine reads like an offline one: its jobs are "Unknown", grey, with no bar and no sheen, in the list and in every pane', async () => {
@@ -564,8 +570,9 @@ test('an unlabelled running job of a paused machine: the hero says when it was l
   assert.equal(pane.querySelector('.pill').textContent, 'Unknown · Alpha paused');
   assert.doesNotMatch(pane.textContent, /Building/);
   assert.match(pane.textContent, /last seen 2m ago/);
-  assert.match(pane.textContent, /running \(last report\)/);
-  assert.match(pane.textContent, /Alpha is paused/);
+  assert.match(pane.textContent, /showing the last values/);
+  assert.equal(pane.querySelector('.kv').parent.hidden, true, 'no facts to list: the block that would repeat the state and the machine the header already names is hidden');
+  assert.match(pane.textContent, /Machine—+paused/, 'the machine tile says paused');
   assert.doesNotMatch(pane.textContent, /Alpha is offline/);
 });
 
@@ -588,6 +595,7 @@ test('Reconnecting: the page does not look alive: the elapsed time and "ago" sto
   const elapsed = () => p.els.detail.querySelectorAll('.tile')[0].textContent;
   const fstat = () => p.els.fstat.textContent;
   assert.equal(p.gl.uniforms.energy, 0.2, 'one job runs: the beams drift');
+  assert.doesNotMatch(fstat(), /updated/, 'live: the footer does not tick');
   Date.now = () => t0 + 3000;
   p.tick();
   const live = elapsed();
@@ -600,6 +608,7 @@ test('Reconnecting: the page does not look alive: the elapsed time and "ago" sto
   assert.match(p.els['conn-text'].textContent, /^Reconnecting · \d+s$/);
   assert.notEqual(frozen, live, 'it stopped a little later than the last live draw');
   assert.equal(p.gl.uniforms.energy, 0, 'the beams are idle');
+  assert.match(fstat(), /updated \d+s ago$/, 'stale: the footer says how old the data is (amber in CSS)');
   const frozenStat = fstat();
   for (const s of [20, 60, 600]) {
     Date.now = () => t0 + s * 1000;
@@ -664,7 +673,7 @@ test('the job tiles: a running job whose collector gives no CPU or memory says "
   assert.match(mem.querySelector('.ts').textContent, /^no data$/);
   const withData = await boot({ hash: '#sel=job%3Aa%2Fj1', state: raw([job('j1', 'running', { cpu: 150, rssBytes: 2 * GB, children: 3 })]) });
   const [, cpu2, mem2] = withData.els.detail.querySelectorAll('.tile');
-  assert.match(cpu2.querySelector('.ts').textContent, /of 4 on Alpha/);
+  assert.match(cpu2.querySelector('.ts').textContent, /^of 4 cores$/, 'one short line under the number');
   assert.match(mem2.querySelector('.ts').textContent, /3 child processes/);
   const done = await boot({ hash: '#sel=job%3Aa%2Fj3' });
   const [, cpu3, mem3] = done.els.detail.querySelectorAll('.tile');
@@ -838,6 +847,100 @@ test('Overview: a sparkline is drawn once per new sample and not at all between 
   const ids = p.els.detail.querySelectorAll('linearGradient').map((g) => g.attrs.id);
   assert.equal(new Set(ids).size, ids.length, 'every gradient has an id of its own');
   assert.ok(ids.every((id) => /^spark-\d+$/.test(id)));
+});
+
+// ---- round 3: the charts are full on load (history from the server), the quiet Overview, the footer that does not tick ----
+
+test('the server\'s history is asked once at load and once after a reconnect, merged with the live samples, never on a steady poll; the chart says "last 5 min"', async () => {
+  const p = await boot();
+  await settle();
+  assert.equal(p.calls.history, 1, 'asked once at load');
+  assert.equal(p.els.detail.querySelectorAll('.dsec h3 span').some((s) => s.textContent === 'last 5 min'), true, 'the heading of the charts says how far back they go');
+  const t0 = p.answer.state.machines[0].updatedAt;
+  const rows = Array.from({ length: 12 }, (_, i) => [t0 - (12 - i) * 5000, 10 + i, 25, null]);
+  p.answer.history = { generatedAt: t0, windowS: 300, machines: { a: rows, ghost: [[1, 1, 1, 1]] } };
+  for (let i = 0; i < 3; i++) {
+    p.answer.state = withHealth(i + 1, 11);
+    await p.poll();
+    p.tick();
+  }
+  assert.equal(p.calls.history, 1, 'steady polls and renders never ask again');
+  // a reconnect: the server did not answer for more than 6 s
+  const realNow = Date.now;
+  const t = realNow();
+  restore.push(() => { Date.now = realNow; });
+  Date.now = () => t + 8000;
+  p.answer.state = null;
+  await p.poll();
+  p.tick();
+  assert.equal(p.root.dataset.stale, '');
+  assert.equal(p.calls.history, 1, 'still down: nothing asked');
+  p.answer.state = withHealth(9, 12);
+  await p.poll();
+  await settle();
+  assert.equal(p.calls.history, 2, 'an answer after the silence: the missed minutes are asked for');
+  const line = p.els.detail.querySelectorAll('.spark .ln')[0].attrs.d;
+  assert.ok(line.split('L').length >= 12, `the chart holds the history: ${line.split('L').length} points`);
+  const xs = line.replace('M', '').split('L').map((pt) => Number(pt.split(',')[0]));
+  assert.deepEqual(xs, [...xs].sort((a, b) => a - b), 'placed by time, in order');
+  assert.ok(xs[0] < 250 && xs.at(-1) === 300, 'the newest point at the right edge, the history reaching back from it');
+  p.answer.history = null; // the history route fails: nothing breaks
+  p.answer.state = null;
+  Date.now = () => t + 20_000;
+  await p.poll();
+  p.tick();
+  p.answer.state = withHealth(10, 12);
+  await p.poll();
+  await settle();
+  assert.equal(p.calls.history, 3);
+  assert.equal(p.root.dataset.stale, undefined);
+});
+
+test('the footer does not tick: the fleet line is the same text from poll to poll, and no write happens in a steady render', async () => {
+  const p = await boot();
+  const before = p.els.fstat.textContent;
+  assert.doesNotMatch(before, /updated/);
+  const realNow = Date.now;
+  const t = realNow();
+  restore.push(() => { Date.now = realNow; });
+  Date.now = () => t + 4000;
+  p.tick();
+  p.tick();
+  writes.count = 0;
+  p.tick();
+  assert.equal(p.els.fstat.textContent, before);
+  assert.ok(writes.count <= 1, `a steady render writes at most one thing (the clock): ${writes.count}`);
+});
+
+test('a quiet Overview: one line "Nothing running. Last: <job> failed 1h ago" (the job selects itself), "N machines idle" under "All quiet.", zero counters are quiet', async () => {
+  const state = raw([job('old', 'failed', { finishedAgoSec: 7200, label: 'Ghidra · old-sample' }), job('ok', 'done', { finishedAgoSec: 300 })], 0);
+  const p = await boot({ state });
+  const pane = p.els.detail;
+  assert.equal(pane.querySelector('.dv').dataset.quiet, '', 'the machine cards\' charts take the room');
+  assert.equal(pane.querySelector('.lede .hi').textContent, 'All quiet.');
+  assert.equal(pane.querySelector('.lede .lo').textContent, '2 machines idle.');
+  const quiet = pane.querySelector('.quiet');
+  assert.equal(quiet.hidden, false);
+  assert.equal(quiet.dataset.long, undefined);
+  assert.equal(quiet.querySelector('.say').textContent, 'Nothing running.');
+  assert.equal(quiet.querySelector('.last').textContent, 'Last: job ok finished 5m ago');
+  assert.equal(quiet.querySelector('.last button').textContent, 'job ok');
+  const chips = p.els.glance.querySelectorAll('.chip');
+  assert.deepEqual(chips.map((c) => c.dataset.zero), ['', '', '', undefined], 'running, queued, failed are zeros; the machines ratio is a fact');
+  quiet.querySelector('.last button').click();
+  assert.equal(p.title(), 'job ok', 'the job in the line selects it');
+  assert.equal(p.hash(), '#sel=job%3Aa%2Fok');
+  // the old failure is quiet text in the list, its dot stays red
+  const old = p.row('job:a/old', 'recent');
+  assert.equal(old.parts.text.dataset.tone, 'muted');
+  assert.equal(old.parts.ico.dataset.st, 'bad');
+  // something runs: no quiet line, no quiet charts, the zero counter is bright again
+  p.answer.state = raw([job('r', 'running', { elapsedSec: 10 })], 1);
+  await p.poll();
+  p.row('overview').click();
+  assert.equal(p.els.detail.querySelector('.dv').dataset.quiet, undefined);
+  assert.equal(p.els.detail.querySelector('.quiet').hidden, true);
+  assert.equal(p.els.glance.querySelectorAll('.chip')[0].dataset.zero, undefined);
 });
 
 test('a machine pane has sparklines for CPU, memory and GPU (not the disk), hidden until there is a line to draw', async () => {

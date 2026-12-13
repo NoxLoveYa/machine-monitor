@@ -5,6 +5,7 @@ import { combine, newNonce, splitSections } from './script.mjs';
 import { PROCS_ID, procsScript, parseProcs, addCpu } from './procs.mjs';
 import { normalizeResult, mergeResults } from './normalize.mjs';
 import { run as defaultRun } from './runner.mjs';
+import { createSamples, WINDOW_MS } from './history.mjs';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -24,6 +25,7 @@ export class Poller {
     this.sleep = wait;
     this.stopped = false;
     this.started = false;
+    this.samples = createSamples(); // the last 5 minutes of every machine's loads, for GET /api/history
     this.machines = machines.map((m) => this.makeState(m));
   }
 
@@ -90,6 +92,7 @@ export class Poller {
       return fresh;
     });
     this.machines = machines;
+    this.samples.keep(machines.map((m) => m.cfg.id));
     for (const old of before.values()) if (!kept.has(old)) this.retire(old);
     if (this.started && !this.stopped) for (const m of started) if (!m.cfg.paused) this.loop(m);
   }
@@ -189,6 +192,13 @@ export class Poller {
     m.status = partial ? 'degraded' : 'online';
     m.error = partial;
     m.updatedAt = finished;
+    if (!m.stopped && !this.stopped) this.samples.record(m.cfg.id, finished, m.view.health); // a machine removed while its poll was parsing leaves no sample behind
+  }
+
+  // What GET /api/history serves: { generatedAt, machines: { id: [[t, cpu, mem, gpu], …] } } for the last 5 minutes.
+  history() {
+    const now = this.now();
+    return { generatedAt: now, windowS: WINDOW_MS / 1000, machines: this.samples.export(now) };
   }
 
   snapshot() {

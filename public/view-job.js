@@ -6,8 +6,8 @@
 
 import { h, setData, setText, setVar, setHidden, syncList } from './dom.js';
 import { agoShort, bytes, clockShort, duration, formatCores, formatStat, jobDot, jobTone, kindTone, OS_NAME, ratioOf, VERB } from './format.js';
-import { block, banner, BRANCH, headIcon, setTile, syncHistory, syncKv, syncLog, syncSections, tile } from './detail-parts.js';
-import { kindIcon } from './icons.js';
+import { block, banner, factRows, headIcon, setTile, syncHistory, syncKv, syncLog, syncSections, tile } from './detail-parts.js';
+import { icon, kindIcon } from './icons.js';
 import { finishedAge, groupOfJob, isLive, jobSince, jobState, lastSeen, progressOf, sinceSec } from './model.js';
 import { ticker } from './motion.js';
 
@@ -31,12 +31,13 @@ export function mountJob() {
   const failed = banner();
   const bigText = h('span', { class: 'big' });
   const big = ticker(bigText);
+  const phase = h('div', { class: 'phase' }); // a running job with no total: what it is doing, in the place of the percentage
   const l1 = h('div', { class: 'l1' });
   const l2 = h('div', { class: 'l2' });
   const bar = h('div', { class: 'bar xl' }, h('i'));
-  const hero = h('div', { class: 'hero' }, bigText, h('div', { class: 'side' }, l1, l2));
+  const hero = h('div', { class: 'hero' }, bigText, phase, h('div', { class: 'side' }, l1, l2));
   const head = headIcon();
-  const tiles = [tile('Elapsed'), tile('CPU'), tile('Memory'), tile('Machine load')];
+  const tiles = [tile('Elapsed'), tile('CPU'), tile('Memory'), tile('Machine')];
   const tilesEl = h('div', { class: 'tiles' }, ...tiles.map((t) => t.el));
   const logBody = h('div', { class: 'log', role: 'log', tabindex: '0', 'aria-live': 'off', 'aria-label': 'Log' }); // a log is read on request, not announced line by line
   const log = block('Log', logBody);
@@ -125,7 +126,7 @@ export function mountJob() {
       crumbs.sig = crumbSig;
       const part = (text) => document.createTextNode(text);
       crumbs.replaceChildren(
-        ...(where ? [h('span', { class: 'glyph', text: BRANCH, 'aria-hidden': 'true' }), h('span', { class: 'where', text: where }), part('  ·  ')] : []),
+        ...(where ? [h('span', { class: 'glyph', 'aria-hidden': 'true' }, icon('branch')), h('span', { class: 'where', text: where }), part('  ·  ')] : []),
         h('span', { class: 'on', text: name }),
         ...(m.os ? [part(`  ·  ${OS_NAME[m.os] || m.os}`)] : []),
       );
@@ -145,17 +146,28 @@ export function mountJob() {
     setData(bigText, 'tone', j.state === 'failed' ? 'red' : stale ? 'gray' : null);
     const eta = run && !stale && p.etaSec !== null ? `~${duration(p.etaSec)} left` : '';
     const line1 = j.state === 'queued' ? j.detail || 'waiting for a free slot' : finished ? `${cap(j.state)} ${ago}` : stale ? p.label || j.detail || j.summary || lastSeen(m, now) : p.label || j.detail || j.summary || stateWord(j);
-    const line2 = [eta, run && p.ratio === null && p.label ? 'no total reported' : '', run && p.estimate && !/estimate/i.test(p.label) ? 'estimate' : '', finished && took !== null && p.pct !== null ? `took ${duration(took)}` : ''].filter(Boolean).join(' · ');
+    // No total (and not stale): the phase is the hero ("Phase 4"), the rest of the label and "no total reported" one quiet line under
+    // it, and the bar is the hatched track of the job's card: the card and the pane tell it the same way.
+    const phased = run && !stale && p.ratio === null && Boolean(p.label);
+    const [phaseName, ...phaseRest] = p.label.split(' · ');
+    const line2 = [phased ? phaseRest.join(' · ') : '', eta, run && p.ratio === null && p.label ? 'no total reported' : '', run && p.estimate && !/estimate/i.test(p.label) ? 'estimate' : '', finished && took !== null && p.pct !== null ? `took ${duration(took)}` : ''].filter(Boolean).join(' · ');
+    setData(hero, 'phased', phased ? '' : null);
+    setHidden(phase, !phased);
+    setText(phase, phased ? cap(phaseName) : '');
+    setHidden(l1, phased);
     if (l1.sig !== line1) {
       // the numbers of the sentence ("123 of ~212") are the bright part, the words around them are quiet
       l1.sig = line1;
       l1.replaceChildren(...line1.split(NUMBERS).map((piece, i) => (i % 2 ? h('b', { text: piece }) : piece)).filter(Boolean));
     }
     setText(l2, line2);
-    setHidden(hero, !showBig && !line2 && (j.state === 'failed' || line1 === stateWord(j))); // the status pill (and a failure's banner) already say it
+    setHidden(hero, !showBig && !phased && !line2 && (j.state === 'failed' || line1 === stateWord(j))); // the status pill (and a failure's banner) already say it
     const ratio = j.state === 'done' ? 1 : p.ratio;
-    setHidden(bar, ratio === null);
+    const indeterminate = run && !stale && ratio === null; // running, no total: a hatched track with no head (as on the job's card)
+    setHidden(bar, ratio === null && !indeterminate);
     if (ratio !== null) setVar(bar.firstChild, '--p', ratioOf(ratio * 100));
+    else if (indeterminate) setVar(bar.firstChild, '--p', '1');
+    setData(bar, 'indet', indeterminate ? '' : null);
     setData(bar, 'tone', tone);
     setData(bar, 'running', j.state === 'running' && !stale ? '' : null);
     setData(bar, 'estimate', p.estimate && run ? '' : null);
@@ -171,25 +183,30 @@ export function mountJob() {
     setTile(elapsedTile, shownElapsed === null || shownElapsed === undefined ? '—' : duration(shownElapsed), '', run && elapsed !== null && m.updatedAt ? `since ${clockShort(m.updatedAt - j.elapsedSec * 1000)}` : finished ? 'total run time' : 'not started');
     const cores = m.health?.cpu?.cores;
     const noValue = run ? 'no data' : 'not running'; // a running job whose collector gives no number is not "not running"
-    setTile(cpuTile, run && j.cpu !== undefined ? formatCores(j.cpu).short.split(' ')[0] : '—', run && j.cpu !== undefined ? 'cores' : '', run && j.cpu !== undefined ? (cores ? `of ${cores} on ${name}` : `on ${name}`) : noValue);
+    setTile(cpuTile, run && j.cpu !== undefined ? formatCores(j.cpu).short.split(' ')[0] : '—', run && j.cpu !== undefined ? 'cores' : '', run && j.cpu !== undefined ? (cores ? `of ${cores} cores` : `on ${name}`) : noValue);
     const [memValue, memUnit] = run && j.rssBytes ? sizeParts(j.rssBytes) : ['—', ''];
     setTile(memTile, memValue, memUnit, run && j.rssBytes ? (j.children ? `${j.children} child ${j.children === 1 ? 'process' : 'processes'}` : 'resident') : noValue);
     const cpu = m.health?.cpu?.pct;
     const memPct = m.health?.mem?.total ? Math.round((m.health.mem.used / m.health.mem.total) * 100) : null;
-    setTile(loadTile, live && Number.isFinite(cpu) ? `${Math.round(cpu)}%` : '—', '', live ? `${name} · memory ${memPct === null ? '—' : `${memPct}%`}` : `${name} is ${status}`);
-    setText(loadTile.name, `${name} load`);
+    // The machine's own name is in the crumb: the tile says "Machine" and one short line (the subtitles of a row of tiles end together)
+    setTile(loadTile, live && Number.isFinite(cpu) ? `${Math.round(cpu)}%` : '—', '', live ? (memPct === null ? 'CPU load' : `mem ${memPct}%`) : status);
+    setText(loadTile.name, 'Machine');
 
     setHidden(log.el, !(j.log && j.log.length));
     syncLog(logBody, j.log || []);
 
-    const rows = [['Project', where || '—'], ['Machine', `${name} (${OS_NAME[m.os] || m.os || '—'})`], ['Kind', j.kind || '—'], ['State', stale ? `${j.state} (last report)` : j.state]];
+    // The facts are what the header does not already say (project and machine are in the crumb, the kind in the icon, the state in the
+    // pill), and a fact with no value is not listed.
+    const rows = [];
     if (j.quietSec > 120 && run) rows.push(['Log quiet for', duration(j.quietSec + since)]);
     const codeRows = [];
     for (const s of j.stats || []) {
       if (s.kind === 'code') codeRows.push({ label: s.label, text: String(s.value ?? '') });
       else rows.push([s.label, formatStat(s)]);
     }
-    syncKv(facts, rows);
+    const shown = factRows(rows);
+    setHidden(factsBlock.el, shown.length === 0);
+    syncKv(facts, shown);
     syncCode(codeRows);
     syncSections(sections, j.sections);
     setHidden(history.el, !(j.history && j.history.length));

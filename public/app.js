@@ -23,6 +23,7 @@ import { mount as mountList } from './view-list.js';
 
 const POLL_MS = 2000;
 const STALE_MS = 6000; // no answer for this long: "Reconnecting"
+const BOOT_MS = 1200; // how long html[data-boot] (the first-load entrance) stays
 const PHONE = '(max-width: 900px)'; // the list alone; the detail slides over it
 const NO_STATE = normalizeState({}); // what the palette indexes before the first data: the actions, views and filters
 const MOOD = { ok: 0, warn: 0.5, bad: 1 };
@@ -36,7 +37,7 @@ function start() {
   // drawn: a render with data has happened (before it nothing animates); returning: the tab was hidden, the next render is silent;
   // silent: the user changed the selection or the search, the next render does not animate (rows that appear were not "new");
   // started: the job keys the feed saw start in the last poll (only those rows get the sheen), used by one render.
-  const app = { state: null, feed: createFeed(), lastOk: 0, sel: '', rowKey: '', query: '', filter: '', viewHint: '', polling: false, drawn: false, returning: false, silent: false, started: new Set(), stale: false, keysOn: readKeysOn(), shaderOn: readShaderOn() };
+  const app = { state: null, feed: createFeed(), lastOk: 0, sel: '', rowKey: '', query: '', filter: '', viewHint: '', polling: false, seeding: false, drawn: false, returning: false, silent: false, started: new Set(), stale: false, keysOn: readKeysOn(), shaderOn: readShaderOn() };
 
   const win = $('win');
   const search = $('q');
@@ -219,7 +220,9 @@ function start() {
     banner.update(state);
     setAttr($('openBtn'), 'aria-disabled', resolved ? null : 'true');
     const fleet = `${state.machines.length} ${state.machines.length === 1 ? 'machine' : 'machines'} · ${built.counts.running} ${built.counts.running === 1 ? 'job' : 'jobs'} running`;
-    setText($('fstat'), `${fleet} · updated ${Math.max(0, Math.round((now - state.generatedAt) / 1000))}s ago`);
+    // The footer does not tick while the server answers (nothing happens, nothing moves); when it stops answering it says how old the
+    // data is, in amber (CSS, html[data-stale]), and that does not count on either: `now` stops with the data.
+    setText($('fstat'), app.stale ? `${fleet} · updated ${Math.max(0, Math.round((now - state.generatedAt) / 1000))}s ago` : fleet);
     if ($('estat')) setText($('estat'), fleet); // the badge above the window (tall screens): the same facts, none of the ticking
     setData(root, 'mood', mood(state, app.feed.wentOffline, now));
     if (gfx) {
@@ -245,19 +248,41 @@ function start() {
     app.lastOk = Date.now();
   }
 
+  // The server's last 5 minutes of every machine's loads, merged into the charts' history: asked once at load and again after a
+  // reconnect (the page missed those minutes); after that the charts grow from /api/state. A failure is no loss: they grow from there.
+  async function seedHistory() {
+    if (app.seeding) return;
+    app.seeding = true;
+    try {
+      const res = await fetch('/api/history', { cache: 'no-store', signal: AbortSignal.timeout(STALE_MS) });
+      if (res.ok) {
+        past.seed(await res.json());
+        render();
+      }
+    } catch {
+      /* the charts start from what the state gives */
+    } finally {
+      app.seeding = false;
+    }
+  }
+
   async function poll() {
     if (app.polling) return;
     app.polling = true;
+    let reconnected = false;
     try {
       const res = await fetch('/api/state', { cache: 'no-store', signal: AbortSignal.timeout(STALE_MS) });
       if (!res.ok) throw new Error(String(res.status));
-      ingest(await res.json());
+      const raw = await res.json();
+      reconnected = app.stale;
+      ingest(raw);
     } catch {
       /* keep the last data; render() shows the connection state */
     } finally {
       app.polling = false;
     }
     render();
+    if (reconnected) seedHistory();
   }
 
   function toggleShader() {
@@ -372,6 +397,7 @@ function start() {
   }
   setData(root, 'hidden', document.hidden ? '' : null);
   setData(root, 'bg', app.shaderOn ? null : 'off');
+  setTimeout(() => setData(root, 'boot', null), BOOT_MS); // the first-load stagger (CSS, html[data-boot]) is over: it never runs again on this page
   const fromAddress = readHash(location.hash);
   app.sel = selFromHash(location.hash);
   app.viewHint = app.sel ? '' : fromAddress.view;
@@ -383,6 +409,7 @@ function start() {
   }
   render();
   anchorBeams();
+  seedHistory();
   if (!app.state) poll();
   setInterval(poll, POLL_MS);
   setInterval(render, 1000);

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, authorize, newToken, withoutToken } from '../src/server.mjs';
 import { demoState } from '../src/demo.mjs';
+import { createSamples } from '../src/history.mjs';
 
 function listen(opts) {
   const server = createServer({ getState: () => demoState(Date.now() - 5000), ...opts });
@@ -70,6 +71,75 @@ test('read-only: other methods are refused, unknown paths are 404, path tricks d
     assert.equal((await fetch(`${base}/nope`)).status, 404);
     assert.equal((await fetch(`${base}/..%2fpackage.json`)).status, 404);
     assert.equal((await fetch(`${base}/package.json`)).status, 404);
+  } finally {
+    server.close();
+  }
+});
+
+test('/api/history: { generatedAt, windowS, machines: { id: [[t, cpu, mem, gpu], …] } }, no-store, the same CSP, bounded to 5 minutes and 300 rows a machine', async () => {
+  const samples = createSamples();
+  const now = Date.now();
+  for (let i = 0; i < 2000; i++) samples.record('a', now - 600_000 + i * 300, { cpu: { pct: i % 100 }, mem: { used: 1, total: 4 } });
+  samples.record('b', now - 1000, { cpu: { pct: 5 }, gpus: [{ util: 60 }] });
+  const { server, base } = await listen({ getHistory: () => ({ generatedAt: now, windowS: 300, machines: samples.export(now) }) });
+  try {
+    const res = await fetch(`${base}/api/history`);
+    assert.equal(res.status, 200);
+    assert.match(res.headers.get('content-type'), /^application\/json/);
+    assert.equal(res.headers.get('cache-control'), 'no-store');
+    assert.match(res.headers.get('content-security-policy'), /default-src 'none'/);
+    assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
+    const body = await res.json();
+    assert.deepEqual(Object.keys(body).sort(), ['generatedAt', 'machines', 'windowS']);
+    assert.equal(body.windowS, 300);
+    assert.deepEqual(Object.keys(body.machines).sort(), ['a', 'b']);
+    assert.deepEqual(body.machines.b, [[now - 1000, 5, null, 60]]);
+    const rows = body.machines.a;
+    assert.ok(rows.length <= 300 && rows.length > 250, `at most 300 rows (${rows.length})`);
+    assert.ok(rows.every((r, i) => r.length === 4 && r[0] >= now - 300_000 && (i === 0 || r[0] > rows[i - 1][0])), 'four numbers a row, inside the window, in time order');
+    assert.ok(rows.every(([, cpu, mem]) => cpu >= 0 && cpu <= 100 && mem === 25));
+    const head = await fetch(`${base}/api/history`, { method: 'HEAD' });
+    assert.equal(head.status, 200);
+    assert.equal(await head.text(), '');
+    const plain = await listen({});
+    try {
+      const empty = await (await fetch(`${plain.base}/api/history`)).json();
+      assert.deepEqual(empty.machines, {}, 'a server without a history answers with none');
+    } finally {
+      plain.server.close();
+    }
+  } finally {
+    server.close();
+  }
+});
+
+test('/api/history is read-only like /api/state: POST and the other methods are 405, and there are no sub-paths', async () => {
+  const { server, base } = await listen({});
+  try {
+    for (const method of ['POST', 'PUT', 'DELETE', 'PATCH']) assert.equal((await fetch(`${base}/api/history`, { method, body: method === 'DELETE' ? undefined : '{}' })).status, 405, method);
+    assert.equal((await fetch(`${base}/api/history`, { method: 'POST' })).headers.get('allow'), 'GET, HEAD');
+    assert.equal((await fetch(`${base}/api/history/x`)).status, 404, 'no sub-paths');
+  } finally {
+    server.close();
+  }
+});
+
+test('lan mode: /api/history needs the token or the cookie like everything else', async () => {
+  const token = newToken();
+  const { server, base } = await listen({ token });
+  try {
+    assert.equal((await fetch(`${base}/api/history`)).status, 403);
+    assert.equal((await fetch(`${base}/api/history?token=wrong`)).status, 403);
+    assert.equal((await fetch(`${base}/api/history`, { headers: { 'x-monitor-token': 'wrong' } })).status, 403);
+    assert.equal((await fetch(`${base}/api/history`, { headers: { cookie: 'mm_token=wrong' } })).status, 403);
+    assert.equal((await fetch(`${base}/api/history`, { method: 'POST', body: '{}' })).status, 405, 'a method check comes first, as for /api/state');
+    assert.equal((await fetch(`${base}/api/history`, { headers: { 'x-monitor-token': token } })).status, 200);
+    const first = await fetch(`${base}/api/history?token=${token}`, { redirect: 'manual' });
+    assert.equal(first.status, 302);
+    assert.equal(first.headers.get('location'), '/api/history');
+    const cookie = first.headers.get('set-cookie').split(';')[0];
+    const body = await (await fetch(`${base}/api/history`, { headers: { cookie } })).json();
+    assert.deepEqual(body.machines, {});
   } finally {
     server.close();
   }

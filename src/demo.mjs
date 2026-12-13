@@ -1,15 +1,31 @@
 // Demo mode: three invented machines with slowly changing numbers. Used for screenshots and for trying the page without config.
 
+import { sampleOf, WINDOW_MS } from './history.mjs';
+
 const GB = 1024 ** 3;
 const wave = (t, period, lo, hi, phase = 0) => lo + ((Math.sin((t / period) * 2 * Math.PI + phase) + 1) / 2) * (hi - lo);
 
 // The one invented project of the demo: its cargo jobs are its two worktrees.
 const PROJECT = { id: 'workspace', name: 'Workspace' };
 
-// Returns what /api/state serves: { config, projects, machines }.
+const INTERVAL_MS = 5000;
+const OFFSET_MS = { workstation: 0, 'build-box': 1700, 'studio-mac': 3100 }; // each machine reports at its own moment of the interval
+
+// What /api/state serves: { config, projects, machines }. Every machine reports every INTERVAL_MS, as a real one does: its numbers (and
+// `updatedAt`) are those of its last report and change once per interval, not at every request.
 export function demoState(startedAt, now = Date.now()) {
+  const state = snapshot(startedAt, now);
+  state.machines = state.machines.map((m) => {
+    const at = now - ((((now - OFFSET_MS[m.id]) % INTERVAL_MS) + INTERVAL_MS) % INTERVAL_MS);
+    return { ...snapshot(startedAt, at).machines.find((x) => x.id === m.id), updatedAt: at, ageMs: now - at };
+  });
+  return state;
+}
+
+// Everything at the moment `now`, every machine as if it had just reported.
+function snapshot(startedAt, now) {
   const t = (now - startedAt) / 1000;
-  const base = (id, name, os, transport, projects = []) => ({ id, name, os, transport, paused: false, projects, status: 'online', error: null, updatedAt: now - 1200, ageMs: 1200, intervalMs: 3000, collectorErrors: {} });
+  const base = (id, name, os, transport, projects = []) => ({ id, name, os, transport, paused: false, projects, status: 'online', error: null, updatedAt: now, ageMs: 0, intervalMs: INTERVAL_MS, collectorErrors: {} });
   const workstation = {
     ...base('workstation', 'Workstation', 'windows', 'local', [PROJECT.id]),
     intervalMs: 5000,
@@ -94,4 +110,19 @@ export function demoState(startedAt, now = Date.now()) {
     projects: [{ id: PROJECT.id, name: PROJECT.name, machines: ['workstation', 'studio-mac'] }],
     machines: [workstation, linuxBox, mac],
   };
+}
+
+// What /api/history serves in the demo: the last 5 minutes, one sample per report of each machine, from the same waves as the state.
+export function demoHistory(startedAt, now = Date.now()) {
+  const machines = {};
+  for (const m of demoState(startedAt, now).machines) {
+    const rows = [];
+    for (let at = m.updatedAt; at > now - WINDOW_MS; at -= m.intervalMs) {
+      const past = snapshot(startedAt, at).machines.find((x) => x.id === m.id); // the machine's report at that time
+      const s = sampleOf(past.health);
+      rows.unshift([at, s.cpu, s.mem, s.gpu]);
+    }
+    machines[m.id] = rows;
+  }
+  return { generatedAt: now, windowS: WINDOW_MS / 1000, machines };
 }

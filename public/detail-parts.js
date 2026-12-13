@@ -10,9 +10,6 @@ import { createSpark } from './sparkline.js';
 
 const LOG_LINES = 30;
 
-// The branch glyph (Powerline "branch", U+E0A0): JetBrains Mono itself draws it, bundled or installed.
-export const BRANCH = '';
-
 // A metric tile: label, a big value (rolling digits) with a unit, a line under it, and optionally a gauge: a bar, or (`spark`) the
 // last minutes of that load as a sparkline bled to the tile's edges in a row of its own under the text.
 export function tile(label, { gauge = false, spark = false } = {}) {
@@ -32,6 +29,7 @@ export function setTile(t, big, unit, sub, pct) {
   t.value.set(big);
   setText(t.unit, unit);
   setText(t.sub, sub);
+  if (t.sub.title !== sub) t.sub.title = sub; // the subtitle is clipped to one line; the tooltip has all of it
   if (t.chart) t.chart.tone(Number.isFinite(pct) ? pctTone(pct) : 'gray');
   if (t.bar) {
     setHidden(t.bar, pct === null || pct === undefined);
@@ -56,14 +54,25 @@ export function headIcon() {
   };
 }
 
-// A <dl> of [label, text] rows: rebuilt only when the labels change, otherwise only the values are written.
+// The rows of a facts list that say something: a row with no value, or "—", is left out (metadata, not a form with blanks).
+export const factRows = (rows) => rows.filter(([, v]) => v && v !== '—');
+
+// A number (with its unit, or a duration "4m 48s"): the facts list shows it brighter than the words around it.
+const NUMBERISH = /^~?\d[\d.,]*(?:\s?[A-Za-z%°]{1,4})?(?:\s\d+[a-z]+)*$/;
+
+// A <dl> of [label, text] rows: rebuilt only when the labels change, otherwise only the values are written. A number is marked
+// (data-num) for the stylesheet; the label carries its text as a tooltip (it is clipped to one line).
 export function syncKv(dl, rows) {
   const sig = rows.map(([k]) => k).join('\n');
   if (dl.sig !== sig) {
     dl.sig = sig;
-    dl.replaceChildren(...rows.flatMap(([k]) => [h('dt', { text: k }), h('dd')]));
+    dl.replaceChildren(...rows.flatMap(([k]) => [h('dt', { text: k, title: k }), h('dd')]));
   }
-  rows.forEach(([, v], i) => setText(dl.children[i * 2 + 1], v));
+  rows.forEach(([, v], i) => {
+    const dd = dl.children[i * 2 + 1];
+    setText(dd, v);
+    setData(dd, 'num', NUMBERISH.test(v) ? '' : null);
+  });
 }
 
 // Keeps a list of `.item` rows (label left, value right) in step with `rows` ([{ label, value, sub }]), by position.
@@ -138,10 +147,26 @@ export function syncLog(root, lines) {
     root,
     items,
     (x) => x.k,
-    (x) => h('div', { class: /error|fail|panic|fatal/i.test(x.t) ? 'err' : '', text: x.t || ' ' }),
+    (x) => logLine(x.t),
     () => {},
   );
   if (follow) pin(root);
+}
+
+// A leading timestamp ("2026-01-02 03:04:01", "[03:04:01.250]", an ISO one with a zone) and a level word.
+const LOG_LINE = /^\[?((?:\d{4}-\d{2}-\d{2}[ T])?(\d{2}:\d{2}:\d{2})(?:[.,]\d+)?(?:Z|[+-]\d{2}:?\d{2})?)\]?[ \t]+(?:(TRACE|DEBUG|INFO|NOTICE|WARN|WARNING|ERROR|FATAL|SEVERE)\b[ \t]*)?/;
+
+// One log line: the time (`.ts`, shown as HH:MM:SS, the whole stamp in its tooltip) and the level (`.lv`) are quiet, the message is the
+// bright part. A line that does not start with a time is the message alone. Every piece is a text node or a span with text.
+function logLine(text) {
+  const m = LOG_LINE.exec(text);
+  const err = /error|fail|panic|fatal/i.test(text);
+  if (!m) return h('div', { class: err ? 'err' : '', text: text || ' ' });
+  const [head, stamp, clock, level] = m;
+  const kids = [h('span', { class: 'ts', text: clock, title: stamp === clock ? null : stamp }), ' '];
+  if (level) kids.push(h('span', { class: 'lv', 'data-level': /^WARN/.test(level) ? 'warn' : level.toLowerCase(), text: level }), ' ');
+  kids.push(text.slice(head.length) || ' ');
+  return h('div', { class: err ? 'err' : '' }, ...kids);
 }
 
 // The history of a job: time and text per line.

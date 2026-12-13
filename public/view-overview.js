@@ -5,8 +5,9 @@
 import { h, setData, setHidden, setText, setVar, syncList } from './dom.js';
 import { block } from './detail-parts.js';
 import { agoShort, coarse, machineDot, OS_NAME, pctTone, ratioOf, STATUS } from './format.js';
+import { gapOf } from './history.js';
 import { icon, machineIcon, setIcon } from './icons.js';
-import { fleetLede, overviewJobRows } from './list-model.js';
+import { fleetLede, jobSel, overviewJobRows } from './list-model.js';
 import { finishedAge, fleetOf, isStale, lastSeen, sinceSec } from './model.js';
 import { ticker } from './motion.js';
 import { createSpark } from './sparkline.js';
@@ -49,7 +50,7 @@ function updateCard(el, f, m, now, past) {
   p.cpu.set(cpuShown ? `${Math.round(f.cpu)}%` : '-');
   setData(p.cpuEl, 'tone', cpuTone === 'blue' || cpuTone === 'gray' ? null : cpuTone); // white metal until the load is a worry
   p.chart.tone(f.live ? cpuTone : 'gray');
-  p.chart.set(past.cpu, past.n.cpu);
+  p.chart.set(past.cpu, past.n.cpu, { gapMs: gapOf(m) });
   [f.mem, f.gpu ? f.gpu.util : null].forEach((v, i) => {
     const meter = p.meters[i];
     const shown = f.live && Number.isFinite(v);
@@ -114,12 +115,17 @@ export function mountOverview(host) {
   const cards = h('div', { class: 'mcards' });
   const jobs = h('div', { class: 'jc', role: 'list', 'aria-label': 'Jobs running now' });
   const more = h('p', { class: 'muted more' });
-  const emptyIcon = icon('pulse');
+  // Nothing running: one quiet line (the charts are what moves, they get the room): "Nothing running. Last: <job> failed 1h ago", the
+  // job a button that selects it. Machines that do not answer make it a sentence (data-long), which wraps in a box of its own.
   const emptyText = h('span', { class: 'say' });
-  const emptyLast = h('span', { class: 'last' });
-  const empty = h('div', { class: 'empty-box' }, emptyIcon, emptyText, emptyLast);
+  const lastJob = h('button', { class: 'link', type: 'button' });
+  const lastAfter = h('span');
+  const emptyLast = h('span', { class: 'last' }, 'Last: ', lastJob, lastAfter);
+  const empty = h('div', { class: 'quiet' }, icon('pulse'), emptyText, emptyLast);
+  let lastRow = null;
+  lastJob.addEventListener('click', (e) => lastRow && host.select(lastRow, e));
   const machinesBlock = block('Machines', cards);
-  machinesBlock.heading.append(h('span', { text: 'last 3 min' }));
+  machinesBlock.heading.append(h('span', { text: 'last 5 min' }));
   const jobsBlock = block('Running now', jobs, more, empty);
   const jobsCount = h('span');
   jobsBlock.heading.append(jobsCount);
@@ -150,17 +156,23 @@ export function mountOverview(host) {
     const unseen = state.machines.flatMap((m) => m.jobs.filter((j) => isStale(m, j)).map(() => m.name || m.id));
     const names = [...new Set(unseen)];
     const n = unseen.length;
-    setText(emptyText, n ? `Nothing is running on the machines that answer. ${n} ${n === 1 ? 'job was' : 'jobs were'} running on ${names.join(', ')} when ${names.length === 1 ? 'it' : 'they'} last reported.` : 'Nothing is running right now.');
+    setText(emptyText, n ? `Nothing is running on the machines that answer. ${n} ${n === 1 ? 'job was' : 'jobs were'} running on ${names.join(', ')} when ${names.length === 1 ? 'it' : 'they'} last reported.` : 'Nothing running.');
+    setData(empty, 'long', n ? '' : null);
     const last = lastFinished(state, now);
-    setText(emptyLast, last);
+    lastRow = last ? { sel: jobSel(last.m.id, last.j.id), key: '' } : null;
+    if (last) {
+      setText(lastJob, last.j.label || last.j.id);
+      setText(lastAfter, ` ${last.j.state === 'failed' ? 'failed' : 'finished'} ${agoShort(last.age)}`);
+    }
     setHidden(emptyLast, !last);
     setHidden(empty, total > 0);
+    setData(el, 'quiet', total === 0 ? '' : null); // the machine cards' charts take the room the job cards do not use
   }
 
   return { el, update };
 }
 
-// "Last: Ghidra · tools-cli finished 9m ago": the job that finished last, on any machine ('' when none did).
+// The job that finished last, on any machine: { m, j, age } (null when none did).
 function lastFinished(state, now) {
   const extra = sinceSec(state, now);
   let best = null;
@@ -168,8 +180,8 @@ function lastFinished(state, now) {
     for (const j of m.jobs) {
       if (j.state !== 'done' && j.state !== 'failed') continue;
       const age = finishedAge(m, j, now, extra);
-      if (!best || age < best.age) best = { j, age };
+      if (!best || age < best.age) best = { m, j, age };
     }
   }
-  return best ? `Last: ${best.j.label || best.j.id} ${best.j.state === 'failed' ? 'failed' : 'finished'} ${agoShort(best.age)}` : '';
+  return best;
 }

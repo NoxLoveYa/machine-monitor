@@ -325,6 +325,8 @@ test('style.css: text on the window glass and on a tile reaches 4.5:1 even over 
     check('a tile under the spotlight', over(over(g, white, films(/\.tile\s*\{[^}]*linear-gradient\(180deg,\s*rgba\(255,\s*255,\s*255,\s*([\d.]+)\),\s*rgba\(255,\s*255,\s*255,\s*([\d.]+)\)\)/, 'the tile film')), white, spot));
     for (const [what, a] of Object.entries(cardAlpha)) check(`${what} under the spotlight`, over(over(g, white, a), white, spot));
     glyph('the footer', over(over(g, white, footFilm), white, kbdTop));
+    assert.ok(contrast(token('amber'), hex(over(g, white, footFilm))) >= 4.5, `--amber (the footer while the server does not answer) on the footer ${hex(over(g, white, footFilm))}`);
+    assert.ok(contrast(token('text-3'), hex(over(g, white, footFilm))) >= 4.5, '--text-3 (the footer\'s fleet line) on the footer');
     glyph('a hovered footer button', over(over(over(g, white, footFilm), white, footButton), white, kbdTop));
   }
   glyph('the palette footer', over(over(palette0, white, palFilm), white, kbdTop));
@@ -371,8 +373,29 @@ test('style.css: text on the window glass and on a tile reaches 4.5:1 even over 
   assert.match(css, /\.win \{ position: relative; z-index: 1;/);
   assert.match(tall, /\.foot \.l \.logo, \.foot \.l b, \.foot \.l \.sep \{ display: none; \}/, 'the footer gives up the brand the pill carries');
   assert.doesNotMatch(css.slice(0, css.indexOf('@media (min-width: 1280px)')), /\.eyebrow \{[^}]*display:\s*flex/, 'the pill is off by default (shown by the tall-screen query only)');
-  // the empty state is a ring on the bare glass: no film of its own
-  assert.doesNotMatch(css, /\.empty-box \{[^}]*background/, 'the empty box has no film: its text is on the glass checked above');
+  // the quiet line is two hairlines on the bare glass: no film of its own, so its text is on the glass checked above
+  assert.doesNotMatch(css, /\.quiet[^{]*\{[^}]*background/, 'the quiet line has no film: its text is on the glass checked above');
+  assert.doesNotMatch(css, /\.empty-box/, 'the old empty box is gone');
+  assert.match(css, /\.quiet \.say \{[^}]*color:\s*var\(--text-2\)/);
+  assert.match(css, /\.quiet \.last \{[^}]*color:\s*var\(--text-3\)/);
+  assert.match(css, /\.quiet \.link \{[^}]*color:\s*var\(--text-2\)/, 'the job in "Last: …" is a link in --text-2, on the glass');
+  assert.match(css, /\.quiet \{[^}]*min-height:\s*44px/, 'one quiet line of 44px');
+  // ---- the surfaces of round 3: each new colour is on a surface the model above already checks ----
+  // a zero counter is --text-3 on the chip (glass, spill and hover film: every point checked above for all three text tokens); the
+  // machines' ratio is never a "zero"; an old failure in a row is --text-3 on a row (selected, hovered and pressed are checked above)
+  assert.match(css, /\.chip\[data-zero\] b \{ color: var\(--text-3\); \}/);
+  assert.match(css, /\.row \.tx\[data-tone="muted"\] \{ color: var\(--text-3\); \}/);
+  assert.match(read('view-glance.js'), /setData\(chips\.running\.el, 'zero', running === 0/);
+  assert.match(read('view-glance.js'), /setData\(chips\.failed\.el, 'zero', failed === 0/);
+  assert.doesNotMatch(read('view-glance.js'), /chips\.fleet\.el, 'zero'/, 'the machines ratio (3/3) is a fact, not a zero');
+  // the footer is amber only while the server does not answer: --amber on the footer film over the glass (no spill reaches that far down)
+  assert.match(css, /html\[data-stale\] \.foot \.l #fstat \{ color: var\(--amber\); \}/);
+  assert.match(css, /\.foot \.l #fstat \{ color: var\(--text-3\); \}/);
+  // the facts and the log: the value is --text-2 (--text for a number), the time and level --text-3, WARN amber, on the log's dark film over the glass
+  assert.match(css, /\.kv dd \{[^}]*color:\s*var\(--text-2\)/);
+  assert.match(css, /\.log \.ts, \.log \.lv \{ color: var\(--text-3\); \}/);
+  assert.match(css, /\.log \.lv\[data-level="warn"\] \{ color: var\(--amber\); \}/);
+  assert.match(css, /\.log \{[^}]*background: rgba\(0, 0, 0, \.4\)/, 'the log is a dark film: the glass under it is the lightest ground its colours can have');
   // a sparkline is a block of its own in the card, never positioned over text
   const spark = /(?:^|\n)\.spark \{([^}]*)\}/.exec(css)?.[1] ?? '';
   assert.match(spark, /display:\s*block/);
@@ -389,13 +412,16 @@ test('style.css: round 2 in forced colors, reduced motion and the stage: the spa
   assert.match(forced, /\.metal \.s > span/, 'and so are the digits of a card');
   assert.match(forced, /\.eyebrow, \.stage::before, \.stage::after/, 'the pill, the horizon and the guides are hidden');
   assert.match(forced, /\.ico\[data-st\]::after \{[^}]*forced-color-adjust: none/, 'the state dot keeps its colour');
-  assert.match(forced, /\.tile, \.mcard, \.jcard, \.empty-box, \.log, \.code, \.cmdline, \.messages li, \.banner \{ border: 1px solid CanvasText; \}/, 'the cards are boxes with a border');
+  assert.match(forced, /\.tile, \.mcard, \.jcard, \.log, \.code, \.cmdline, \.messages li, \.banner \{ border: 1px solid CanvasText; \}/, 'the cards are boxes with a border');
+  assert.match(forced, /\.quiet \{ border-top: 1px solid CanvasText; border-bottom: 1px solid CanvasText; \} \.quiet\[data-long\] \{ border: 1px solid CanvasText; \}/, 'the quiet line is two borders, a sentence in a box');
+  assert.match(forced, /\.log \.ts, \.log \.lv \{ color: GrayText; \}/, 'the time and level of a log line are GrayText');
   const reduced = /@media \(prefers-reduced-motion: reduce\)\s*\{([\s\S]*?)\n\}/.exec(css)[1];
-  assert.match(reduced, /\.dv > \* \{ animation-name: fade; \}/, 'a pane only fades with reduced motion');
+  assert.match(reduced, /\.dv > \*, html\[data-boot\] \.glance, html\[data-boot\] \.row\[data-bi\] \{ animation-name: fade; \}/, 'a pane (and the first load) only fades with reduced motion');
+  assert.match(reduced, /html:has\(\.palette\[open\]\) \.cmd > \* \{ transition-duration: 1ms; \}/, 'the command bar hides at once for the palette');
   assert.match(reduced, /html:has\(\.palette\[open\]\) \.stage \{ transform: none; \}/, 'the page does not step back behind the palette');
   assert.match(css, /html:has\(\.palette\[open\]\) \.stage \{ transform: scale\(\.985\); transition: transform \.26s var\(--ease-out\); \}/);
   assert.match(css, /\.stage \{[^}]*transition: transform \.1s ease-in;/, 'quick out');
-  assert.match(css, /\.detail\[data-dir="up"\] \.dv > \* \{ --ry: -6px; \}/);
+  assert.match(css, /\.detail\[data-dir="up"\] \.dv > \* \{ --ry: -4px; \}/);
   assert.match(css, /@keyframes rise \{ from \{ opacity: 0; transform: translateY\(var\(--ry\)\); \} \}/);
   assert.match(css, /\.win\[data-detail\] \.glance \{ display: none; \}/, 'the counters give their 64px to an open detail on a phone');
   assert.match(css, /@media \(pointer: coarse\) and \(hover: none\) \{[\s\S]*?\.kbtn > span, \.kbtn \.kbd \{ display: none; \}/, 'no key caps on a touch-only screen');
@@ -412,6 +438,42 @@ test('style.css: round 2 in forced colors, reduced motion and the stage: the spa
   // the large screens: 65% of 2560 is 1656 = 1440 x 1.15, drawn with zoom (crisp glyphs), never a transform
   assert.match(css, /@media \(min-width: 2200px\) and \(min-height: 1300px\) \{[^@]*\.win \{ zoom: 1\.15; \}/);
   assert.doesNotMatch(css, /\.win \{[^}]*transform: scale\(1\.15\)/);
+});
+
+test('style.css: round 3 motion: the strip and the pane arrive together, the palette replaces the bar, the first load staggers once, the chart fades at its left edge', () => {
+  const css = read('style.css');
+  const bare = css.replace(/\/\*[\s\S]*?\*\//g, '');
+  // the selection: the strip travels in 180ms and the pane rises in 180ms; the bar of the strip changes colour on the way, not at once
+  assert.match(bare, /\.hl \{[^}]*transition: transform \.18s cubic-bezier\(\.2, \.9, \.25, 1\), opacity \.2s;/);
+  assert.match(bare, /\.hl::before \{[^}]*transition: background-color \.18s linear/);
+  assert.match(bare, /\.dv > \* \{ --ry: 4px; animation: rise \.18s var\(--ease-out\) both; \}/);
+  assert.match(bare, /\.dv > :nth-child\(2\) \{ animation-delay: 20ms; \} \.dv > :nth-child\(n\+3\) \{ animation-delay: 40ms; \}/);
+  // the palette: the bar's own contents are not drawn while it is open
+  assert.match(bare, /html:has\(\.palette\[open\]\) \.cmd > \* \{ opacity: 0; transition: opacity \.12s; \}/);
+  // the first load: once per page load, html[data-boot] (set in the page, removed by app.js after 1.2s)
+  assert.match(read('index.html'), /<html lang="en" data-boot>/);
+  assert.match(read('app.js'), /const BOOT_MS = 1200;/);
+  assert.match(read('app.js'), /setTimeout\(\(\) => setData\(root, 'boot', null\), BOOT_MS\)/);
+  assert.match(bare, /html\[data-boot\] \.glance \{[^}]*animation: rise \.4s var\(--ease-out\) 80ms both;/);
+  assert.match(bare, /html\[data-boot\] \.row\[data-bi="0"\] \{ animation-delay: 120ms; \}/);
+  assert.match(bare, /html\[data-boot\] \.row\[data-bi="7"\] \{ animation-delay: 260ms; \}/);
+  assert.doesNotMatch(bare, /html\[data-boot\] \.row\[data-bi="8"\]/, 'the first eight rows');
+  assert.match(bare, /html\[data-boot\] \.dv > \* \{[^}]*animation-delay: 200ms;/);
+  // the chart: the left edge fades, and a quiet Overview gives the charts 84px
+  assert.match(bare, /\.spark \{[^}]*mask-image: linear-gradient\(90deg, transparent, #000 18%\)/);
+  assert.match(bare, /\.dv\[data-quiet\] \.mcard \.spark \{ height: 84px; \}/);
+  // one label system: a block's heading is the list's section style; capitals are for tile labels and the eyebrow, at .06em
+  assert.match(bare, /--ls-label: \.06em;/);
+  assert.match(bare, /\.dsec h3 \{[^}]*font: var\(--w-med\) var\(--fs-1\)\/var\(--lh-1\) var\(--font\);/);
+  assert.doesNotMatch(/\.dsec h3 \{[^}]*\}/.exec(bare)[0], /uppercase|letter-spacing/);
+  // a tile's subtitle is one line
+  assert.match(bare, /\.tile \.ts \{[^}]*-webkit-line-clamp: 1; line-clamp: 1;/);
+  // very wide screens (3440 x 1440): a faint glow on each side of the window, outside it
+  assert.match(bare, /@media \(min-aspect-ratio: 2\/1\) and \(min-width: 2200px\) \{\s*\.stage \{ background: radial-gradient\(26% 55% at 10% 65%, rgb\(255 60 90 \/ \.05\), transparent 70%\), radial-gradient\(26% 55% at 90% 65%, rgb\(255 60 90 \/ \.05\), transparent 70%\); \}/);
+  // touch: no key cap on the footer's "Show details"
+  assert.match(bare, /@media \(pointer: coarse\) \{\s*\.foot #openBtn kbd \{ display: none; \}/);
+  // one icon set: the crumb's branch is the SVG, not a font glyph
+  assert.doesNotMatch(read('detail-parts.js') + read('view-job.js'), /|BRANCH/);
 });
 
 test('public/: round 2 stays inside the CSP: the tone goes through data-tone, the gradient ids are unique, the path is written with setAttr', () => {
@@ -433,6 +495,10 @@ test('style.css: nothing the oldest supported Chromium drops: no abs() (a declar
   const css = read('style.css').replace(/\/\*[\s\S]*?\*\//g, '');
   assert.doesNotMatch(css, /\babs\(/);
   assert.match(css, /\.tk \.s > span \{[^}]*opacity:\s*clamp\(0, 1 - max\(var\(--k\), var\(--k\) \* -1\), 1\)/, 'the distance of a glyph to the shown digit is max(k, -k)');
+  // the glyph that leaves is gone before the one that arrives shows: --a is 1 for the shown glyph only; it fades in 320ms from 80ms, the
+  // others out in 120ms with no delay (a transition runs with the timing of the style it goes to), so the two are never both half visible
+  assert.match(css, /\.tk \.s > span \{[^}]*--a:\s*clamp\(0, 1 - max\(var\(--k\), var\(--k\) \* -1\), 1\);/, '--a: 1 on the shown glyph, 0 elsewhere');
+  assert.match(css, /\.tk \.s > span \{[^}]*transition:\s*opacity calc\(\.12s \+ var\(--a\) \* \.2s\) var\(--ease-out\) calc\(var\(--a\) \* 80ms\), transform \.35s var\(--ease-out\);/);
   assert.match(css, /\.tk > \.u \{[^}]*color:\s*var\(--text-3\)/, 'only the unit after the last digit is quiet');
 });
 
@@ -469,8 +535,9 @@ test('style.css: the only endless animation is the sheen of a running big bar; t
     /\.cmd, \.glance, \.strip, \.pal \.in, \.back \{ border-bottom: 1px solid CanvasText; \}/,
     /\.list \{ border-right: 1px solid CanvasText; \}/,
     /\.foot, \.pal \.foot \{ border-top: 1px solid CanvasText; \}/,
-    /\.kv > \*, \.items \.item, \.ev \{ border-bottom: 1px solid GrayText; \}/,
-    /\.tile, \.mcard, \.jcard, \.empty-box, \.log, \.code, \.cmdline, \.messages li, \.banner \{ border: 1px solid CanvasText; \}/,
+    /\.kv \{ border-top: 1px solid GrayText; border-bottom: 1px solid GrayText; \}/,
+    /\.items \.item, \.ev \{ border-bottom: 1px solid GrayText; \}/,
+    /\.tile, \.mcard, \.jcard, \.log, \.code, \.cmdline, \.messages li, \.banner \{ border: 1px solid CanvasText; \}/,
   ]) assert.match(forced, re);
   const reduced = /@media \(prefers-reduced-motion: reduce\)\s*\{([\s\S]*?)\n\}/.exec(css)[1];
   assert.match(reduced, /\.bar\[data-running\] > i::after/, 'reduced motion ends the sheen');

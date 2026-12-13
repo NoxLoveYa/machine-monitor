@@ -52,6 +52,11 @@ test('buildList: project groups (worktrees), idle projects, and the rows say wha
   assert.equal(run1.sub, 'App / main · Alpha');
   assert.equal(list.rows.find((r) => r.key === 'running:job:a/run2').accText, 'running', 'no total: the state, no bar');
   assert.equal(list.rows.find((r) => r.key === 'attention:job:a/bad').accText, 'failed · 2m ago', 'the state is in the text: red alone is not a message');
+  // red is for what the counter above counts (a failure of the last hour); an older one is quiet text and keeps its red corner dot
+  const fresh = list.rows.find((r) => r.key === 'attention:job:a/bad');
+  const old = list.rows.find((r) => r.key === 'recent:job:a/old-bad');
+  assert.deepEqual([fresh.accTone, fresh.st], ['red', 'bad']);
+  assert.deepEqual([old.accText, old.accTone, old.st], ['failed · 2h ago', 'muted', 'bad'], 'past the glance\'s hour: muted text, the dot stays red');
   assert.equal(list.rows.find((r) => r.key === 'attention:machine:b').title, 'Beta is offline');
   assert.equal(list.rows.find((r) => r.key === 'attention:machine:b').sub, 'ssh: timed out');
   assert.equal(list.rows.find((r) => r.key === 'projects:project:idle/main').sub, 'idle · ');
@@ -338,7 +343,10 @@ test('fleetLede: one bright fact and the rest muted, the failed count marked, wi
     return [l.hi, l.lo.map((p) => p.text).join(''), l.lo.filter((p) => p.bad).map((p) => p.text)];
   };
   assert.deepEqual(text({ running: 4, runningOn: 2, failed: 1, trouble: { name: 'Build Box', status: 'degraded' } }), ['4 jobs running on 2 machines.', '1 failed, Build Box is degraded.', ['1 failed']]);
-  assert.deepEqual(text({}), ['All quiet.', 'Nothing is running.', []]);
+  assert.deepEqual(text({}), ['All quiet.', '3 machines idle.', []], 'the second line adds a fact (how many machines), it never says "nothing is running" again');
+  assert.deepEqual(text({ healthy: 2 }), ['All quiet.', '2 of 3 machines answer.', []]);
+  assert.deepEqual(text({ total: 1 }), ['All quiet.', '1 machine idle.', []]);
+  assert.deepEqual(text({ total: 0 }), ['All quiet.', 'No machines.', []]);
   assert.deepEqual(text({ running: 1, runningOn: 1 }), ['1 job running on 1 machine.', 'Every machine is healthy.', []]);
   assert.deepEqual(text({ running: 1, runningOn: 1, queued: 2, failed: 3 }), ['1 job running on 1 machine.', '3 failed, 2 queued.', ['3 failed']]);
   assert.deepEqual(text({ queued: 2 }), ['2 queued, none running.', 'Waiting for a free slot.', []]);

@@ -3,7 +3,8 @@
 
 import { h, setData, setHidden, setText, syncList } from './dom.js';
 import { agoShort, bytes, degrees, duration, machineDot, OS_NAME, STATUS, watts } from './format.js';
-import { block, banner, headIcon, setTile, syncItems, syncKv, tile } from './detail-parts.js';
+import { block, banner, factRows, headIcon, setTile, syncItems, syncKv, tile } from './detail-parts.js';
+import { gapOf } from './history.js';
 import { machineIcon } from './icons.js';
 import { machineJobRows } from './list-model.js';
 import { createRow, updateRow } from './list-row.js';
@@ -122,7 +123,7 @@ export function mountMachine(host) {
     ['cpu', 'mem', 'gpu'].forEach((key, i) => {
       const chart = gauges[i].chart;
       chart.hide(past[key].length < 2);
-      chart.set(past[key], past.n[key]);
+      chart.set(past[key], past.n[key], { gapMs: gapOf(m) });
     });
 
     const rows = [];
@@ -133,8 +134,9 @@ export function mountMachine(host) {
     for (const d of disks) rows.push([`Disk ${d.name}`, `${Math.round(d.used)}% used · ${bytes(d.free)} free of ${bytes(d.total)}`]);
     const power = powerLine(hl.power);
     if (power) rows.push(['Power', power]);
-    setHidden(hardwareBlock.el, rows.length === 0);
-    syncKv(hardware, rows);
+    const shown = factRows(rows);
+    setHidden(hardwareBlock.el, shown.length === 0);
+    syncKv(hardware, shown);
     updateNotes(m);
     updateQueues(m);
     setHidden(jobsBlock.el, m.jobs.length === 0);

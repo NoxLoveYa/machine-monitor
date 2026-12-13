@@ -1,6 +1,6 @@
 // The four counters under the command bar, one strip with a hairline between segments: running, queued, failed (last hour), machines
 // healthy. Each is a button that selects the first thing it counts. A segment is a small status dot, the number and a muted label;
-// colour only where it means something (the dot, and the number of a failure or an unhealthy machine).
+// colour only where it means something (the dot, and the number of a failure or an unhealthy machine); a count of zero is quiet.
 
 import { h, setAttr, setData, setText } from './dom.js';
 import { agoShort } from './format.js';
@@ -47,6 +47,10 @@ export function mount(root, host) {
     // counts: from buildList.
     update(counts) {
       const { running, queued, failed, trouble, targets } = counts;
+      // A zero is quiet (--text-3): colour and brightness only where something is going on. Never the machines' ratio (3/3 is a fact).
+      setData(chips.running.el, 'zero', running === 0 ? '' : null);
+      setData(chips.queued.el, 'zero', queued === 0 ? '' : null);
+      setData(chips.failed.el, 'zero', failed === 0 ? '' : null);
       chips.running.value.set(running);
       setData(chips.running.led, 'tone', running ? 'blue' : 'gray');
       setText(chips.running.small, running ? `running on ${plural(counts.runningOn, 'machine')}` : 'nothing running');

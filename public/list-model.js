@@ -79,10 +79,12 @@ function jobRow(section, state, m, j, now) {
     row.accTone = j.state === 'degraded' ? 'orange' : '';
   } else if (j.state === 'queued') row.accText = 'queued';
   else {
-    const ago = agoShort(finishedAge(m, j, now, sinceSec(state, now)));
-    // a failure is red, but never by its colour alone: the word is there for a screen reader (and for colour blindness)
+    const age = finishedAge(m, j, now, sinceSec(state, now));
+    const ago = agoShort(age);
+    // A failure is red, but never by its colour alone (the word is there for a screen reader and for colour blindness), and only while it
+    // counts as a failure of the last hour (the counter above says the same); an old one is quiet text and keeps its red corner dot.
     row.accText = j.state === 'failed' ? (ago ? `failed · ${ago}` : 'failed') : ago || j.state;
-    row.accTone = j.state === 'failed' ? 'red' : '';
+    row.accTone = j.state === 'failed' ? (age < FAILED_FRESH_SEC ? 'red' : 'muted') : '';
   }
   return row;
 }
@@ -200,13 +202,15 @@ export function fleetText({ running, failed, queued = 0, healthy, total }) {
 
 // The two lines at the top of the Overview pane, from buildList's counts: one bright fact ("4 jobs running on 2 machines.", or "All
 // quiet.") and the rest muted ("1 failed, Build Box is degraded."). `lo` is a list of pieces, the failed count is `bad` (red).
-export function fleetLede({ running, runningOn, queued, failed, trouble, total }) {
+export function fleetLede({ running, runningOn, queued, failed, trouble, total, healthy = total }) {
   const hi = running ? `${running} ${running === 1 ? 'job' : 'jobs'} running on ${runningOn} ${runningOn === 1 ? 'machine' : 'machines'}.` : queued ? `${queued} queued, none running.` : 'All quiet.';
   const parts = [];
   if (failed) parts.push({ text: `${failed} failed`, bad: true });
   if (trouble) parts.push({ text: `${trouble.name} is ${trouble.status}` });
   if (queued && running) parts.push({ text: `${queued} queued` });
-  if (!parts.length) parts.push({ text: running ? (total ? 'Every machine is healthy' : 'No machines') : queued ? 'Waiting for a free slot' : 'Nothing is running' });
+  // Quiet: the second line adds a fact the first does not have (how many machines are there and listening), never "nothing is running" again.
+  const quiet = !total ? 'No machines' : healthy < total ? `${healthy} of ${total} ${total === 1 ? 'machine answers' : 'machines answer'}` : `${total} ${total === 1 ? 'machine' : 'machines'} idle`;
+  if (!parts.length) parts.push({ text: running ? (total ? 'Every machine is healthy' : 'No machines') : queued ? 'Waiting for a free slot' : quiet });
   return { hi, lo: parts.flatMap((p, i) => [p, { text: i < parts.length - 1 ? ', ' : '.' }]) };
 }
 

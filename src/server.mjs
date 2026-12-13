@@ -1,4 +1,4 @@
-// The local web server: a static page and /api/state. Read-only (GET and HEAD only).
+// The local web server: a static page, /api/state and /api/history. Read-only (GET and HEAD only).
 
 import http from 'node:http';
 import { readFileSync } from 'node:fs';
@@ -94,7 +94,8 @@ export function withoutToken(url) {
 }
 
 // Returns an http.Server (not yet listening). getState() -> { config, projects, machines }, served at /api/state after generatedAt.
-export function createServer({ getState, token = null }) {
+// getHistory() -> { generatedAt, windowS, machines: { id: [[t, cpu, mem, gpu], …] } }, served at /api/history (the page asks once, at load).
+export function createServer({ getState, getHistory = () => ({ generatedAt: Date.now(), windowS: 300, machines: {} }), token = null }) {
   const files = Object.fromEntries(Object.entries(FILES).map(([url, [name, type]]) => [url, { body: readFileSync(path.join(PUBLIC_DIR, name)), type }]));
   return http.createServer((req, res) => {
     const send = (status, body, type = 'text/plain; charset=utf-8', extra = {}) => {
@@ -118,6 +119,7 @@ export function createServer({ getState, token = null }) {
     if (url.pathname === '/api/state') {
       return send(200, JSON.stringify({ generatedAt: Date.now(), ...getState() }), 'application/json; charset=utf-8');
     }
+    if (url.pathname === '/api/history') return send(200, JSON.stringify(getHistory()), 'application/json; charset=utf-8');
     const file = files[url.pathname];
     if (!file) return send(404, 'Not found');
     if (file.type.startsWith('text/html')) {

@@ -15,6 +15,7 @@ export function mount(root, host, combo = null) {
   let ctx = { animate: false, fx: null };
   let target = null; // the row the highlight goes to; placed once per frame, when the browser has laid the rows out
   let placing = 0;
+  let staggered = false;
 
   // One section: a group named by its header, holding the rows. A group is not a listbox child that a screen reader skips: the rows
   // stay options of the one listbox.
@@ -49,6 +50,11 @@ export function mount(root, host, combo = null) {
       ctx = c;
       syncList(rows, list.sections, (s) => s.id, createGroup, updateGroup, c.animate ? c.fx : null);
       const live = liveRows();
+      // The first rows of the first draw are marked once (data-bi): the stylesheet staggers their entrance while html[data-boot] is set.
+      if (!staggered && live.length) {
+        staggered = true;
+        live.slice(0, 8).forEach((el, i) => setData(el, 'bi', i));
+      }
       const cur = live.find((el) => el.dataset.key === current.key) || live.find((el) => el.parts.row.sel === current.sel) || null;
       for (const el of live) markRow(el, el === cur);
       setAttr(root, 'aria-activedescendant', cur ? cur.id : null);
