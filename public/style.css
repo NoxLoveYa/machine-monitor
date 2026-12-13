@@ -611,9 +611,9 @@ html[data-hidden] *, html[data-hidden] *::before, html[data-hidden] *::after { a
 .livenote { margin: 0 0 12px; font-size: var(--fs-2); line-height: var(--lh-2); }
 .jobs .jf { display: grid; gap: 10px; margin-top: 22px; }
 .seg { display: flex; flex-wrap: wrap; gap: 6px; }
-.sb { height: 30px; padding: 0 12px; border-radius: 99px; font: var(--w-med) var(--fs-1)/1 var(--font); color: var(--text-2); box-shadow: inset 0 0 0 1px rgb(255 255 255 / .14); white-space: nowrap; flex: none; }
-.sb:hover { color: var(--text); }
-.sb[aria-pressed="true"] { color: var(--text); font-weight: var(--w-bold); box-shadow: inset 0 0 0 1px rgb(255 255 255 / .6), inset 0 0 0 3px rgb(255 255 255 / .08); } /* the pressed one: a ring and bold words, no fill */
+.jchip { height: 30px; padding: 0 12px; border-radius: 99px; font: var(--w-med) var(--fs-1)/1 var(--font); color: var(--text-2); box-shadow: inset 0 0 0 1px rgb(255 255 255 / .14); white-space: nowrap; flex: none; }
+.jchip:hover { color: var(--text); }
+.jchip[aria-pressed="true"] { color: var(--text); font-weight: var(--w-bold); box-shadow: inset 0 0 0 1px rgb(255 255 255 / .6), inset 0 0 0 3px rgb(255 255 255 / .08); } /* the pressed one: a ring and bold words, no fill */
 .jsels { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(0, 1.4fr); gap: 10px; }
 .jfield { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .jl-label { font: var(--w-med) var(--fs-0)/var(--lh-1) var(--font); text-transform: uppercase; letter-spacing: var(--ls-label); color: var(--text-3); }
@@ -662,7 +662,7 @@ html[data-hidden] *, html[data-hidden] *::before, html[data-hidden] *::after { a
   .jobs .seg { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding: 2px; margin: -2px; } /* one row of chips that scrolls sideways */
 }
 @media (pointer: coarse) {
-  .sb, .jsel, .jq { min-height: 44px; }
+  .jchip, .jsel, .jq { min-height: 44px; }
   .placed .link, .jline .link, .why .link, .jempty-box .link { min-height: 44px; display: inline-flex; align-items: center; } /* a finger target of its own height */
 }
 
@@ -698,7 +698,7 @@ html[data-hidden] *, html[data-hidden] *::before, html[data-hidden] *::after { a
   .log .ts, .log .lv { color: GrayText; }
   .tile, .mcard, .jcard, .log, .code, .cmdline, .messages li, .banner { border: 1px solid CanvasText; }
   .jm, .jsel, .jq, .bd { border: 1px solid CanvasText; }
-  .jbar, .jbar > i, .jdot, .sb { forced-color-adjust: none; border: 1px solid CanvasText; }
-  .sb[aria-pressed="true"] { outline: 2px solid Highlight; }
+  .jbar, .jbar > i, .jdot, .jchip { forced-color-adjust: none; border: 1px solid CanvasText; }
+  .jchip[aria-pressed="true"] { outline: 2px solid Highlight; }
   .jrow { border-bottom: 1px solid GrayText; }
 }

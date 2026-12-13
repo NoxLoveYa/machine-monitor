@@ -29,7 +29,7 @@ function segmented(label, onPick) {
         options,
         (o) => o.value || '*',
         (o) => {
-          const b = h('button', { class: 'sb', type: 'button' });
+          const b = h('button', { class: 'jchip', type: 'button' });
           b.addEventListener('click', () => onPick(b.parts.value));
           b.parts = { value: o.value };
           return b;

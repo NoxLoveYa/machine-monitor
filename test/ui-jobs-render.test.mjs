@@ -96,7 +96,7 @@ async function boot({ hash = '', state = raw(), phone = false } = {}) {
     title: () => els.detail.querySelector('h2')?.textContent,
     pane,
     lists: () => pane().querySelectorAll('.jl'), // the queue, then the history
-    chips: (n = 0) => pane().querySelectorAll('.seg')[n].querySelectorAll('.sb'),
+    chips: (n = 0) => pane().querySelectorAll('.seg')[n].querySelectorAll('.jchip'),
     selects: () => pane().querySelectorAll('.jsel'),
     row: (sel) => els.list.querySelectorAll('.row').find((r) => r.parts.row.sel === sel),
     rows: (list) => list.querySelectorAll('.row'),
@@ -240,7 +240,7 @@ test('at 360 px: the same pane, the table\'s cells carry their labels so a row i
   assert.match(narrow, /attr\(data-label\)/, 'the labels come from the cells');
   assert.match(narrow, /\.jsplit \{ grid-template-columns: minmax\(0, 1fr\); \}/);
   assert.match(css, /@media \(max-width: 900px\) \{\s*\.jobs \.seg \{ flex-wrap: nowrap; overflow-x: auto;/, 'one row of chips that scrolls sideways');
-  assert.match(css, /@media \(pointer: coarse\) \{\s*\.sb, \.jsel, \.jq \{ min-height: 44px; \}/, 'a finger gets 44 px');
+  assert.match(css, /@media \(pointer: coarse\) \{\s*\.jchip, \.jsel, \.jq \{ min-height: 44px; \}/, 'a finger gets 44 px');
 });
 
 test('no job journal: no Job split row; the pane (reached by its address) says how to add the collector and shows no filters', async () => {

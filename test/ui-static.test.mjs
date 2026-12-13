@@ -631,3 +631,13 @@ test('style.css and the journal modules: no loop; the bars glide once and end at
   const bgs = [...journal.matchAll(/([^{}]+)\{([^{}]*\bbackground:[^{}]*)\}/g)].map((m) => m[1].replace(/\s+/g, ' ').trim());
   assert.deepEqual(bgs, ['.jsel, .jq', '.jsel option', '.jm, .jt .jrow:not(.jhead)', '.jbar', '.jbar > i', '.jdot'], 'every background of the journal block is one the contrast test above knows or a darkening');
 });
+
+test('style.css: `.sb` is the subtitle of a job card and only ever styled as `.jcard .sb`; the Jobs pane chips are `.jchip` (a bare `.sb` rule turned every card subtitle into a pill)', () => {
+  const css = read('style.css').replace(/\/\*[\s\S]*?\*\//g, '');
+  const selectors = css.split('{').map((chunk) => chunk.split('}').pop()).flatMap((list) => list.split(','));
+  const sb = selectors.map((s) => s.trim()).filter((s) => /\.sb(?![\w-])/.test(s));
+  assert.deepEqual(sb, ['.jcard .sb'], 'no selector but `.jcard .sb` names .sb');
+  assert.doesNotMatch(read('view-jobs.js'), /class: 'sb'/, 'the chips are not .sb');
+  assert.match(read('view-jobs.js'), /class: 'jchip'/);
+  assert.match(css, /(?:^|[\s,])\.jchip \{/, 'the chips are styled');
+});
