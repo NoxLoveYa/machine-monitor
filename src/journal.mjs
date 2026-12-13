@@ -254,40 +254,7 @@ export function joinJournal(states) {
   const served = new Map(order.map((w) => [w, serve(w.e, w.m, w.j, ctx)]));
   const entries = work.map((w) => served.get(w));
   entries.sort((a, b) => (b.times.requested ?? b.updated ?? 0) - (a.times.requested ?? a.updated ?? 0));
-  foldDecoys(byId, entries, ctx);
   return { entries, sources, patches };
-}
-
-// The path of the program a command line starts: `"C:\a b\x.exe" -n 3` and `/opt/x -n 3` give the part before the arguments.
-const programOf = (cmd) => (/^\s*"([^"]*)"/.exec(cmd) ?? /^\s*(\S*)/.exec(cmd))?.[1] ?? '';
-const TARGET_IMAGE = /[\\/]target[\\/]/i;
-
-// A decoy: a process row on a machine where the scheduler runs a job right now, that is no part of any job (no run id or journal id in
-// its command chain, not below a dispatcher) and is a bare program under a `target` folder (the default rule's "test binary") that no
-// project's worktree pattern names. A test of the scheduler's own runner starts such a process on purpose (a copy of a system program
-// named `target\leftover.exe` in a throw-away worktree) to check that the runner stops strays. The row is folded into the newest job that
-// runs on that machine, with that job's verdict, and leaves the lists: it is the job's surroundings, not a job of its own. With no
-// journaled job running on the machine (or the row linked, folded, or named by a worktree pattern) nothing changes, so a real stray
-// build or test binary still shows as its own row, and is still judged by the job policy.
-function foldDecoys(byId, entries, ctx) {
-  const running = new Map(); // machine id -> the newest live job (leaf) whose running attempt is on it
-  for (const e of entries) {
-    if (!liveEntry(e) || e.kind === 'group' || !e.ranOn || running.has(e.ranOn)) continue;
-    running.set(e.ranOn, e);
-  }
-  for (const [machine, e] of running) {
-    const m = byId.get(machine);
-    if (!m || !answers(m)) continue;
-    for (const job of m.view.jobs) {
-      const facts = chainOf.get(job);
-      const key = `${machine}/${job.id}`;
-      if (!facts || job.worktree || ctx.linked.has(key) || ctx.folded.has(key) || !TARGET_IMAGE.test(programOf(facts.texts[0] ?? ''))) continue;
-      ctx.folded.add(key);
-      const p = ctx.patch(machine, job.id);
-      p.foldedInto = e.key;
-      if (job.policy) p.policy = journalVerdict(e);
-    }
-  }
 }
 
 const entryKey = (origin, source, e) => `${origin.cfg.id}/${source.name}/${e.id}`;

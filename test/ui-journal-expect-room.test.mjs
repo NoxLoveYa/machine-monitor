@@ -1,9 +1,9 @@
 import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { cleanEntry } from '../src/journal.mjs';
-import { badgesOf, filterEntries, needWords, NO_FILTER, outcomeTone, outcomeWords, roomWords, shortOutcome, splitStats, timelineOf } from '../public/journal-model.js';
+import { badgesOf, filterEntries, isExpectedFail, isFailure, needWords, NO_FILTER, outcomeTone, outcomeWords, peakOverNeed, roomWords, shortOutcome, splitStats, timelineOf } from '../public/journal-model.js';
 import { buildList } from '../public/list-model.js';
-import { fleetOf, normalizeState } from '../public/model.js';
+import { fleetOf, groupJobs, normalizeState, runFailures } from '../public/model.js';
 import { installDom } from './support/fake-dom.mjs';
 
 // Fail-first runs (`expect: "fail"`) and the figures of need, room and peak: the entry cleaner, the lists and counts, the job's pane.
@@ -77,7 +77,44 @@ test('expected failure: not in Needs attention, not in the failed counters, in R
   assert.deepEqual(row.badges, [{ text: 'failed as expected', tone: '' }]);
   assert.equal(row.state, 'done');
   assert.notEqual(row.accTone, 'red');
-  assert.equal(row.accText.startsWith('failed · exit 101'), true, 'the exit code is still said');
+  assert.equal(row.accText.startsWith('failed as expected · exit 101'), true, 'the exit code is still said');
+  assert.equal(row.tone, outcomeTone(EXPECTED), 'the row reads in the tone the doc says: grey');
+  assert.equal(row.tone, 'gray');
+});
+
+// A gate that failed because its only failing job failed as expected is an expected failure too: no red anywhere.
+const GATE = entry('g1', { kind: 'group', class: 'gate', label: 'gate on builder', state: 'failed', outcome: 'failed', exit: 1, attempts: [], ranOn: null, placement: { kind: 'pinned', machine: 'builder', skipped: [] } });
+
+test('a gate with one expected-fail child is no failure: not in runFailures, not in the counts, not red', () => {
+  const child = entry('c1', { parent: 'g1', expect: 'fail' });
+  const state = stateOf([GATE, child]);
+  assert.deepEqual(runFailures(state, NOW, 3600), []);
+  const list = buildList(state, NOW);
+  assert.equal(list.counts.failed, 0);
+  assert.equal(list.sections.find((s) => s.id === 'attention'), undefined);
+  assert.equal(fleetOf(state, NOW).find((f) => f.id === 'builder').failed, 0);
+  assert.equal(groupJobs(state).reduce((n, g) => n + g.counts.failed, 0), 0, 'the project groups count no failed job');
+  const row = list.sections.find((s) => s.id === 'recent').rows.find((r) => r.sel === 'run:main/job-journal/g1');
+  assert.notEqual(row.accTone, 'red');
+  // with one child that failed for real beside it, the child is the failure and the gate is not listed again
+  const real = entry('c2', { parent: 'g1' });
+  assert.deepEqual(runFailures(stateOf([GATE, child, real]), NOW, 3600).map((r) => r.e.id), ['c2']);
+  // a child that could not start (exit 127) is a real failure
+  assert.deepEqual(runFailures(stateOf([GATE, entry('c3', { parent: 'g1', expect: 'fail', exit: 127 })]), NOW, 3600).map((r) => r.e.id), ['c3']);
+});
+
+test('a fail-first run that could not start (exit 126, 127) is a failure; one that failed with another exit is expected', () => {
+  for (const exit of [126, 127]) {
+    const e = entry('x', { expect: 'fail', exit });
+    assert.equal(isExpectedFail(e), false, `exit ${exit}`);
+    assert.equal(isFailure(e), true);
+    assert.equal(outcomeTone(e), 'red');
+    assert.deepEqual(badgesOf(e), []);
+    assert.equal(shortOutcome(e), `failed · exit ${exit}`);
+  }
+  for (const exit of [1, 101, 2]) assert.equal(isExpectedFail(entry('x', { expect: 'fail', exit })), true, `exit ${exit}`);
+  assert.equal(isExpectedFail(entry('x', { exit: 1 })), false, 'no expect: a plain failure');
+  assert.equal(buildList(stateOf([entry('x', { expect: 'fail', exit: 127 })]), NOW).counts.failed, 1);
 });
 
 test('an entry without the field behaves as before: a failure is red, in Needs attention and in the totals', () => {
@@ -112,7 +149,8 @@ test('fail-first run that passed: a warning in Needs attention for the last hour
 test('expected failure: words, tone, timeline and the failed filter', () => {
   assert.equal(outcomeWords(EXPECTED), 'Failed as expected · exit 101');
   assert.equal(outcomeTone(EXPECTED), 'gray');
-  assert.equal(shortOutcome(EXPECTED), 'failed · exit 101');
+  assert.equal(shortOutcome(EXPECTED), 'failed as expected · exit 101');
+  assert.equal(shortOutcome(entry('e2', { expect: 'fail', exit: undefined })), 'failed as expected');
   const steps = timelineOf(EXPECTED, (k) => k, NOW);
   assert.equal(steps.at(-1).tone, 'gray');
   assert.ok(steps.every((s) => s.tone !== 'red'), 'the failed attempt is not red either');
@@ -145,6 +183,11 @@ test('need, room and peak: the words, only for the figures the entry has', () =>
   assert.doesNotMatch(bare.text, /peak|threads/, 'no figure, nothing said');
   assert.equal(timeline(passed('a', { placement: { need }, attempts: [att({ peakMemMb: 9999 })] }))[0].text.includes('above'), true);
   assert.equal(timeline(passed('a', { attempts: [att({ peakMemMb: 9999 })] }))[0].text.includes('above'), false, 'no need recorded: nothing to compare with');
+  // the scheduler rounds a small need to 0 GB: that is no need, so no amber and no "above"
+  const [zero] = timeline(passed('a', { placement: { need: { memGb: 0, threads: 2 } }, attempts: [att({ peakMemMb: 500 })] }));
+  assert.match(zero.text, /· peak 500 MB$/);
+  assert.equal(zero.tone, '');
+  assert.equal(peakOverNeed(passed('a', { placement: { need: { memGb: 0 } } }), att({ peakMemMb: 500 })), false);
 });
 
 async function paneOf(e) {

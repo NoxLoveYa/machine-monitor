@@ -2,7 +2,7 @@
 // the time is always an argument, so every function here can be tested with invented data.
 
 import { agoShort, VERB } from './format.js';
-import { isExpectedFail, isFailure, isGroup, isInfra, isLiveEntry, parentKey } from './journal-model.js';
+import { hasFailed, isExpectedFail, isFailure, isGroup, isInfra, isLiveEntry, parentKey } from './journal-model.js';
 import { jobKey } from './url.js';
 
 const LIVE = new Set(['online', 'degraded']);
@@ -76,13 +76,27 @@ export const isMerged = (j) => Boolean(j.journalId || j.foldedInto);
 export const visibleJobs = (state, m) => m.jobs.filter((j) => !isMerged(j));
 
 // What an entry reads as in the job states of the page: running, queued (waiting), done, failed (infra and the time limit too), stopped.
-function jobStateOfEntry(e) {
+function jobStateOfEntry(e, wantedGate = false) {
   if (e.state === 'running') return 'running';
   if (e.state === 'queued' || e.state === 'waiting') return 'queued';
-  if (isExpectedFail(e)) return 'done'; // a fail-first run that failed did what it was for: not a failed job
+  if (isExpectedFail(e) || wantedGate) return 'done'; // a fail-first run that failed did what it was for: not a failed job
   if (isFailure(e) || e.outcome === 'infra') return 'failed';
   if (e.outcome === 'stopped' || e.state === 'stopped') return 'stopped';
   return e.state === 'failed' ? 'failed' : 'done';
+}
+
+// The keys of the gates (groups) that failed only because jobs of theirs failed as expected: they have a finished child that failed
+// and no child that failed for real (nor an infra one). Such a gate failed as expected too.
+function expectedGatesOf(entries) {
+  const kids = new Map(); // gate key -> { failed, wanted }
+  for (const e of entries) {
+    if (isGroup(e) || !e.parent || isLiveEntry(e) || !(hasFailed(e) || isInfra(e))) continue;
+    const k = kids.get(parentKey(e)) ?? { failed: 0, wanted: 0 };
+    k.failed++;
+    if (isExpectedFail(e)) k.wanted++;
+    kids.set(parentKey(e), k);
+  }
+  return new Set([...kids].filter(([, k]) => k.failed === k.wanted).map(([key]) => key));
 }
 
 // Every journal entry as { e, m, j }: the entry, the machine it ran on (else the one that dispatched it, else an empty placeholder with
@@ -94,6 +108,7 @@ export function runsOf(state) {
   if (out) return out;
   const byId = new Map(state.machines.map((m) => [m.id, m]));
   const none = { id: '', name: '', status: 'online', paused: false, jobs: [], updatedAt: state.generatedAt };
+  const wantedGates = expectedGatesOf(state.journal?.entries ?? []);
   out = (state.journal?.entries ?? []).map((e) => {
     const m = (e.ranOn && byId.get(e.ranOn)) || byId.get(e.originMachine) || none;
     const asOf = m.updatedAt || state.generatedAt;
@@ -104,7 +119,7 @@ export function runsOf(state) {
     const since = Number.isFinite(e.times.started) ? e.times.started : Number.isFinite(e.attempts[0]?.started) ? e.attempts[0].started : e.times.requested;
     const ended = Number.isFinite(e.times.ended) ? e.times.ended : e.updated;
     const live = isLiveEntry(e);
-    const j = { id: e.key, kind: e.kind, label: e.label, state: jobStateOfEntry(e), projectId: e.projectId, worktree: e.worktree, project: e.project, journal: true };
+    const j = { id: e.key, kind: e.kind, label: e.label, state: jobStateOfEntry(e, isGroup(e) && isFailure(e) && wantedGates.has(e.key)), projectId: e.projectId, worktree: e.worktree, project: e.project, journal: true };
     if (e.state === 'running' && Number.isFinite(since)) j.elapsedSec = Math.max(0, (asOf - since) / 1000);
     if (!live && Number.isFinite(ended)) {
       j.finishedAgoSec = Math.max(0, (asOf - ended) / 1000);
@@ -121,11 +136,12 @@ export function runsOf(state) {
 export const runsOn = (state, id) => runsOf(state).filter((r) => r.e.ranOn === id && !isGroup(r.e));
 
 // The failed runs younger than `limitSec`, newest first: [{ e, m, j, age }]. A gate (group) that failed because of a job of its own is
-// not listed again: the job is the failure. A gate whose failing job is gone from the window still is one.
+// not listed again: the job is the failure, or, when the job failed as expected, nothing is. A gate whose failing job is gone from the
+// window still is one.
 export function runFailures(state, now, limitSec) {
   const runs = runsOf(state);
   const bad = runs.filter((r) => !isLiveEntry(r.e) && (isFailure(r.e) || isInfra(r.e)));
-  const parents = new Set(bad.filter((r) => !isGroup(r.e) && r.e.parent).map((r) => parentKey(r.e)));
+  const parents = new Set(runs.filter((r) => !isLiveEntry(r.e) && !isGroup(r.e) && r.e.parent && (hasFailed(r.e) || isInfra(r.e))).map((r) => parentKey(r.e)));
   return bad
     .filter((r) => !isGroup(r.e) || !parents.has(r.e.key))
     .map((r) => ({ ...r, age: Math.max(0, (now - (Number.isFinite(r.e.times.ended) ? r.e.times.ended : r.e.updated ?? 0)) / 1000) }))

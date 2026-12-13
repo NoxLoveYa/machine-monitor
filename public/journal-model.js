@@ -16,7 +16,8 @@ export const isGroup = (e) => e.kind === 'group';
 // A "fail-first" run (`expect: "fail"`) is made on purpose against old code, to show that a new test catches a bug. Its failure is the
 // wanted result: it is no failure of the lists and the totals. The same run that passed means the test did not catch the bug.
 export const hasFailed = (e) => e.outcome === 'failed' || e.outcome === 'limit';
-export const isExpectedFail = (e) => e.expect === 'fail' && e.outcome === 'failed';
+// Exit 126 (found, not runnable) and 127 (not found) mean the run could not start: no test ran, so no bug was caught.
+export const isExpectedFail = (e) => e.expect === 'fail' && e.outcome === 'failed' && e.exit !== 126 && e.exit !== 127;
 export const isFailPassed = (e) => e.expect === 'fail' && e.outcome === 'ok';
 export const isFailure = (e) => hasFailed(e) && !isExpectedFail(e);
 export const isInfra = (e) => e.outcome === 'infra';
@@ -290,8 +291,9 @@ export function outcomeWords(e) {
   }
 }
 
-// The same for a row's right column, short: "done", "failed · exit 101", "infra", "time limit", "stopped".
+// The same for a row's right column, short: "done", "failed · exit 101", "failed as expected · exit 1", "infra", "time limit", "stopped".
 export function shortOutcome(e) {
+  if (isExpectedFail(e)) return Number.isInteger(e.exit) ? `failed as expected · exit ${e.exit}` : 'failed as expected';
   if (e.outcome === 'failed') return Number.isInteger(e.exit) ? `failed · exit ${e.exit}` : 'failed';
   if (e.outcome === 'limit') return 'time limit';
   if (e.outcome === 'ok') return 'done';
@@ -340,7 +342,8 @@ export function roomWords(e) {
 }
 
 // Did the attempt hold more memory than the job reserved? false when either figure is missing.
-export const peakOverNeed = (e, a) => figure(a.peakMemMb) !== undefined && figure(e.placement?.need?.memGb) !== undefined && a.peakMemMb / 1024 > e.placement.need.memGb;
+// A need of 0 GB is no need (the scheduler rounds small needs down to 0): nothing is "above" it.
+export const peakOverNeed = (e, a) => figure(a.peakMemMb) !== undefined && figure(e.placement?.need?.memGb) > 0 && a.peakMemMb / 1024 > e.placement.need.memGb;
 
 // " · 16 threads · peak 3.2 GB" for an attempt line ('' when it has neither figure); a peak above the need says so.
 const usageWords = (e, a) => {

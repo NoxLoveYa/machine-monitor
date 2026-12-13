@@ -13,7 +13,7 @@
 
 import { agoShort, coarse, jobDot, jobTone, kindTone, machineDot, OS_NAME, STATUS } from './format.js';
 import { kindIcon, machineIcon } from './icons.js';
-import { badgesOf, hasSource, isFailPassed, isFailure, isGroup, isInfra, isLiveEntry, longWait, machineOf, namer, outcomeTone, placementWords, shortOutcome, splitSentence, statsOf, waitSince, waitWords } from './journal-model.js';
+import { badgesOf, hasSource, isExpectedFail, isFailPassed, isFailure, isGroup, isInfra, isLiveEntry, longWait, machineOf, namer, outcomeTone, placementWords, shortOutcome, splitSentence, statsOf, waitSince, waitWords } from './journal-model.js';
 import { FAILED_FRESH_SEC, finishedAge, groupJobs, groupOfJob, groupSentence, isLive, jobSince, jobState, lastSeen, policyOf, POLICY_WARN, policyWords, progressOf, runFailures, runsOf, runsOn, sinceSec, visibleJobs } from './model.js';
 import { fuzzy } from './palette.js';
 import { jobKey } from './url.js';
@@ -140,7 +140,7 @@ export function runRow(section, state, r, now, text = '') {
     const word = shortOutcome(e);
     accText = e.outcome === 'failed' && Number.isInteger(e.exit) ? word : `${word}${agoShort(age) ? ` · ${agoShort(age)}` : ''}`;
     const fresh = age < FAILED_FRESH_SEC;
-    accTone = isFailure(e) ? (fresh ? 'red' : 'muted') : isInfra(e) || isFailPassed(e) ? (fresh ? 'orange' : 'muted') : '';
+    accTone = isFailure(e) && j.state === 'failed' ? (fresh ? 'red' : 'muted') : isInfra(e) || isFailPassed(e) ? (fresh ? 'orange' : 'muted') : '';
   }
   const gone = live && e.dispatcherGone;
   return {
@@ -150,7 +150,7 @@ export function runRow(section, state, r, now, text = '') {
     type: 'run',
     title: e.label,
     sub: text || parts.join(' · '),
-    tone: stale ? 'gray' : isInfra(e) || isFailPassed(e) ? outcomeTone(e) : base.tone,
+    tone: stale ? 'gray' : isInfra(e) || isFailPassed(e) || isExpectedFail(e) ? outcomeTone(e) : base.tone,
     icon: isGroup(e) ? 'check' : kindIcon(e.kind),
     st: stale ? 'stale' : gone || isInfra(e) || isFailPassed(e) ? 'warn' : base.st,
     accText,
