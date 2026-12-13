@@ -13,7 +13,12 @@ export const KEEP = 100;
 export const LIVE_STATES = new Set(['queued', 'waiting', 'running']);
 export const isLiveEntry = (e) => LIVE_STATES.has(e.state);
 export const isGroup = (e) => e.kind === 'group';
-export const isFailure = (e) => e.outcome === 'failed' || e.outcome === 'limit';
+// A "fail-first" run (`expect: "fail"`) is made on purpose against old code, to show that a new test catches a bug. Its failure is the
+// wanted result: it is no failure of the lists and the totals. The same run that passed means the test did not catch the bug.
+export const hasFailed = (e) => e.outcome === 'failed' || e.outcome === 'limit';
+export const isExpectedFail = (e) => e.expect === 'fail' && e.outcome === 'failed';
+export const isFailPassed = (e) => e.expect === 'fail' && e.outcome === 'ok';
+export const isFailure = (e) => hasFailed(e) && !isExpectedFail(e);
 export const isInfra = (e) => e.outcome === 'infra';
 export const hasSource = (state) => Boolean(state.journal && state.journal.sources.length);
 const num = (v) => (Number.isFinite(v) ? v : undefined);
@@ -191,7 +196,7 @@ export function filterEntries(entries, f, nameOf = (x) => x) {
     if (f.m && machineOf(e) !== f.m) return false;
     if (f.c && e.class !== f.c) return false;
     if (f.p && e.project !== f.p) return false;
-    if (f.o && !(f.o === 'failed' ? isFailure(e) : e.outcome === f.o)) return false;
+    if (f.o && !(f.o === 'failed' ? hasFailed(e) : e.outcome === f.o)) return false;
     if (!terms.length) return true;
     const hay = searchText(e, nameOf);
     return terms.every((t) => hay.includes(t));
@@ -269,9 +274,11 @@ export function outcomeWords(e) {
   if (e.state === 'queued') return 'Queued';
   switch (e.outcome) {
     case 'ok':
-      return 'Done';
-    case 'failed':
-      return Number.isInteger(e.exit) ? `Failed · exit ${e.exit}` : 'Failed';
+      return e.expect === 'fail' ? 'Fail-first run passed' : 'Done';
+    case 'failed': {
+      const word = e.expect === 'fail' ? 'Failed as expected' : 'Failed';
+      return Number.isInteger(e.exit) ? `${word} · exit ${e.exit}` : word;
+    }
     case 'limit':
       return 'Time limit reached';
     case 'infra':
@@ -291,12 +298,16 @@ export function shortOutcome(e) {
   return e.outcome || e.state;
 }
 
-// The tone a finished entry reads in: failure red, infra amber, done green, stopped grey.
-export const outcomeTone = (e) => (isFailure(e) ? 'red' : isInfra(e) ? 'orange' : e.outcome === 'ok' || e.state === 'done' ? 'green' : 'gray');
+// The tone a finished entry reads in: failure red, infra amber, done green, stopped grey. A fail-first run that failed is grey (it did
+// what it was meant to), one that passed amber (the test did not catch the bug).
+export const outcomeTone = (e) => (isFailure(e) ? 'red' : isInfra(e) || isFailPassed(e) ? 'orange' : isExpectedFail(e) ? 'gray' : e.outcome === 'ok' || e.state === 'done' ? 'green' : 'gray');
 
-// The word badges of a row: `fallback` and `-Local` (grey, the policy's words), `retried` (more than one attempt), `infra`.
+// The word badges of a row: `failed as expected` (grey) or `fail-first run passed` (amber), `fallback` and `-Local` (grey, the
+// policy's words), `retried` (more than one attempt), `infra`.
 export function badgesOf(e) {
   const out = [];
+  if (isExpectedFail(e)) out.push({ text: 'failed as expected', tone: '' });
+  if (isFailPassed(e)) out.push({ text: 'fail-first run passed', tone: 'orange' });
   if (e.placement?.kind === 'fallback') out.push({ text: 'fallback', tone: '' });
   if (e.placement?.kind === 'owner') out.push({ text: '-Local', tone: '' });
   if (e.attempts.length > 1) out.push({ text: 'retried', tone: '' });
@@ -304,7 +315,42 @@ export function badgesOf(e) {
   return out;
 }
 
-const attemptWords = (a, i, nameOf, now) => {
+// --- what a job needed, what the machine had, what the attempt used (all optional: a missing figure says nothing)
+
+const gbWords = (n) => `${Number(n.toFixed(1))} GB`;
+const mbWords = (mb) => (mb >= 1024 ? gbWords(mb / 1024) : `${Math.round(mb)} MB`);
+const threadsWords = (n) => `${n} ${n === 1 ? 'thread' : 'threads'}`;
+const figure = (v) => (num(v) !== undefined && v >= 0 ? v : undefined);
+
+// "needs 6 GB · 16 threads · exclusive" (what the scheduler reserved for the job), '' when it recorded nothing.
+export function needWords(e) {
+  const n = e.placement?.need;
+  if (!n) return '';
+  const parts = [figure(n.memGb) !== undefined ? gbWords(n.memGb) : '', figure(n.threads) !== undefined ? threadsWords(n.threads) : '', n.exclusive === true ? 'exclusive' : ''].filter(Boolean);
+  return parts.length ? `needs ${parts.join(' · ')}` : '';
+}
+
+// "room 14 GB · 20 threads · 1 of 4 jobs" (what the chosen machine had free when the job was admitted, before it), '' when unknown.
+export function roomWords(e) {
+  const r = e.placement?.room;
+  if (!r) return '';
+  const jobs = figure(r.jobs) !== undefined && figure(r.cap) !== undefined ? `${r.jobs} of ${r.cap} jobs` : '';
+  const parts = [figure(r.memGb) !== undefined ? gbWords(r.memGb) : '', figure(r.threads) !== undefined ? threadsWords(r.threads) : '', jobs].filter(Boolean);
+  return parts.length ? `room ${parts.join(' · ')}` : '';
+}
+
+// Did the attempt hold more memory than the job reserved? false when either figure is missing.
+export const peakOverNeed = (e, a) => figure(a.peakMemMb) !== undefined && figure(e.placement?.need?.memGb) !== undefined && a.peakMemMb / 1024 > e.placement.need.memGb;
+
+// " · 16 threads · peak 3.2 GB" for an attempt line ('' when it has neither figure); a peak above the need says so.
+const usageWords = (e, a) => {
+  const parts = [figure(a.threads) !== undefined ? threadsWords(a.threads) : '', figure(a.peakMemMb) !== undefined ? `peak ${mbWords(a.peakMemMb)}${peakOverNeed(e, a) ? ` (above its ${gbWords(e.placement.need.memGb)} need)` : ''}` : ''].filter(Boolean);
+  return parts.length ? ` · ${parts.join(' · ')}` : '';
+};
+
+const attemptWords = (a, i, nameOf, now, e) => `${attemptCore(a, i, nameOf, now)}${usageWords(e, a)}`;
+
+const attemptCore = (a, i, nameOf, now) => {
   const start = num(a.started);
   const end = num(a.ended);
   const took = start !== undefined ? duration(Math.max(0, ((end ?? now) - start) / 1000)) : '';
@@ -341,7 +387,11 @@ export function timelineOf(e, nameOf, now) {
     const reasons = waitWords(e, nameOf, now);
     if (waited >= 1 || reasons) steps.push({ at: requested, text: `Waited ${duration(Math.max(0, waited))}${reasons ? ` · ${reasons}` : ''}`, tone: '' });
   }
-  e.attempts.forEach((a, i) => steps.push({ at: num(a.started) ?? null, text: attemptWords(a, i, nameOf, now), tone: a.outcome === 'infra' ? 'orange' : a.outcome === 'failed' || a.outcome === 'limit' ? 'red' : '' }));
+  const wanted = isExpectedFail(e); // the failed attempt of a fail-first run is not red
+  e.attempts.forEach((a, i) => {
+    const tone = a.outcome === 'infra' ? 'orange' : (a.outcome === 'failed' && !wanted) || a.outcome === 'limit' ? 'red' : '';
+    steps.push({ at: num(a.started) ?? null, text: attemptWords(a, i, nameOf, now, e), tone: tone || (peakOverNeed(e, a) ? 'orange' : '') });
+  });
   const ended = num(e.times?.ended);
   if (!isLiveEntry(e)) {
     const total = requested !== undefined && ended !== undefined ? ` · ${duration(Math.max(0, (ended - requested) / 1000))} from request to end` : '';

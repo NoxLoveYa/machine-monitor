@@ -13,7 +13,7 @@
 
 import { agoShort, coarse, jobDot, jobTone, kindTone, machineDot, OS_NAME, STATUS } from './format.js';
 import { kindIcon, machineIcon } from './icons.js';
-import { badgesOf, hasSource, isGroup, isInfra, isLiveEntry, longWait, machineOf, namer, outcomeTone, placementWords, shortOutcome, splitSentence, statsOf, waitSince, waitWords } from './journal-model.js';
+import { badgesOf, hasSource, isFailPassed, isFailure, isGroup, isInfra, isLiveEntry, longWait, machineOf, namer, outcomeTone, placementWords, shortOutcome, splitSentence, statsOf, waitSince, waitWords } from './journal-model.js';
 import { FAILED_FRESH_SEC, finishedAge, groupJobs, groupOfJob, groupSentence, isLive, jobSince, jobState, lastSeen, policyOf, POLICY_WARN, policyWords, progressOf, runFailures, runsOf, runsOn, sinceSec, visibleJobs } from './model.js';
 import { fuzzy } from './palette.js';
 import { jobKey } from './url.js';
@@ -140,7 +140,7 @@ export function runRow(section, state, r, now, text = '') {
     const word = shortOutcome(e);
     accText = e.outcome === 'failed' && Number.isInteger(e.exit) ? word : `${word}${agoShort(age) ? ` · ${agoShort(age)}` : ''}`;
     const fresh = age < FAILED_FRESH_SEC;
-    accTone = e.outcome === 'failed' || e.outcome === 'limit' ? (fresh ? 'red' : 'muted') : isInfra(e) ? (fresh ? 'orange' : 'muted') : '';
+    accTone = isFailure(e) ? (fresh ? 'red' : 'muted') : isInfra(e) || isFailPassed(e) ? (fresh ? 'orange' : 'muted') : '';
   }
   const gone = live && e.dispatcherGone;
   return {
@@ -150,9 +150,9 @@ export function runRow(section, state, r, now, text = '') {
     type: 'run',
     title: e.label,
     sub: text || parts.join(' · '),
-    tone: stale ? 'gray' : isInfra(e) ? outcomeTone(e) : base.tone,
+    tone: stale ? 'gray' : isInfra(e) || isFailPassed(e) ? outcomeTone(e) : base.tone,
     icon: isGroup(e) ? 'check' : kindIcon(e.kind),
-    st: stale ? 'stale' : gone || isInfra(e) ? 'warn' : base.st,
+    st: stale ? 'stale' : gone || isInfra(e) || isFailPassed(e) ? 'warn' : base.st,
     accText,
     accTone,
     badges: badgesOf(e),
@@ -338,6 +338,14 @@ function freshFailures(state, now) {
     .sort((a, b) => a.age - b.age);
 }
 
+// The fail-first runs (`expect: "fail"`) of the last hour that passed: the new test did not catch the bug. Newest first.
+function failFirstPassed(state, now) {
+  const extra = sinceSec(state, now);
+  return runsOf(state)
+    .filter((r) => !isLiveEntry(r.e) && isFailPassed(r.e) && finishedAge(r.m, r.j, now, extra) < FAILED_FRESH_SEC)
+    .sort((a, b) => finishedAge(a.m, a.j, now, extra) - finishedAge(b.m, b.j, now, extra));
+}
+
 // What the journal adds to Needs attention besides failures: an entry whose dispatcher is gone, a wait of ten minutes or more while a
 // machine is unreachable, a journal that cannot be read. The wait row names it ("gate waiting 12m: Laptop unreachable since 14:02").
 function journalAttention(state, now) {
@@ -351,6 +359,7 @@ function journalAttention(state, now) {
     // the right column then says the machine is not answering: the reason this row is here goes in the second line
     rows.push(row.state === 'stale' ? { ...row, sub: ['dispatcher gone', row.sub].filter(Boolean).join(' · ') } : row);
   }
+  for (const r of failFirstPassed(state, now)) rows.push({ ...runRow('attention', state, r, now, 'fail-first run passed: the test did not catch the bug'), accTone: 'orange' });
   for (const r of heard) {
     const wait = longWait(r.e, nameOf, now);
     if (!wait) continue;
@@ -395,7 +404,7 @@ export function buildList(state, now, { query = '', filter = '' } = {}) {
   const troubled = troubledMachines(state);
   const listed = runningJobs(state); // everything running, queued or degraded (what the Running section lists)
   const running = listed.filter(isCounted); // what the counters and the Overview's cards count: a job once
-  const failedIds = new Set(freshFailed.map(itemKey));
+  const failedIds = new Set([...freshFailed.map(itemKey), ...failFirstPassed(state, now).map((r) => runSel(r.e))]);
   const finished = [
     ...state.machines.flatMap((m) => visibleJobs(state, m).map((j) => ({ m, j }))),
     ...runsOf(state).filter((r) => !isLiveEntry(r.e)).map((r) => asItem(r)),

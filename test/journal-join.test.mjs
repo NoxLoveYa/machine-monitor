@@ -35,7 +35,7 @@ const MAIN_ROWS = [
   [7001, 7000, 'cargo.exe', 44, 'cargo check'],
   [8000, 1, 'pwsh.exe', 30, 'pwsh -File C:\\x\\job.ps1 -Class portable cargo test'],
 ];
-const procsText = (rows, skewS = 0) => [`now=${ORIGIN_NOW - skewS * 1000}`, ...rows.map(([pid, ppid, name, elapsed, cmd]) => row(pid, ppid, name, '1.00', 1000, elapsed - skewS, `C:\\x\\${name}`, cmd))].join('\n');
+const procsText = (rows, skewS = 0) => [`now=${ORIGIN_NOW - skewS * 1000}`, ...rows.map(([pid, ppid, name, elapsed, cmd, exe = `C:\\x\\${name}`]) => row(pid, ppid, name, '1.00', 1000, elapsed - skewS, exe, cmd))].join('\n');
 const MAIN_PROCS = procsText(MAIN_ROWS);
 
 // builder: a runner started by a scheduled task (an -Interactive run), whose command line holds the run id.
@@ -60,6 +60,7 @@ const MATCH = '[\\\\/]app(?:-wt-(?<wt>[\\w-]+))?(?=[\\\\/\\s"]|$)';
 const RULES = [
   { name: '^cargo$', kind: 'build', label: 'cargo' },
   { name: '^pwsh$', cmd: '(?:gate|job)\\.ps1', kind: 'run', label: 'dispatcher' },
+  { path: '[\\\\/]target[\\\\/]', kind: 'test', label: '{exe}' }, // the default rule for a test binary
 ];
 
 function machines({ policy = { warnKinds: ['build', 'test'] } } = {}) {
@@ -236,6 +237,37 @@ test('link: a link string matches a whole word of the command line, not a part o
   assert.deepEqual(entry('20261213140800000-4242-bbb').links, [{ machine: 'builder', jobId: 'proc-21' }, { machine: 'builder', jobId: 'proc-23' }]);
   assert.equal(job('builder', 20).journalId, undefined);
   assert.equal(job('builder', 22).journalId, undefined);
+});
+
+// A decoy: a copy of a system program named target\leftover.exe, started on purpose by a test of the scheduler's runner in a throw-away
+// worktree. The default rule makes a "test binary" row of it. Its command line holds no run id and it has no cargo above it.
+const DECOY = [30, 1, 'leftover.exe', 20, '"C:\\scratch\\wt\\proj-1a2b3c\\target\\leftover.exe" -n 300 127.0.0.1', 'C:\\scratch\\wt\\proj-1a2b3c\\target\\leftover.exe'];
+
+test('decoy: a bare target image on a machine where a journaled job runs is that job\'s surroundings, not a job row', async () => {
+  const builder = procsText([[11, 1, 'powershell.exe', 90, `powershell -File C:\\run\\${RUN_ID}\\runner.ps1`], [12, 11, 'cargo.exe', 85, 'cargo test -p core'], DECOY]);
+  const { entry, job, state } = await polled({ builder });
+  assert.equal(job('builder', 30).foldedInto, `main/job-journal/${ID.job}`, 'folded into the newest job that runs on builder');
+  assert.equal(job('builder', 30).journalId, undefined, 'not its process: no live numbers of it on the entry');
+  assert.deepEqual(entry(ID.job).links, [{ machine: 'builder', jobId: 'proc-12' }], 'the real cargo row is still the job');
+  assert.deepEqual(entry(ID.job).folded, [{ machine: 'main', jobId: 'proc-4200' }], 'the entry\'s folded rows are its dispatcher\'s only');
+  assert.equal(job('builder', 12).foldedInto, undefined);
+  assert.ok(state.machines.find((m) => m.id === 'builder').jobs.some((j) => j.id === 'proc-30'), 'the row stays in the machine\'s own data');
+});
+
+test('decoy: no journaled job running on the machine, or a path a project\'s worktree pattern names: the row stays a row', async () => {
+  // nothing runs on builder (only a finished entry): a real stray test binary is a job row, as before
+  const quiet = await polled({ journal: listing([line(finished('20261213130000000-4242-fff'))]), builder: procsText([DECOY]) });
+  assert.equal(quiet.job('builder', 30).foldedInto, undefined);
+  assert.equal(quiet.job('builder', 30).journalId, undefined);
+  // main runs journaled jobs: a test binary of a worktree the project's pattern names (`app-wt-docs`) and a stray cargo stay rows
+  const named = ['C:\\work\\app-wt-docs\\target\\debug\\x.exe', 'C:\\work\\app\\target\\debug\\y.exe'];
+  const main = procsText([...MAIN_ROWS, [40, 1, 'x.exe', 20, `"${named[0]}"`, named[0]], [41, 1, 'y.exe', 20, `"${named[1]}"`, named[1]], [42, 1, 'leftover.exe', 20, DECOY[4], DECOY[5]]]);
+  const busy = await polled({ main });
+  assert.equal(busy.job('main', 40).worktree, 'docs');
+  assert.equal(busy.job('main', 40).foldedInto, undefined, 'a worktree pattern names it');
+  assert.equal(busy.job('main', 41).foldedInto, undefined);
+  assert.equal(busy.job('main', 5000).foldedInto, undefined, 'a stray cargo is not a bare target image');
+  assert.equal(busy.job('main', 42).foldedInto, `main/job-journal/${ID.fixed}`, 'the same decoy on main folds into the newest job running there');
 });
 
 test('the same entry id from two collector entries of one machine is two entries with two keys', async () => {

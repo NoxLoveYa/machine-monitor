@@ -2,7 +2,7 @@
 // the time is always an argument, so every function here can be tested with invented data.
 
 import { agoShort, VERB } from './format.js';
-import { isFailure, isGroup, isInfra, isLiveEntry, parentKey } from './journal-model.js';
+import { isExpectedFail, isFailure, isGroup, isInfra, isLiveEntry, parentKey } from './journal-model.js';
 import { jobKey } from './url.js';
 
 const LIVE = new Set(['online', 'degraded']);
@@ -79,6 +79,7 @@ export const visibleJobs = (state, m) => m.jobs.filter((j) => !isMerged(j));
 function jobStateOfEntry(e) {
   if (e.state === 'running') return 'running';
   if (e.state === 'queued' || e.state === 'waiting') return 'queued';
+  if (isExpectedFail(e)) return 'done'; // a fail-first run that failed did what it was for: not a failed job
   if (isFailure(e) || e.outcome === 'infra') return 'failed';
   if (e.outcome === 'stopped' || e.state === 'stopped') return 'stopped';
   return e.state === 'failed' ? 'failed' : 'done';

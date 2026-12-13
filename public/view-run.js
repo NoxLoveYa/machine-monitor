@@ -6,7 +6,7 @@ import { h, setData, setHidden, setText, syncList } from './dom.js';
 import { agoShort, bytes, clockShort, duration, formatCores, kindTone } from './format.js';
 import { block, banner, factRows, headIcon, setTile, syncItems, syncKv, syncLog, tile } from './detail-parts.js';
 import { kindIcon } from './icons.js';
-import { dispatcherWords, isGroup, isInfra, isLiveEntry, machineOf, outcomeTone, outcomeWords, parentKey, placementWords, skippedWords, timelineOf, waitWords } from './journal-model.js';
+import { dispatcherWords, isFailPassed, isGroup, isInfra, isLiveEntry, machineOf, needWords, outcomeTone, outcomeWords, parentKey, placementWords, roomWords, skippedWords, timelineOf, waitWords } from './journal-model.js';
 import { nameOfIn, runRow } from './list-model.js';
 import { createRow, updateRow } from './list-row.js';
 import { isLive, jobSince, lastSeen, progressOf, runsOf } from './model.js';
@@ -27,7 +27,7 @@ export function mountRun(host) {
   const dl = h('dl', { class: 'kv why' });
   const cells = {};
   const labels = {};
-  for (const name of ['Ran on', 'Placement', 'Dispatched from', 'Parent']) {
+  for (const name of ['Ran on', 'Placement', 'Dispatched from', 'Parent', 'Capacity']) {
     const dd = h('dd');
     cells[name] = dd;
     labels[name] = h('dt', { text: name, title: name });
@@ -92,6 +92,7 @@ export function mountRun(host) {
     if (live && e.dispatcherGone) note.set(`Dispatcher gone · the process on ${originName} that started this job${Number.isFinite(e.owner.pid) ? ` (pid ${e.owner.pid})` : ''} is not running. The job may still run${on ? ` on ${onName}` : ''}; the scheduler marks it stopped when nobody has updated it for 10 minutes.`, 'orange', 'warn');
     else if (live && target && !isLive(target)) note.set(`${onName} is not answering · showing the last known state; the job may have finished since.`, 'gray', 'warn');
     else if (live && origin && !isLive(origin)) note.set(`${originName} (the dispatcher) is not answering · ${lastSeen(origin, now)}. The state below is the last one it wrote.`, 'gray', 'warn');
+    else if (isFailPassed(e)) note.set('Fail-first run passed · this run was made against old code and was expected to fail, to show that the new test catches the bug. It did not.', 'orange', 'warn');
     else if (isInfra(e)) note.set(`The infrastructure ended this job${e.attempts.at(-1)?.reason ? `: ${e.attempts.at(-1).reason}` : ''}. Every capable machine dropped it, or a machine stayed unreachable.`, 'orange', 'warn');
     else note.set('', 'orange');
 
@@ -100,6 +101,10 @@ export function mountRun(host) {
     setText(cells['Ran on'], on ? `${onName}${preferred ? ` (preferred: ${nameOf(preferred)})` : ''}` : live ? `not yet · ${waitWords(e, nameOf, now) || 'waiting for a free slot'}` : 'no machine (nothing ran)');
     const skipped = skippedWords(e, nameOf);
     setText(cells.Placement, [placementWords(e), skipped ? `passed over: ${skipped}` : ''].filter(Boolean).join(' · ') || 'not recorded');
+    const capacity = [needWords(e), roomWords(e)].filter(Boolean).join(' · ');
+    setText(cells.Capacity, capacity);
+    setHidden(cells.Capacity, !capacity);
+    setHidden(labels.Capacity, !capacity);
     setText(cells['Dispatched from'], [originName, Number.isFinite(e.origin.pid) ? `pid ${e.origin.pid}` : '', e.adopted ? 'adopted by another process' : '', live ? dispatcherWords(e) : ''].filter(Boolean).join(' · '));
     const parent = e.parent ? state.journal.entries.find((x) => x.key === parentKey(e)) : null;
     parentRow = parent ? { sel: `run:${parent.key}`, key: '' } : null;

@@ -1,0 +1,184 @@
+import test, { afterEach } from 'node:test';
+import assert from 'node:assert/strict';
+import { cleanEntry } from '../src/journal.mjs';
+import { badgesOf, filterEntries, needWords, NO_FILTER, outcomeTone, outcomeWords, roomWords, shortOutcome, splitStats, timelineOf } from '../public/journal-model.js';
+import { buildList } from '../public/list-model.js';
+import { fleetOf, normalizeState } from '../public/model.js';
+import { installDom } from './support/fake-dom.mjs';
+
+// Fail-first runs (`expect: "fail"`) and the figures of need, room and peak: the entry cleaner, the lists and counts, the job's pane.
+// Small invented entries; the shared journal-100 fixture is not touched.
+
+const MIN = 60_000;
+const NOW = 1_800_000_000_000;
+let dom;
+afterEach(() => dom?.restore());
+
+const MACHINES = ['main', 'builder'].map((id) => ({ id, name: id[0].toUpperCase() + id.slice(1), os: 'linux', status: 'online', updatedAt: NOW - 1000, intervalMs: 3000, jobs: [], health: {} }));
+
+// An entry as /api/state serves it, finished 7 minutes ago on builder.
+function entry(id, over = {}) {
+  return {
+    schema: 'job-journal/1', id, key: `main/job-journal/${id}`, parent: null, kind: 'test', label: `cargo test ${id}`, class: 'win-run', project: 'app', worktree: 'docs',
+    origin: { machine: 'main', pid: 4242, pidStart: NOW - 90 * MIN }, owner: { pid: 4242, pidStart: NOW - 90 * MIN }, originMachine: 'main', originStatus: 'online',
+    state: 'failed', wait: null, placement: { kind: 'fastest', machine: 'builder', preferred: 'builder', reason: 'fastest free', skipped: [] },
+    times: { requested: NOW - 10 * MIN, started: NOW - 9 * MIN, ended: NOW - 7 * MIN },
+    attempts: [{ n: 1, machine: 'builder', started: NOW - 9 * MIN, ended: NOW - 7 * MIN, outcome: 'failed', exit: 101, link: [] }],
+    exit: 101, outcome: 'failed', updated: NOW - 7 * MIN, ranOn: 'builder', ranOnStatus: 'online', links: [], folded: [], dispatcherGone: false, ...over,
+  };
+}
+const passed = (id, over = {}) => entry(id, { state: 'done', outcome: 'ok', exit: 0, attempts: [{ n: 1, machine: 'builder', started: NOW - 9 * MIN, ended: NOW - 7 * MIN, outcome: 'ok', exit: 0, link: [] }], ...over });
+const stateOf = (entries) => normalizeState({ generatedAt: NOW, config: { version: 2 }, projects: [], machines: MACHINES, journal: { entries, sources: [{ machine: 'main', name: 'job-journal', ok: true, entries: entries.length, live: 0, skipped: {} }] } });
+
+const PLAIN = entry('plain');
+const EXPECTED = entry('expected', { expect: 'fail' });
+const SURPRISE = passed('surprise', { expect: 'fail' });
+const ALL = [PLAIN, EXPECTED, SURPRISE, passed('fine')];
+
+test('cleanEntry: expect is "fail" or nothing; need, room, threads and peakMemMb keep numbers and drop the rest', () => {
+  const base = { id: 'a', state: 'done', origin: { machine: 'main' } };
+  assert.equal(cleanEntry({ ...base, expect: 'fail' }).expect, 'fail');
+  for (const bad of ['pass', 'FAIL', true, 1, null, {}]) assert.equal(cleanEntry({ ...base, expect: bad }).expect, undefined, JSON.stringify(bad));
+  assert.equal(cleanEntry(base).expect, undefined);
+  assert.equal(cleanEntry(base).placement, null);
+
+  const e = cleanEntry({
+    ...base,
+    placement: { kind: 'fastest', machine: 'builder', need: { memGb: 6, threads: 16, exclusive: true, extra: 1 }, room: { memGb: 14, threads: 20, jobs: 1, cap: 4, memFreeGb: 15.5, junk: 'x' } },
+    attempts: [{ n: 1, machine: 'builder', outcome: 'ok', threads: 16, peakMemMb: 3277 }, { n: 2, threads: '16', peakMemMb: -5 }, { n: 3, threads: NaN, peakMemMb: null }],
+  });
+  assert.deepEqual(e.placement.need, { memGb: 6, threads: 16, exclusive: true });
+  assert.deepEqual(e.placement.room, { memGb: 14, threads: 20, jobs: 1, cap: 4, memFreeGb: 15.5 });
+  assert.deepEqual(e.attempts.map((a) => [a.threads, a.peakMemMb]), [[16, 3277], [undefined, undefined], [undefined, undefined]]);
+
+  // missing, empty or wrongly typed: nothing is made up
+  const none = cleanEntry({ ...base, placement: { kind: 'fastest', need: {}, room: [] } });
+  assert.equal(none.placement.need, undefined);
+  assert.equal(none.placement.room, undefined);
+  assert.deepEqual(cleanEntry({ ...base, placement: { need: { memGb: 'six', threads: 4, exclusive: 'yes' } } }).placement.need, { memGb: undefined, threads: 4, exclusive: undefined });
+});
+
+test('expected failure: not in Needs attention, not in the failed counters, in Recently finished, with a neutral badge', () => {
+  const state = stateOf(ALL);
+  const list = buildList(state, NOW);
+  const sel = (section) => list.sections.find((s) => s.id === section)?.rows.map((r) => r.sel) ?? [];
+  assert.deepEqual(sel('attention').sort(), ['run:main/job-journal/plain', 'run:main/job-journal/surprise'], 'the plain failure and the fail-first run that passed');
+  assert.deepEqual(sel('recent').sort(), ['run:main/job-journal/expected', 'run:main/job-journal/fine']);
+  assert.equal(list.counts.failed, 1, 'the glance chip and the Overview count the plain failure only');
+  assert.equal(list.sections.find((s) => s.id === 'fleet').rows[0].sub.includes('1 failed'), true);
+  assert.equal(fleetOf(state, NOW).find((f) => f.id === 'builder').failed, 1, 'the fleet tile');
+
+  const stats = splitStats(state.journal.entries);
+  assert.equal(stats.machines.builder.failures, 1, 'the Jobs pane\'s machine card');
+  assert.equal(stats.classes['win-run'].failures, 1, 'and the class table');
+  assert.equal(stats.machines.builder.jobs, 4, 'the expected failure is still a job that ran');
+
+  const row = list.sections.find((s) => s.id === 'recent').rows.find((r) => r.sel === 'run:main/job-journal/expected');
+  assert.deepEqual(row.badges, [{ text: 'failed as expected', tone: '' }]);
+  assert.equal(row.state, 'done');
+  assert.notEqual(row.accTone, 'red');
+  assert.equal(row.accText.startsWith('failed · exit 101'), true, 'the exit code is still said');
+});
+
+test('an entry without the field behaves as before: a failure is red, in Needs attention and in the totals', () => {
+  const state = stateOf([PLAIN]);
+  const list = buildList(state, NOW);
+  assert.deepEqual(list.sections.find((s) => s.id === 'attention').rows.map((r) => r.sel), ['run:main/job-journal/plain']);
+  assert.equal(list.counts.failed, 1);
+  assert.equal(outcomeTone(PLAIN), 'red');
+  assert.equal(outcomeWords(PLAIN), 'Failed · exit 101');
+  assert.deepEqual(badgesOf(PLAIN), []);
+  // a time limit with `expect` is still a failure: only a plain `failed` is the wanted result
+  assert.equal(outcomeTone(entry('slow', { expect: 'fail', outcome: 'limit' })), 'red');
+});
+
+test('fail-first run that passed: a warning in Needs attention for the last hour, amber, with its own words', () => {
+  const state = stateOf([SURPRISE]);
+  const list = buildList(state, NOW);
+  const row = list.sections.find((s) => s.id === 'attention').rows[0];
+  assert.equal(row.sel, 'run:main/job-journal/surprise');
+  assert.match(row.sub, /fail-first run passed/);
+  assert.equal(row.accTone, 'orange');
+  assert.deepEqual(row.badges, [{ text: 'fail-first run passed', tone: 'orange' }]);
+  assert.equal(list.counts.failed, 0, 'a warning is not a failure');
+  assert.equal(outcomeWords(SURPRISE), 'Fail-first run passed');
+  assert.equal(outcomeTone(SURPRISE), 'orange');
+  // old news after the hour: back in Recently finished, with its badge
+  const later = buildList(state, NOW + 3 * 3600_000);
+  assert.equal(later.sections.find((s) => s.id === 'attention'), undefined);
+  assert.equal(later.sections.find((s) => s.id === 'recent').rows[0].sel, 'run:main/job-journal/surprise');
+});
+
+test('expected failure: words, tone, timeline and the failed filter', () => {
+  assert.equal(outcomeWords(EXPECTED), 'Failed as expected · exit 101');
+  assert.equal(outcomeTone(EXPECTED), 'gray');
+  assert.equal(shortOutcome(EXPECTED), 'failed · exit 101');
+  const steps = timelineOf(EXPECTED, (k) => k, NOW);
+  assert.equal(steps.at(-1).tone, 'gray');
+  assert.ok(steps.every((s) => s.tone !== 'red'), 'the failed attempt is not red either');
+  assert.ok(timelineOf(PLAIN, (k) => k, NOW).some((s) => s.tone === 'red'));
+  const found = filterEntries(stateOf(ALL).journal.entries, { ...NO_FILTER, o: 'failed' }).map((e) => e.id);
+  assert.deepEqual(found.sort(), ['expected', 'plain'], 'the outcome filter still finds it: it did fail');
+});
+
+test('need, room and peak: the words, only for the figures the entry has', () => {
+  const need = { memGb: 6, threads: 16, exclusive: true };
+  assert.equal(needWords(entry('a', { placement: { need } })), 'needs 6 GB · 16 threads · exclusive');
+  assert.equal(needWords(entry('a', { placement: { need: { memGb: 2.25, threads: 1 } } })), 'needs 2.3 GB · 1 thread');
+  assert.equal(roomWords(entry('a', { placement: { room: { memGb: 14, threads: 20, jobs: 1, cap: 4 } } })), 'room 14 GB · 20 threads · 1 of 4 jobs');
+  assert.equal(roomWords(entry('a', { placement: { room: { memGb: 14 } } })), 'room 14 GB');
+  for (const placement of [null, {}, { need: {}, room: {} }, { need: { memGb: 'x' }, room: { memGb: -1 } }]) {
+    assert.equal(needWords(entry('a', { placement })), '');
+    assert.equal(roomWords(entry('a', { placement })), '');
+  }
+  const timeline = (e) => timelineOf(e, (k) => k, NOW).filter((s) => /Attempt/.test(s.text));
+  const att = (over) => ({ n: 1, machine: 'builder', started: NOW - 9 * MIN, ended: NOW - 7 * MIN, outcome: 'ok', exit: 0, link: [], ...over });
+  const [ok] = timeline(passed('a', { placement: { need }, attempts: [att({ threads: 16, peakMemMb: 3277 })] }));
+  assert.match(ok.text, /· 16 threads · peak 3\.2 GB$/);
+  assert.equal(ok.tone, '', 'peak under its need: no mark');
+  const [over] = timeline(passed('a', { placement: { need: { memGb: 2 } }, attempts: [att({ peakMemMb: 3277 })] }));
+  assert.match(over.text, /· peak 3\.2 GB \(above its 2 GB need\)$/);
+  assert.equal(over.tone, 'orange');
+  const [mb] = timeline(passed('a', { placement: { need }, attempts: [att({ peakMemMb: 512 })] }));
+  assert.match(mb.text, /· peak 512 MB$/);
+  const [bare] = timeline(passed('a', { attempts: [att({})] }));
+  assert.doesNotMatch(bare.text, /peak|threads/, 'no figure, nothing said');
+  assert.equal(timeline(passed('a', { placement: { need }, attempts: [att({ peakMemMb: 9999 })] }))[0].text.includes('above'), true);
+  assert.equal(timeline(passed('a', { attempts: [att({ peakMemMb: 9999 })] }))[0].text.includes('above'), false, 'no need recorded: nothing to compare with');
+});
+
+async function paneOf(e) {
+  dom = installDom();
+  const { mountRun } = await import('../public/view-run.js');
+  const view = mountRun({ select() {} });
+  view.update({ entry: e, link: undefined }, { now: NOW, state: stateOf([e]) });
+  const text = (cls) => view.el.querySelector(cls).textContent;
+  const rows = Object.fromEntries(view.el.querySelectorAll('dl.why dt').map((dt, i) => [dt.textContent, view.el.querySelectorAll('dl.why dd')[i]]));
+  return { view, text, rows };
+}
+
+test('the job pane: Capacity row and attempt lines show need, room, threads and peak; an entry without them shows none', async () => {
+  const full = passed('full', { placement: { kind: 'fastest', machine: 'builder', need: { memGb: 2, threads: 16 }, room: { memGb: 14 } }, attempts: [{ n: 1, machine: 'builder', started: NOW - 9 * MIN, ended: NOW - 7 * MIN, outcome: 'ok', exit: 0, link: [], threads: 16, peakMemMb: 3277 }] });
+  const { view, rows } = await paneOf(full);
+  assert.equal(rows.Capacity.textContent, 'needs 2 GB · 16 threads · room 14 GB');
+  assert.equal(rows.Capacity.hidden, false);
+  const steps = view.el.querySelectorAll('.steps .ev').map((s) => s.textContent);
+  assert.ok(steps.some((s) => s.includes('16 threads · peak 3.2 GB (above its 2 GB need)')), steps.join('\n'));
+  dom.restore();
+
+  const bare = await paneOf(passed('bare'));
+  assert.equal(bare.rows.Capacity.hidden, true, 'a missing field shows nothing');
+  assert.equal(bare.rows.Capacity.textContent, '');
+  assert.doesNotMatch(bare.view.el.textContent, /peak|needs|room/);
+});
+
+test('the job pane: a fail-first run that passed says so in an amber banner, one that failed as expected has a grey pill', async () => {
+  const warn = await paneOf(SURPRISE);
+  assert.equal(warn.text('.pill'), 'Fail-first run passed');
+  assert.equal(warn.view.el.querySelector('.pill').dataset.tone, 'orange');
+  assert.match(warn.view.el.textContent, /did not\./);
+  dom.restore();
+  const quiet = await paneOf(EXPECTED);
+  assert.equal(quiet.text('.pill'), 'Failed as expected · exit 101');
+  assert.equal(quiet.view.el.querySelector('.pill').dataset.tone, 'gray');
+});

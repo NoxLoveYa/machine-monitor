@@ -99,9 +99,12 @@ shows the entry as "dispatcher gone".
 | `wait` | `{ since, position, of, machines: [{ machine, why, downSince? }] }` or `null`. `why` is short text ("busy flag", "cpu 85 %", "slot taken", "unreachable"). |
 | `placement.kind` | `fastest` (best score among the free capable machines), `only` (the class has one machine that is not a fallback), `pinned` (the caller named the machines), `fallback` (a fallback machine took it after the others had been unreachable for a while), `owner` (the user asked for the dispatching machine: `-Local` in the example scheduler), `direct` (a client that does no placement) or `fixed` (work that only one machine can do). |
 | `placement.preferred` | The class's first-choice machine. |
+| `placement.need`, `placement.room` | Optional. `need`: what the job reserved, `{ memGb, threads, exclusive }`. `room`: what the chosen machine had free when the job was admitted, `{ memGb, threads, jobs, cap, memFreeGb }`. A figure that is missing or not a non-negative number is left out. The job's pane shows "needs 6 GB · 16 threads · exclusive" and "room 14 GB · 20 threads · 1 of 4 jobs". |
 | `placement.reason` | One readable line, such as `"builder unreachable since 14:02:11"`. `skipped` lists the machines passed over and why. |
 | `times` | `requested`, `started`, `ended` (epoch ms; `null` until it happens). |
 | `attempts[]` | One item per try: `n`, `machine`, `started`, `ended`, `outcome`, `exit`, `reason`, `runId`, `log`, `link`. `outcome` is `running`, `ok`, `failed`, `limit` (the time limit ran out), `infra` (the infrastructure ended it, so the job moves or retries) or `stopped`. `link` holds 0 to 4 strings of 6 to 120 characters. |
+| `attempts[].threads`, `attempts[].peakMemMb` | Optional. The threads the scheduler granted the attempt, and the most memory its command held, in MB. The attempt's line in the timeline says "16 threads · peak 3.2 GB"; a peak above `placement.need.memGb` is amber and says "(above its 2 GB need)". |
+| `expect` | Optional: `"fail"` on a **fail-first** run, made on purpose against old code to show that a new test catches a bug. Any other value is left out. See below. |
 | `exit`, `outcome` | Set when the job ends. `outcome` is `ok`, `failed`, `limit`, `infra` (every capable machine dropped it) or `stopped`. |
 | `adopted` | `true` on an entry another process adopted. |
 | `updated` | Epoch ms of the last write. |
@@ -111,6 +114,13 @@ not listed means the id of the same name, and a name that is no machine of the m
 
 Unknown fields are dropped, text is cut at the lengths above, control characters are removed and a value of the wrong type
 is left out. An entry without a valid `id`, `state` or `origin.machine` is skipped as bad.
+
+**Fail-first runs.** An entry with `expect: "fail"` and `outcome: "failed"` did what it was made for: it is no failure. It is
+not in Needs attention, not in the red "failed" counts (the header chip, the Overview, the fleet tiles, the Jobs pane's machine
+cards and class table) and its row and pane say "failed as expected" in grey. It still counts as a job that ran, shows in
+Recently finished and under the Jobs pane's `failed` outcome filter. The same entry that ended `ok` means the new test did not
+catch the bug: it is an amber warning, "fail-first run passed", in Needs attention for an hour. A time limit or an infra failure
+is still a failure, whatever `expect` says. Entries without the field are counted as before.
 
 ## Reading it
 
@@ -189,6 +199,14 @@ row owns it, whatever the order of the files; a row that is folded into a job is
 **Job policy.** A linked or folded row takes its [job policy](../README.md#job-policy) verdict from the entry: a placement of
 `fallback` or `owner` reads as a fallback with the entry's reason, and any other placement gives no verdict, because the
 scheduler placed the job on purpose. Rows that are not linked are judged as before.
+
+**Decoys.** A test of a scheduler's own runner may start a harmless process on purpose, to check that the runner stops strays: a
+copy of a system program named `target/leftover.exe` in a throw-away worktree. The default process rule makes a "test binary" row of
+any such image. While a journaled job runs on a machine, a process row of that machine is folded into the newest running job there
+(`foldedInto`, with the job's verdict, and not listed in the entry's `folded`) when all of these hold: it is no part of a job (not
+linked, not folded, no run id or journal id in its command chain), the program its command line starts lies under a `target` folder,
+and no project's worktree pattern names it. It leaves the lists and stays in the machine's own data. With no journaled job running
+on that machine, nothing is folded, so a real stray test binary is still a row and still judged by the job policy.
 
 ## Projects
 
