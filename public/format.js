@@ -75,6 +75,12 @@ export const pctTone = (p) => (p >= 90 ? 'red' : p >= 70 ? 'orange' : 'blue');
 // A meter ratio for the --p custom property: 0..1 with three decimals ("0.275").
 export const ratioOf = (pct) => String(Math.round(Math.max(0, Math.min(100, Number.isFinite(pct) ? pct : 0)) * 10) / 1000);
 
+// The words of the page, one per concept (docs/ux-redesign/layout.md, "One name, one place"). A job the scheduler holds back is
+// "waiting": the word "queued" is the data's, never the page's. A machine that does not answer is "not answering".
+const STATE_WORDS = { queued: 'waiting', waiting: 'waiting' };
+export const stateWord = (state) => STATE_WORDS[state] ?? String(state);
+export const notAnswering = (name, seen = '') => `${name} not answering${seen ? ` · ${seen}` : ''}`;
+
 // Machine status: [tone, word]; the OS word.
 export const STATUS = { online: ['green', 'Online'], degraded: ['orange', 'Degraded'], offline: ['gray', 'Offline'], paused: ['gray', 'Paused'], connecting: ['blue', 'Connecting'] };
 export const OS_NAME = { windows: 'Windows', macos: 'macOS', linux: 'Linux' };

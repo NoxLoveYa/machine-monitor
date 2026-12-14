@@ -51,9 +51,9 @@ test('a live entry whose dispatcher is gone is in neither Running nor Waiting no
   assert.deepEqual(sels(list, 'waiting'), [], 'no waiting job: the four that wait lost their dispatcher');
   assert.equal(list.sections.some((s) => s.id === 'waiting'), false);
   assert.equal(list.counts.running, 2, 'the counter says 2');
-  assert.equal(list.counts.queued, 0);
+  assert.equal(list.counts.waiting, 0);
   assert.equal(list.running.length, 2);
-  assert.match(list.rows.find((r) => r.type === 'overview').sub, /^2 running ·/);
+  assert.match(list.rows.find((r) => r.type === 'overview').sub, /^2 running$/);
   const gone = list.sections.find((s) => s.id === 'gone');
   assert.equal(gone.title, 'Dispatcher gone (will be closed)');
   assert.equal(gone.rows.length, 8);
@@ -80,14 +80,15 @@ test('a live entry whose dispatcher is gone is in neither Running nor Waiting no
 
 test('the project row of entries whose dispatcher is gone says "dispatcher gone", not "not answering" or "not seen"; its pane counts them apart', () => {
   const state = stateOf(goneFixture().filter((e) => e.dispatcherGone));
-  const row = buildList(state, NOW).sections.find((s) => s.id === 'projects').rows[0];
+  const branches = (st) => new Set(groupJobs(st).map((g) => (g.type === 'project' ? `${g.projectId}/${g.worktree}` : `${g.name}/`))); // Branches lists a branch with an open alert
+  const row = buildList(state, NOW, { alertBranches: branches(state) }).sections.find((s) => s.id === 'projects').rows[0];
   assert.equal(row.sub, 'dispatcher gone');
   assert.equal(row.accText, '8 gone');
   const group = groupJobs(state)[0];
   assert.deepEqual([group.counts.gone, group.counts.stale, group.counts.running, group.counts.queued], [8, 0, 0, 0]);
   // a machine that does not answer keeps its own words, next to the gone ones
   const mixed = stateOf([...goneFixture().filter((e) => e.dispatcherGone), entry('far', { ranOn: 'mini', attempts: [{ n: 1, machine: 'mini', started: NOW - 5 * MIN, outcome: 'running', link: [] }] })], MACHINES().map((m) => (m.id === 'mini' ? { ...m, status: 'offline', updatedAt: NOW - 5 * MIN } : m)));
-  const both = buildList(mixed, NOW).sections.find((s) => s.id === 'projects').rows[0];
+  const both = buildList(mixed, NOW, { alertBranches: branches(mixed) }).sections.find((s) => s.id === 'projects').rows[0];
   assert.equal(both.sub, 'not answering: Mini · dispatcher gone');
   assert.equal(both.accText, '1 not seen');
 });
@@ -129,7 +130,7 @@ test('19: the Running section has as many rows as the Running counter and Waitin
   for (const [name, state] of [['annotated', annotated()], ['journal-100', stateOf(raw.map(served))], ['gone', stateOf(goneFixture())]]) {
     const list = buildList(state, NOW);
     assert.equal(sels(list, 'running').length, list.counts.running, `${name}: running rows`);
-    assert.equal(sels(list, 'waiting').length, list.counts.queued, `${name}: waiting rows`);
+    assert.equal(sels(list, 'waiting').length, list.counts.waiting, `${name}: waiting rows`);
   }
   const list = buildList(annotated(), NOW);
   assert.deepEqual(sels(list, 'uncounted').sort(), ['job:builder/tree', 'run:main/job-journal/gate1'], 'the annotated row and the gate are listed, not counted');

@@ -5,7 +5,7 @@
 // big number starts afresh.
 
 import { h, setData, setText, setVar, setHidden, syncList } from './dom.js';
-import { agoShort, bytes, clockShort, duration, formatCores, formatStat, jobDot, jobTone, kindTone, OS_NAME, ratioOf, VERB } from './format.js';
+import { agoShort, bytes, clockShort, duration, formatCores, formatStat, jobDot, jobTone, kindTone, notAnswering, OS_NAME, ratioOf, stateWord as wordOf, VERB } from './format.js';
 import { block, banner, factRows, headIcon, setTile, syncHistory, syncKv, syncLog, syncSections, tile } from './detail-parts.js';
 import { icon, kindIcon } from './icons.js';
 import { jobTitle } from './label.js';
@@ -17,7 +17,7 @@ const NUMBERS = /(~?\d[\d.,]*(?:\s+of\s+~?\d[\d.,]*)?)/; // one group: split() k
 const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 
 // A running job's state word: what it is doing for a kind the page knows ("Building"), else "Running".
-const stateWord = (j) => (j.state === 'running' ? (VERB[j.kind] ? cap(VERB[j.kind].verb) : 'Running') : cap(j.state));
+const stateWord = (j) => (j.state === 'running' ? (VERB[j.kind] ? cap(VERB[j.kind].verb) : 'Running') : cap(wordOf(j.state))); // "queued" is the data's word: the page says "Waiting"
 
 // Splits "2.6 GB" into ["2.6", "GB"].
 const sizeParts = (n) => {
@@ -39,7 +39,7 @@ export function mountJob(host) {
   let placedRow = null;
   placedLink.addEventListener('click', (e) => placedRow && host && host.select(placedRow, e));
   const bigText = h('span', { class: 'big' });
-  const big = ticker(bigText);
+  const big = ticker(bigText, { roll: false }); // only the four counters of the page roll
   const phase = h('div', { class: 'phase' }); // a running job with no total: what it is doing, in the place of the percentage
   const l1 = h('div', { class: 'l1' });
   const l2 = h('div', { class: 'l2' });
@@ -143,9 +143,8 @@ export function mountJob(host) {
       );
     }
     setData(pill, 'tone', tone);
-    setText(pill, stale ? `Unknown · ${name} ${status}` : stateWord(j));
-    const away = m.status === 'offline' && !m.paused && m.updatedAt ? ` for ${agoShort(Math.max(0, (now - m.updatedAt) / 1000)).replace(' ago', '')}` : '';
-    if (stale) failed.set(`${name} ${status}${away} · showing the last values; the job may have finished since.`, 'gray', 'warn');
+    setText(pill, stale ? `Unknown · ${m.paused ? `${name} paused` : notAnswering(name)}` : stateWord(j));
+    if (stale) failed.set(`${m.paused ? `${name} paused${m.updatedAt ? ` · ${lastSeen(m, now)}` : ''}` : notAnswering(name, m.updatedAt ? lastSeen(m, now) : '')} · the job may have finished since.`, 'gray', 'warn');
     else if (policyOf(m, j)) failed.set(policyWords(j, true), policyOf(m, j) === 'warn' ? 'orange' : 'gray', 'warn');
     else failed.set(j.state === 'failed' ? `Failed ${ago}${took !== null ? ` after ${duration(took)}` : ''}${j.detail ? ` · ${j.detail}` : ''}` : '', 'red', 'x');
 
@@ -191,25 +190,31 @@ export function mountJob(host) {
     setData(bar, 'running', j.state === 'running' && !stale ? '' : null);
     setData(bar, 'estimate', p.estimate && run ? '' : null);
 
-    // A finished job has no CPU or memory of its own to show: the two tiles that still say something (how long, how loaded the machine
-    // is) fill the row, and the log is the last lines it wrote.
-    setData(tilesEl, 'two', finished ? '' : null);
-    setHidden(tiles[1].el, finished);
-    setHidden(tiles[2].el, finished);
+    // A tile with no value is not drawn (no "—", no "no data"): a finished job has no CPU or memory of its own, so the tiles that still say
+    // something (how long, how loaded the machine is) fill the row, and the log is the last lines it wrote.
     setText(log.heading, finished ? 'Last lines' : 'Log');
     const [elapsedTile, cpuTile, memTile, loadTile] = tiles;
     const shownElapsed = run ? elapsed : took;
-    setTile(elapsedTile, shownElapsed === null || shownElapsed === undefined ? '—' : duration(shownElapsed), '', run && elapsed !== null && m.updatedAt ? `since ${clockShort(m.updatedAt - j.elapsedSec * 1000)}` : finished ? 'total run time' : 'not started');
+    const hasElapsed = shownElapsed !== null && shownElapsed !== undefined;
+    setTile(elapsedTile, hasElapsed ? duration(shownElapsed) : '—', '', run && elapsed !== null && m.updatedAt ? `since ${clockShort(m.updatedAt - j.elapsedSec * 1000)}` : finished ? 'total run time' : '');
+    // A fact that contradicts another one is not shown: 0.0 cores for a job whose log grew in the last poll
+    const wrote = j.quietSec !== undefined && j.quietSec < Math.max(5, (Number.isFinite(m.intervalMs) ? m.intervalMs : 0) / 1000);
+    const hasCpu = run && j.cpu !== undefined && !(wrote && formatCores(j.cpu).short.startsWith('0.0 '));
     const cores = m.health?.cpu?.cores;
-    const noValue = run ? 'no data' : 'not running'; // a running job whose collector gives no number is not "not running"
-    setTile(cpuTile, run && j.cpu !== undefined ? formatCores(j.cpu).short.split(' ')[0] : '—', run && j.cpu !== undefined ? 'cores' : '', run && j.cpu !== undefined ? (cores ? `of ${cores} cores` : `on ${name}`) : noValue);
-    const [memValue, memUnit] = run && j.rssBytes ? sizeParts(j.rssBytes) : ['—', ''];
-    setTile(memTile, memValue, memUnit, run && j.rssBytes ? (j.children ? `${j.children} child ${j.children === 1 ? 'process' : 'processes'}` : 'resident') : noValue);
+    setTile(cpuTile, hasCpu ? formatCores(j.cpu).short.split(' ')[0] : '—', hasCpu ? 'cores' : '', hasCpu ? (cores ? `of ${cores} cores` : `on ${name}`) : '');
+    const hasMem = run && Boolean(j.rssBytes);
+    const [memValue, memUnit] = hasMem ? sizeParts(j.rssBytes) : ['—', ''];
+    setTile(memTile, memValue, memUnit, hasMem ? (j.children ? `${j.children} child ${j.children === 1 ? 'process' : 'processes'}` : 'resident') : '');
     const cpu = m.health?.cpu?.pct;
+    const hasLoad = live && Number.isFinite(cpu);
     const memPct = m.health?.mem?.total ? Math.round((m.health.mem.used / m.health.mem.total) * 100) : null;
     // The machine's own name is in the crumb: the tile says "Machine" and one short line (the subtitles of a row of tiles end together)
-    setTile(loadTile, live && Number.isFinite(cpu) ? `${Math.round(cpu)}%` : '—', '', live ? (memPct === null ? 'CPU load' : `mem ${memPct}%`) : status);
+    setTile(loadTile, hasLoad ? `${Math.round(cpu)}%` : '—', '', hasLoad ? (memPct === null ? 'CPU load' : `mem ${memPct}%`) : status);
     setText(loadTile.name, 'Machine');
+    const drawn = [hasElapsed, hasCpu, hasMem, hasLoad];
+    tiles.forEach((t, i) => setHidden(t.el, !drawn[i]));
+    setData(tilesEl, 'n', drawn.filter(Boolean).length);
+    setHidden(tilesEl, !drawn.some(Boolean));
 
     setHidden(log.el, !(j.log && j.log.length));
     syncLog(logBody, j.log || []);
@@ -217,7 +222,8 @@ export function mountJob(host) {
     // The facts are what the header does not already say (project and machine are in the crumb, the kind in the icon, the state in the
     // pill), and a fact with no value is not listed.
     const rows = [];
-    if (j.quietSec > 120 && run) rows.push(['Log quiet for', duration(j.quietSec + since)]);
+    // never longer than the job has run: that would say the log was quiet before the job began
+    if (j.quietSec > 120 && run && (elapsed === null || j.quietSec + since <= elapsed)) rows.push(['Log quiet for', duration(j.quietSec + since)]);
     const codeRows = [];
     for (const s of j.stats || []) {
       if (s.kind === 'code') codeRows.push({ label: s.label, text: String(s.value ?? '') });

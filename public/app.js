@@ -205,6 +205,12 @@ function start() {
 
   const host = {
     markRead,
+    // an alert of the Overview's "Needs you": opening it reads it, as in the panel
+    openAlert(alert) {
+      readQuietly([alert]);
+      select(alert.target);
+    },
+    openAlerts: () => openAlerts(),
     // a collapsible section of the list (Dispatcher gone) opens and closes; it stays as the user left it
     toggleSection(id) {
       app.open = app.open.includes(id) ? app.open.filter((x) => x !== id) : [...app.open, id];
@@ -299,7 +305,9 @@ function start() {
     // While the server does not answer nothing may look alive: no entrance, no glow, no sweep.
     const animate = app.drawn && !app.returning && !silent && !reduced() && !app.stale;
     const fx = animate ? rowFxFor(started, (el) => (el.parts && el.parts.row ? el.parts.row.sel.slice(4) : '')) : null;
-    let built = buildList(state, now, { query: app.query, filter: app.filter, open: app.open });
+    refreshAlerts(state, now); // before the list: a branch with an open alert is listed though nothing runs in it
+    const alertBranches = new Set(alerts.map((a) => a.group));
+    let built = buildList(state, now, { query: app.query, filter: app.filter, open: app.open, alertBranches });
     // A link that selects a row of a collapsed section (an alert's "Open") opens that section, once: the open list is the user's from then
     // on, so Hide closes it and it stays closed while the selection stays.
     if (app.sel !== app.revealed) {
@@ -307,12 +315,11 @@ function start() {
       const hidden = built.sections.find((s) => s.collapsed && s.rows.some((r) => r.sel === app.sel));
       if (hidden) {
         app.open = [...app.open, hidden.id];
-        built = buildList(state, now, { query: app.query, filter: app.filter, open: app.open });
+        built = buildList(state, now, { query: app.query, filter: app.filter, open: app.open, alertBranches });
       }
     }
     const before = lastList;
     lastList = built;
-    refreshAlerts(state, now);
 
     // The selection: from the address on the first draw, else the first row; a selection hidden by a search moves to the first row of
     // what is listed; one that is gone (a finished job that left the list, a removed machine) moves to the row that now has its place
@@ -338,8 +345,8 @@ function start() {
       if (gone) writeAddress({ sel: app.sel, view: '', m: '' });
     }
     app.rowKey = list.update(built, { key: app.rowKey, sel: app.sel }, { animate, fx, emptyText: app.query ? `Nothing matches “${app.query}”` : app.filter ? 'Nothing in this section' : state.machines.length === 0 ? 'No machines yet' : '' });
-    glance.update({ ...built.counts, alerts: bellOf(alerts, readOf) });
-    detail.update(resolved, app.sel, { now, state, counts: built.counts, running: built.running, history: past, jobsFilter: app.jobsFilter, rowIndex: built.rows.findIndex((r) => r.key === app.rowKey), alerts: pairs() }, state.machines.length === 0 ? 'machines' : 'selection');
+    glance.update({ ...built.counts, alerts: { ...bellOf(alerts, readOf), errors: unreadOf(alerts, readOf).filter((a) => a.sev === 'critical' || a.sev === 'error').length } });
+    detail.update(resolved, app.sel, { now, state, counts: built.counts, running: built.running, jobs: built.jobs, history: past, jobsFilter: app.jobsFilter, rowIndex: built.rows.findIndex((r) => r.key === app.rowKey), alerts: pairs() }, state.machines.length === 0 ? 'machines' : 'selection');
     if (notify) {
       notify.update({ alerts, isRead: readOf, history: store.history() });
       if (app.pendingAlerts !== null) {
@@ -350,14 +357,10 @@ function start() {
     }
     banner.update(state);
     setAttr($('openBtn'), 'aria-disabled', resolved ? null : 'true');
-    const fleet = `${state.machines.length} ${state.machines.length === 1 ? 'machine' : 'machines'} · ${built.counts.running} ${built.counts.running === 1 ? 'job' : 'jobs'} running`;
-    // The footer does not tick while the server answers (nothing happens, nothing moves); when it stops answering it says how old the
-    // data is, in amber (CSS, html[data-stale]), and that does not count on either: `now` stops with the data.
-    setText($('fstat'), app.stale ? `${fleet} · updated ${Math.max(0, Math.round((now - state.generatedAt) / 1000))}s ago` : fleet);
-    if ($('estat')) setText($('estat'), fleet); // the badge above the window (tall screens): the same facts, none of the ticking
-    setData(root, 'mood', mood(state, app.feed.wentOffline, now));
+    // The page has no mood: nothing in the window changes colour with the fleet. Only the beams keep it (owner, 2026-12-14: they stay as
+    // they are today), as a number for the shader.
     if (gfx) {
-      gfx.set('mood', MOOD[root.dataset.mood] ?? 0);
+      gfx.set('mood', MOOD[mood(state, app.feed.wentOffline, now)] ?? 0);
       // Reconnecting: the beams calm down, as for an idle fleet; nothing is known to be running.
       gfx.set('energy', app.stale ? 0 : Math.min(1, built.counts.running / 5));
     }

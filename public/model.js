@@ -367,7 +367,7 @@ export function groupSentence(group, now) {
     const v = VERB[r.job.kind];
     clause(v ? v.verb : `running ${r.job.kind || 'job'}`, v ? v.tone : 'gray', r);
   }
-  for (const r of live.filter((x) => x.job.state === 'queued')) clause('queued', 'gray', r);
+  for (const r of live.filter((x) => x.job.state === 'queued')) clause('waiting', 'gray', r);
   for (const r of live.filter((x) => x.job.state === 'degraded')) clause('degraded', 'orange', r);
   for (const r of group.rows.filter((x) => x.job.state === 'failed')) {
     const agoSec = finishedAge(r, r.job, now, extra);

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { agoShort } from '../public/format.js';
 import { finishedAge, fleetOf, groupJobs, isStale, jobSince, jobState, lastSeen, mood, normalizeState, progressOf } from '../public/model.js';
-import { buildList, fleetLede, fleetText, groupFailures, groupJobRows, groupSel, machineJobRows, overviewJobRows, resolveSelection, stepRow, VIEW_SECTION } from '../public/list-model.js';
+import { buildList, fleetText, groupFailures, groupJobRows, groupSel, machineJobRows, overviewJobRows, resolveSelection, stepRow, VIEW_SECTION } from '../public/list-model.js';
 import { hashWith, readHash, selFromHash } from '../public/url.js';
 
 const T = 1_700_000_000_000;
@@ -32,7 +32,7 @@ const MIXED = () =>
 
 test('buildList: the sections hold what the brief says, in order', () => {
   const list = buildList(MIXED(), T);
-  assert.deepEqual(list.sections.map((s) => s.id), ['fleet', 'running', 'waiting', 'machines', 'projects', 'recent'], 'no section for what needs a look: those are alerts, behind the bell; running and waiting are two sections');
+  assert.deepEqual(list.sections.map((s) => s.id), ['fleet', 'machines', 'running', 'waiting', 'projects', 'recent'], 'no section for what needs a look: those are alerts, behind the bell; running and waiting are two sections; Machines come before them');
   assert.deepEqual(sels(list, 'fleet'), ['overview'], 'one Overview row, first: the default selection');
   assert.deepEqual(sels(list, 'running'), ['job:a/run1', 'job:a/run2'], 'a machine that does not answer shows no running jobs');
   assert.deepEqual(sels(list, 'waiting'), ['job:a/wait']);
@@ -45,7 +45,8 @@ test('buildList: the sections hold what the brief says, in order', () => {
 
 test('buildList: project groups (worktrees), idle projects, and the rows say what they show', () => {
   const list = buildList(MIXED(), T);
-  assert.deepEqual(sels(list, 'projects'), ['project:app/main', 'project:app/wt-x', 'project:idle/main']);
+  assert.deepEqual(sels(list, 'projects'), ['project:app/main', 'project:app/wt-x'], 'Branches: only those with a running or waiting job; the idle one is left out');
+  assert.deepEqual(sels(buildList(MIXED(), T, { alertBranches: new Set(['idle/main']) }), 'projects'), ['project:app/main', 'project:app/wt-x', 'project:idle/main'], 'an open alert lists an idle branch');
   const run1 = list.rows.find((r) => r.key === 'running:job:a/run1');
   assert.equal(run1.accText, '25%');
   assert.equal(run1.ratio, 0.25);
@@ -58,7 +59,7 @@ test('buildList: project groups (worktrees), idle projects, and the rows say wha
   assert.deepEqual([fresh.accTone, fresh.st], ['red', 'bad']);
   assert.deepEqual([old.accText, old.accTone, old.st], ['failed · 2h ago', 'muted', 'bad'], 'past the glance\'s hour: muted text, the dot stays red');
   assert.equal(list.rows.find((r) => r.key === 'machines:machine:b').title, 'Beta', 'a machine row is its name: "is offline" is its alert\'s words');
-  assert.equal(list.rows.find((r) => r.key === 'projects:project:idle/main').sub, 'idle · ');
+  assert.equal(buildList(MIXED(), T, { alertBranches: new Set(['idle/main']) }).rows.find((r) => r.key === 'projects:project:idle/main').sub, 'idle · ');
 });
 
 test('buildList: version 1 data (no projects): label groups and Unassigned, no config notices', () => {
@@ -67,7 +68,7 @@ test('buildList: version 1 data (no projects): label groups and Unassigned, no c
     machines: [machine('a', 'Alpha', [job('x', 'running', { project: 'photos' }), job('y', 'done', { project: 'photos', finishedAgoSec: 10 }), job('z', 'running')])],
   });
   const list = buildList(state, T);
-  assert.deepEqual(list.sections.map((s) => s.id), ['fleet', 'running', 'machines', 'projects', 'recent']);
+  assert.deepEqual(list.sections.map((s) => s.id), ['fleet', 'machines', 'running', 'projects', 'recent']);
   assert.deepEqual(sels(list, 'projects'), ['label:photos', 'unassigned']);
   assert.equal(list.counts.running, 2);
 });
@@ -94,13 +95,13 @@ test('buildList: the counters', () => {
   const { counts } = buildList(MIXED(), T);
   assert.equal(counts.running, 2);
   assert.equal(counts.runningOn, 1);
-  assert.equal(counts.queued, 1);
+  assert.equal(counts.waiting, 1);
   assert.equal(counts.failed, 1);
   assert.equal(counts.failedAgoSec, 121);
   assert.equal(counts.healthy, 1, 'only Alpha is online and not paused');
   assert.equal(counts.total, 4);
   assert.deepEqual(counts.trouble, { name: 'Beta', status: 'offline', reason: 'ssh: timed out', sel: 'machine:b' });
-  assert.deepEqual(counts.targets, { running: 'job:a/run1', queued: 'job:a/wait', failed: 'job:a/bad', fleet: 'machine:b' });
+  assert.deepEqual(counts.targets, { running: 'job:a/run1', waiting: 'job:a/wait', idle: '', failed: 'job:a/bad' });
 });
 
 test('an annotated row (running in the worktree of a journal job) stays in every list, keeps its warning, and is not counted as a job', () => {
@@ -161,7 +162,7 @@ test('Projects: a hashed worktree puts the entry and its annotated row in two gr
   const s = treeState({ worktree: 'app-wt-x', rowTree: 'app-wt-x-0a1b2c3d' });
   const groups = groupJobs(s).filter((g) => g.projectId === 'app' && !g.idle);
   assert.deepEqual(groups.map((g) => [g.worktree, g.counts.running, g.counts.related, g.rows.length]).sort(), [['app-wt-x', 1, 0, 1], ['app-wt-x-0a1b2c3d', 0, 1, 1]]);
-  const rows = buildList(s, T).sections.find((x) => x.id === 'projects').rows;
+  const rows = buildList(s, T, { alertBranches: new Set(['app/app-wt-x-0a1b2c3d']) }).sections.find((x) => x.id === 'projects').rows; // the idle-but-related branch is listed for an open alert
   const row = rows.find((r) => r.sel === 'project:app/app-wt-x-0a1b2c3d');
   assert.equal(row.accText, '1 related');
   assert.equal(row.state, 'idle', 'not a running job of its own');
@@ -255,8 +256,9 @@ test('the address: #sel= round trip, old #open= links select that job, #view= na
 test('Overview: one row that says how the fleet is, resolves to the fleet pane, and is absent with no machines', () => {
   const state = MIXED();
   const row = buildList(state, T).rows.find((r) => r.sel === 'overview');
-  assert.equal(row.sub, '2 running · 1 queued · 1 failed · 1 of 4 machines healthy');
-  assert.equal(fleetText({ running: 0, healthy: 1, total: 1, failed: 0 }), 'nothing running · 1 of 1 machine healthy');
+  assert.equal(row.sub, '2 running · 1 waiting');
+  assert.equal(fleetText({ running: 0 }), 'nothing running');
+  assert.equal(fleetText({ running: 6, waiting: 14 }), '6 running · 14 waiting');
   assert.deepEqual(resolveSelection(state, 'overview'), { type: 'overview' });
   const empty = normalizeState({ generatedAt: T, machines: [] });
   assert.equal(resolveSelection(empty, 'overview'), null, 'nothing to summarise');
@@ -337,13 +339,13 @@ test('groups and detail rows: the age of a result and the "failed" mark use the 
   const group = resolveSelection(state, 'project:app/main').group;
   assert.deepEqual(groupJobRows(state, group, T, 'results').map((r) => r.sel.slice(4)), ['a/new', 'e/later', 'd/mid', 'b/old', 'c/paused-bad', 'a/ok'], 'the failures first, each by when it happened, across machines; the done ones after');
   assert.equal(groupFailures(group, T), 3, 'the last hour: not the failures of the machines that reported long ago');
-  const row = buildList(state, T).rows.find((r) => r.key === 'projects:project:app/main');
+  const row = buildList(state, T, { alertBranches: new Set(['app/main']) }).rows.find((r) => r.key === 'projects:project:app/main');
   assert.equal(row.state, 'failed');
   assert.match(row.sub, /^failed on Alpha, Delta, Epsilon$/);
   const old = v2([machine('b', 'Beta', [job('old', 'failed', inProject({ finishedAgoSec: 10 }))], { status: 'offline', updatedAt: T - 4_000_000 })]);
   const g = resolveSelection(old, 'project:app/main').group;
   assert.equal(groupFailures(g, T), 0);
-  assert.notEqual(buildList(old, T).rows.find((r) => r.key === 'projects:project:app/main').state, 'failed');
+  assert.notEqual(buildList(old, T, { alertBranches: new Set(['app/main']) }).rows.find((r) => r.key === 'projects:project:app/main').state, 'failed');
 });
 
 test('jobState: a job that was going on a machine that does not answer (offline, paused, connecting) is "stale", never running', () => {
@@ -392,21 +394,4 @@ test('a job kind the page does not know gets the generic job icon, not the grid'
 test('progressOf: the whole percent does not lose one to floating point (58 of 100 is 58%, 29 of 100 is 29%)', () => {
   for (const done of [1, 7, 14, 28, 29, 56, 57, 58, 100]) assert.equal(progressOf({ progress: { done, total: 100 } }).pct, done, `${done} of 100`);
   assert.equal(progressOf({ progress: { done: 199, total: 200 } }).pct, 99, 'never rounded up');
-});
-
-test('fleetLede: one bright fact and the rest muted, the failed count marked, with every combination reading as a sentence', () => {
-  const text = (c) => {
-    const l = fleetLede({ running: 0, runningOn: 0, queued: 0, failed: 0, trouble: null, total: 3, ...c });
-    return [l.hi, l.lo.map((p) => p.text).join(''), l.lo.filter((p) => p.bad).map((p) => p.text)];
-  };
-  assert.deepEqual(text({ running: 4, runningOn: 2, failed: 1, trouble: { name: 'Build Box', status: 'degraded' } }), ['4 jobs running on 2 machines.', '1 failed, Build Box is degraded.', ['1 failed']]);
-  assert.deepEqual(text({}), ['All quiet.', '3 machines idle.', []], 'the second line adds a fact (how many machines), it never says "nothing is running" again');
-  assert.deepEqual(text({ healthy: 2 }), ['All quiet.', '2 of 3 machines answer.', []]);
-  assert.deepEqual(text({ total: 1 }), ['All quiet.', '1 machine idle.', []]);
-  assert.deepEqual(text({ total: 0 }), ['All quiet.', 'No machines.', []]);
-  assert.deepEqual(text({ running: 1, runningOn: 1 }), ['1 job running on 1 machine.', 'Every machine is healthy.', []]);
-  assert.deepEqual(text({ running: 1, runningOn: 1, queued: 2, failed: 3 }), ['1 job running on 1 machine.', '3 failed, 2 queued.', ['3 failed']]);
-  assert.deepEqual(text({ queued: 2 }), ['2 queued, none running.', 'Waiting for a free slot.', []]);
-  assert.deepEqual(text({ trouble: { name: 'Laptop', status: 'offline' } }), ['All quiet.', 'Laptop is offline.', []]);
-  assert.deepEqual(text({ running: 2, runningOn: 1, total: 0 }), ['2 jobs running on 1 machine.', 'No machines.', []]);
 });

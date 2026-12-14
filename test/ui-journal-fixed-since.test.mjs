@@ -122,7 +122,7 @@ test('a time limit and an infra failure are fixed since too; the first later pas
   assert.deepEqual(attention(state), []);
   assert.equal(buildList(state, NOW).counts.failed, 0);
   const row = buildList(state, NOW).sections.find((s) => s.id === 'recent').rows.find((r) => r.sel === sel('infra'));
-  assert.deepEqual(row.badges.map((b) => b.tone), ['', ''], 'the infra badge is no longer amber');
+  assert.deepEqual(row.badges.map((b) => b.tone), [''], 'one chip, the fixed-since words: the infra chip is gone, and it is no longer amber');
   assert.notEqual(row.accTone, 'orange');
   assert.notEqual(row.st, 'warn');
 });
@@ -201,7 +201,7 @@ test('the totals agree everywhere: one fixed and one open failure', () => {
   const list = buildList(state, NOW);
   assert.equal(list.counts.failed, 1);
   assert.deepEqual(attention(state), [sel('b')]);
-  assert.match(list.sections.find((s) => s.id === 'fleet').rows[0].sub, /1 failed/);
+  assert.doesNotMatch(list.sections.find((s) => s.id === 'fleet').rows[0].sub, /failed/, 'failures are alerts: the Overview row does not say them');
   assert.equal(fleetOf(state, NOW).find((f) => f.id === 'builder').failed, 1);
   assert.equal(groupJobs(state).reduce((n, g) => n + g.counts.failed, 0), 1);
   const stats = statsOf(state.journal.entries);

@@ -9,12 +9,8 @@
   --font: "JetBrainsMono Nerd Font", "JetBrainsMono NF", "JetBrains Mono", "JetBrainsMonoNL Nerd Font", "MM JetBrains Mono", ui-monospace, "SF Mono", "Cascadia Mono", Consolas, monospace;
   --mono: var(--font);
   --ease-out: cubic-bezier(.16, 1, .3, 1); --ease-io: cubic-bezier(.45, 0, .55, 1);
-  --spot-rgb: 255 255 255; --glow: rgba(255, 80, 100, .45);
-  --spill: rgba(255, 80, 100, .12); /* the light that falls on the window's top edge from the scene (.win::after, the palette); its alpha is in the contrast test */
-  --edge: rgb(255 170 182 / .95); /* the bright line along that edge */
+  --spot-rgb: 255 255 255;
 }
-html[data-mood="warn"] { --glow: rgba(255, 190, 60, .4); --spill: rgba(255, 190, 60, .1); --edge: rgb(255 214 130 / .95); }
-html[data-mood="bad"] { --glow: rgba(255, 70, 70, .6); --spill: rgba(255, 70, 70, .13); --edge: rgb(255 150 150 / .95); }
 
 *, *::before, *::after { box-sizing: border-box; }
 [hidden] { display: none !important; }
@@ -95,11 +91,6 @@ kbd, .kbd { font: var(--w-med) var(--fs-0)/1 var(--font); min-width: 20px; heigh
   -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask-composite: exclude; }
 .spot:hover::before, .spot:hover::after { opacity: 1; }
 
-/* the border of the window: a static 1px ring lit from above (bright at the top, faint at the sides, a trace at the bottom) */
-.gb { position: absolute; inset: 0; border-radius: inherit; padding: 1px; pointer-events: none; overflow: hidden; z-index: 2;
-  background: linear-gradient(180deg, rgb(255 255 255 / .22), rgb(255 255 255 / .05) 28%, rgb(255 255 255 / .03) 75%, rgb(255 255 255 / .09));
-  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask-composite: exclude; }
-
 /* one-shot effects set by motion.js: an entrance, an exit, a glow ring that fades */
 [data-enter] { animation: enter .6s var(--ease-out) both; }
 [data-exit] { animation: exit .35s ease-in forwards; pointer-events: none; }
@@ -146,14 +137,11 @@ kbd, .kbd { font: var(--w-med) var(--fs-0)/1 var(--font); min-width: 20px; heigh
 /* the command palette grows out of the command bar: the page behind it steps back a little (quick out, a touch slower in) */
 html:has(.palette[open]) .stage { transform: scale(.985); transition: transform .26s var(--ease-out); }
 .win { position: relative; z-index: 1; width: min(1240px, 100%); height: min(880px, calc(100vh - 80px)); height: min(880px, calc(100dvh - 80px)); min-height: 440px; border-radius: 18px; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto auto minmax(0, 1fr) auto;
-  background: linear-gradient(180deg, rgb(24 24 29 / .92), rgb(12 12 16 / .92)); /* glass: with the hottest beam (mood 1) behind it, --text-3 text has 4.5:1 or more (ui-static.test.mjs) */
-  /* a double shell (two hairlines 7px apart), the top light, a black drop and the mood-coloured light above */
-  box-shadow: 0 0 0 1px rgb(255 255 255 / .07), 0 0 0 7px rgb(255 255 255 / .018), 0 0 0 8px rgb(255 255 255 / .05), inset 0 1px 0 rgb(255 255 255 / .06), 0 50px 120px -20px rgb(0 0 0 / .85), 0 -10px 90px -40px var(--glow);
-  animation: winIn 1s var(--ease-out) both; transition: box-shadow 1.2s; }
+  background: linear-gradient(180deg, rgb(24 24 29 / .92), rgb(12 12 16 / .92)); /* glass: with the hottest beam behind it, --text-3 text has 4.5:1 or more (ui-static.test.mjs) */
+  /* a double shell (two hairlines 7px apart), the top light and a black drop: the window is one colour whatever the fleet does */
+  box-shadow: 0 0 0 1px rgb(255 255 255 / .07), 0 0 0 7px rgb(255 255 255 / .018), 0 0 0 8px rgb(255 255 255 / .05), inset 0 1px 0 rgb(255 255 255 / .06), 0 50px 120px -20px rgb(0 0 0 / .85);
+  animation: winIn 1s var(--ease-out) both; }
 @keyframes winIn { from { opacity: 0; transform: translateY(24px) scale(.985); } }
-/* lit from the scene: a bright line along the top edge, and the mood-coloured light spilling a little way down (behind the text, so the text is still on the glass) */
-.win::before { content: ""; position: absolute; left: 14%; right: 14%; top: 0; height: 1px; z-index: 3; pointer-events: none; background: linear-gradient(90deg, transparent, var(--edge) 50%, transparent); }
-.win::after { content: ""; position: absolute; inset: 0 0 auto; height: 230px; border-radius: inherit; pointer-events: none; z-index: 0; background: radial-gradient(50% 100% at 50% 0%, var(--spill), transparent 72%); }
 .cmd, .strip, .glance, .split { position: relative; z-index: 1; }
 
 /* the rows of the window: command bar, config strip (only while there is an error), counters, list and detail, footer */
@@ -191,21 +179,23 @@ html[data-stale] .bar[data-running] > i::after, html[data-stale] .fx { animation
 .kbtn { transition: background .2s, transform .08s, opacity .12s; }
 html:has(.palette[open]) .cmd > * { opacity: 0; transition: opacity .12s; }
 
-/* the counters: one strip, hairlines between the segments; the number and a muted label on one line. Colour only where something needs action
-   (a failure, an unhealthy machine): then the number glows and a led shows. */
-.glance { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); height: 64px; box-shadow: inset 0 -1px 0 rgb(255 255 255 / .06); }
-.chip { position: relative; display: flex; align-items: baseline; gap: 10px; min-width: 0; padding: 20px 22px 0; text-align: left; transition: background .25s, transform .08s; }
-.chip + .chip::before { content: ""; position: absolute; left: 0; top: 16px; bottom: 16px; width: 1px; background: linear-gradient(180deg, transparent, rgb(255 255 255 / .1), transparent); }
+/* the counters: one strip, hairlines between the segments; the number with its word on one line, one muted line under it. Colour only where
+   something needs action (an unread error, an idle machine): then the number glows and a led shows. */
+.glance { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); height: 72px; box-shadow: inset 0 -1px 0 rgb(255 255 255 / .06); }
+.chip { position: relative; display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 14px 22px 0; text-align: left; transition: background .25s, transform .08s; }
+.chip + .chip::before { content: ""; position: absolute; left: 0; top: 14px; bottom: 14px; width: 1px; background: linear-gradient(180deg, transparent, rgb(255 255 255 / .1), transparent); }
 .chip:hover { background: radial-gradient(120% 140% at 50% 0%, rgb(255 255 255 / .06), transparent 70%); }
 .chip[aria-disabled="true"] { cursor: default; }
 .chip:focus-visible { outline-offset: -3px; }
-.chip .led { display: none; position: absolute; left: 10px; top: 29px; }
+.chip .led { display: none; position: absolute; left: 10px; top: 25px; }
 .chip[data-bad] .led, .chip[data-warn] .led { display: block; }
-.chip b { flex: none; font: var(--w-bold) 24px/24px var(--font); letter-spacing: var(--ls-display); white-space: nowrap; }
-.chip small { flex: 1; min-width: 0; font-size: var(--fs-1); line-height: var(--lh-1); color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chip .top { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.chip b { flex: none; font: var(--w-bold) 24px/26px var(--font); letter-spacing: var(--ls-display); white-space: nowrap; }
+.chip .w { min-width: 0; font-size: var(--fs-2); line-height: var(--lh-1); color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chip small { min-width: 0; font-size: var(--fs-1); line-height: var(--lh-1); color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .chip[data-bad] { --c: var(--red); } .chip[data-warn] { --c: var(--amber); }
 .chip[data-bad] b, .chip[data-warn] b { color: var(--c); text-shadow: 0 0 18px color-mix(in oklab, var(--c) 45%, transparent); }
-.chip[data-zero] b { color: var(--text-3); } /* a count of zero is quiet: the bright numbers are the ones that say something (never the machines' ratio) */
+.chip[data-zero] b { color: var(--text-3); } /* a count of zero is quiet: the bright numbers are the ones that say something */
 
 /* the list and the detail */
 .split { display: grid; grid-template-columns: minmax(380px, 460px) minmax(0, 1fr); min-height: 0; }
@@ -232,7 +222,7 @@ html:has(.palette[open]) .cmd > * { opacity: 0; transition: opacity .12s; }
   box-shadow: inset 0 1px 0 rgb(255 255 255 / .08), inset 0 0 0 1px rgb(255 255 255 / .06), 0 1px 2px rgb(0 0 0 / .4); transition: transform .18s cubic-bezier(.2, .9, .25, 1), opacity .2s; } /* as long as the pane's rise: the strip and the pane arrive together, and a held arrow key lags one row at most */
 .hl::before { content: ""; position: absolute; left: 0; top: 15px; bottom: 15px; width: 2px; border-radius: 2px; background: var(--c, var(--accent)); box-shadow: 0 0 10px var(--c, var(--accent)); transition: background-color .18s linear, box-shadow .18s linear; } /* the bar changes colour while it travels, not at once on the row it leaves */
 .list:focus-visible .hl { box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, .35); }
-.sec { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 20px 12px 8px; font: var(--w-med) var(--fs-1)/var(--lh-1) var(--font); color: var(--text-3); }
+.sec { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 20px 12px 8px; font: var(--w-med) var(--fs-1)/var(--lh-1) var(--font); color: var(--text-2); }
 .sec span { font: var(--w-med) var(--fs-1)/var(--lh-1) var(--font); letter-spacing: 0; }
 .sec b + span { margin-left: auto; }
 .sec-toggle { font: inherit; letter-spacing: 0; color: var(--text-3); background: none; border: 0; padding: 2px 6px; border-radius: 6px; cursor: pointer; text-decoration: underline; }
@@ -286,7 +276,6 @@ html[data-boot] .dv > :nth-child(2) { animation-delay: 220ms; } html[data-boot] 
 .lede { margin: 10px 0 0; font: var(--w-bold) var(--fs-6)/36px var(--font); letter-spacing: var(--ls-display); text-wrap: balance; }
 .lede .hi { background: linear-gradient(180deg, #fff 35%, #c3c3cf); -webkit-background-clip: text; background-clip: text; color: transparent; }
 .lede .lo { display: block; color: var(--text-3); }
-.lede .lo em { font-style: normal; color: var(--red); }
 .d-head .pill { flex: none; margin-top: 5px; gap: 7px; }
 .d-head .pill::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 .d-head h2 { margin: 0; font: var(--w-bold) var(--fs-6)/var(--lh-6) var(--font); letter-spacing: var(--ls-display); overflow-wrap: anywhere; text-wrap: balance; }
@@ -299,9 +288,9 @@ html[data-boot] .dv > :nth-child(2) { animation-delay: 220ms; } html[data-boot] 
 .hero[data-plain] { margin-top: 24px; }
 /* the big number: metallic digits (a light gradient per glyph, so it also works on a rolling strip), a quiet unit; a tone colours the gradient */
 .big { font: var(--w-heavy) var(--fs-8)/var(--lh-8) var(--font); letter-spacing: var(--ls-big); }
-.big .s > span, .metal .s > span { background: linear-gradient(180deg, #fff 35%, #c3c3cf); -webkit-background-clip: text; background-clip: text; color: transparent; }
-.big[data-tone] .s > span, .metal[data-tone] .s > span { background: linear-gradient(180deg, color-mix(in oklab, var(--c), #fff 45%), var(--c)); -webkit-background-clip: text; background-clip: text; }
-.big.tk > .u, .metal.tk > .u, .tiles.gauges .tv .tk > .u { height: auto; align-self: flex-end; font-size: .55em; line-height: 1; padding-bottom: .26em; letter-spacing: 0; }
+.big .s > span { background: linear-gradient(180deg, #fff 35%, #c3c3cf); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.big[data-tone] .s > span { background: linear-gradient(180deg, color-mix(in oklab, var(--c), #fff 45%), var(--c)); -webkit-background-clip: text; background-clip: text; }
+.big.tk > .u, .tiles.gauges .tv .tk > .u { height: auto; align-self: flex-end; font-size: .55em; line-height: 1; padding-bottom: .26em; letter-spacing: 0; }
 .hero .side { min-width: 0; flex: 1 1 280px; }
 /* a running job with no total: the phase is the hero (the size of a title, not of a percentage), the rest one quiet line under it */
 .phase { font: var(--w-bold) var(--fs-6)/var(--lh-6) var(--font); letter-spacing: var(--ls-display); overflow-wrap: anywhere; text-wrap: balance; flex: 1 1 100%; }
@@ -359,52 +348,56 @@ html[data-boot] .dv > :nth-child(2) { animation-delay: 220ms; } html[data-boot] 
 .messages li { padding: 12px 16px; border-radius: var(--r-2); font-size: var(--fs-3); line-height: var(--lh-3); overflow-wrap: anywhere; background: rgba(0, 0, 0, .3); box-shadow: inset 3px 0 0 var(--c, var(--gray)), inset 0 0 0 1px var(--line); }
 .empty .muted { margin: 12px 0 0; }
 
-/* Overview: a card per machine (CPU as a number, its last minutes as a sparkline bled to the edges, memory and GPU as small meters
-   pinned to the bottom) and a card per running job. Neither card has a pill: the corner dot of the icon is the state. */
-.mcards { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; }
-.mcard { display: flex; flex-direction: column; width: 100%; min-width: 0; padding: 14px 16px 0; overflow: hidden; text-align: left; border-radius: var(--r-2);
-  background: linear-gradient(180deg, rgba(255, 255, 255, .035), rgba(255, 255, 255, .015)); box-shadow: inset 0 1px 0 rgb(255 255 255 / .06), inset 0 0 0 1px var(--line), 0 8px 24px -12px rgb(0 0 0 / .6); transition: background .25s, box-shadow .25s, transform .08s; }
-.mcard:hover { background: linear-gradient(180deg, rgba(255, 255, 255, .04), rgba(255, 255, 255, .025)); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .08), inset 0 0 0 1px var(--line-2), 0 12px 30px -12px rgb(0 0 0 / .7); transform: translateY(-1px); }
-.mcard .top { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.mcard .nm { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-.mcard .nm b { font: var(--w-bold) 15px/20px var(--font); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.mcard .os { font-size: var(--fs-1); line-height: var(--lh-1); color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.mcard .val { display: flex; align-items: baseline; gap: 8px; margin-top: 12px; }
-.mcard .metal { font: var(--w-bold) 34px/36px var(--font); letter-spacing: var(--ls-big); }
-.mcard .lab { font-size: var(--fs-1); line-height: var(--lh-1); color: var(--text-3); }
-.mcard .why { display: block; padding: 4px 0 10px; font-size: var(--fs-1); line-height: var(--lh-1); color: var(--text-3); overflow-wrap: anywhere; }
-.mcard .why[data-tone] { color: var(--c); }
-.mcard .mm { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 14px; margin: auto -16px 0; padding: 10px 16px 12px; box-shadow: inset 0 1px 0 rgb(255 255 255 / .05); }
-.mrow { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: var(--fs-1); line-height: var(--lh-1); color: var(--text-3); }
-.mrow .bar { flex: 1; min-width: 0; height: 4px; margin: 0; }
-.mrow b { font: var(--w-bold) var(--fs-1)/1 var(--font); color: var(--text); text-align: right; }
-.mcard[data-dim] .nm b, .mcard[data-dim] .mrow b, .mcard[data-dim] .metal { color: var(--text-2); }
 /* the sparkline: a stroke of constant width (the viewBox is stretched to the card) and a faded area; the colour is the load's tone */
 :where(.spark) { --c: var(--blue); } /* no specificity: the tone of the load (data-tone) wins */
 .spark { display: block; width: calc(100% + 32px); margin: 8px -16px 0; height: 52px; flex: none; -webkit-mask-image: linear-gradient(90deg, transparent, #000 18%); mask-image: linear-gradient(90deg, transparent, #000 18%); } /* the left edge fades: the past leaves the chart gently */
-.dv[data-quiet] .mcard .spark { height: 84px; } /* nothing else is going on: the charts are the part that moves, so they get the room */
 .spark .ln { fill: none; stroke: var(--c); stroke-width: 1.5; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
 .spark .ar { stroke: none; }
 .spark stop { stop-color: var(--c); }
-.jc { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-@container (max-width: 640px) { .jc { grid-template-columns: minmax(0, 1fr); } }
-.jcard { display: flex; flex-direction: column; width: 100%; min-width: 0; padding: 14px 16px 16px; text-align: left; border-radius: var(--r-2);
   background: linear-gradient(180deg, rgba(255, 255, 255, .035), rgba(255, 255, 255, .012)); box-shadow: inset 0 0 0 1px var(--line), inset 0 1px 0 rgb(255 255 255 / .05); transition: background .25s, box-shadow .25s, transform .08s; }
-.jcard:hover { background: linear-gradient(180deg, rgba(255, 255, 255, .04), rgba(255, 255, 255, .025)); box-shadow: inset 0 0 0 1px var(--line-2), inset 0 1px 0 rgba(255, 255, 255, .08), 0 12px 30px -12px rgb(0 0 0 / .7); transform: translateY(-1px); }
-.mcard:active, .jcard:active { transform: scale(.98); } /* after the two :hover rules above: a pressed card is a hovered one, and the later rule wins */
-.jcard .jh { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.jcard .nm { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-.jcard .t { font-weight: var(--w-med); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.jcard .sb { font-size: var(--fs-1); line-height: var(--lh-1); color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.jcard .pc { flex: none; font: var(--w-bold) 22px/24px var(--font); letter-spacing: -.04em; }
-.jcard .pc.tk > .u { height: auto; align-self: flex-end; font-size: .6em; line-height: 1; padding-bottom: .3em; letter-spacing: 0; }
-.jcard .ph { flex: none; max-width: 40%; font-size: var(--fs-1); line-height: var(--lh-1); color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.jcard .bar.xl { display: block; height: 4px; margin: 14px 0 0; }
-.jcard .bar.xl > i::before { right: -4px; width: 8px; height: 8px; }
 .bar[data-indet] > i { background: repeating-linear-gradient(-45deg, rgb(255 255 255 / .07) 0 5px, transparent 5px 10px), linear-gradient(90deg, transparent, color-mix(in oklab, var(--c) 40%, transparent)); box-shadow: none; } /* no total: a hatched track, the card's and the pane's alike */
 .bar[data-indet] > i::before, .bar[data-indet] > i::after { display: none; } /* no head, no sheen */
-.jcard .ft { display: flex; justify-content: space-between; gap: 12px; margin-top: 10px; font-size: var(--fs-1); line-height: var(--lh-1); color: var(--text-3); white-space: nowrap; }
-.jcard .ft span:empty { display: none; }
+/* Overview: the steering page. Needs you (at most three alerts), a lane per machine, what waits and what runs as compact rows, one line for
+   today. A lane and a row are lines, not cards: no film, no lift, so no surface of its own for the contrast test; colour is a bar's tone, the
+   amber idle flag and the severity of an unread alert (red only for an error or worse). */
+.nys { display: grid; gap: 6px; }
+.ny { display: flex; align-items: center; gap: 2px; min-width: 0; border-radius: var(--r-1); box-shadow: inset 0 0 0 1px var(--line); }
+.ny-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; padding: 8px 12px; text-align: left; }
+.ny .sev { flex: none; width: 74px; display: flex; gap: 6px; font: var(--w-bold) var(--fs-0)/var(--lh-1) var(--font); letter-spacing: var(--ls-label); color: var(--text-2); }
+.ny[data-sev="critical"] .sev, .ny[data-sev="error"] .sev { color: var(--red); }
+.ny[data-sev="warning"] .sev { color: var(--amber); }
+.ny .tx { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.ny .t { font-weight: var(--w-med); overflow-wrap: anywhere; }
+.ny .sub { font-size: var(--fs-1); line-height: var(--lh-1); color: var(--text-3); overflow-wrap: anywhere; }
+.ny-open, .ny-read { flex: none; padding: 8px 10px; font-size: var(--fs-1); line-height: var(--lh-1); color: var(--text-2); }
+.ny-open:hover, .ny-read:hover { color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
+.nys-none { margin: 0; padding: 8px 2px; font-size: var(--fs-2); line-height: var(--lh-2); }
+.dsec h3 .meta { display: flex; align-items: baseline; gap: 6px; }
+.dsec h3 .meta .link { padding: 0; }
+.lanes, .crows { display: grid; }
+.lane { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 20px; width: 100%; min-width: 0; padding: 9px 4px; text-align: left; box-shadow: inset 0 -1px 0 rgb(255 255 255 / .05); }
+.ld { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--c, var(--gray)); }
+.ln { flex: none; min-width: 84px; font-weight: var(--w-bold); }
+.lane:hover .ln, .crow:hover .ct { text-decoration: underline; text-underline-offset: 3px; }
+.lm { display: flex; align-items: center; gap: 8px; flex: none; width: 150px; font-size: var(--fs-1); line-height: var(--lh-1); color: var(--text-3); }
+.lm .bar { flex: 1; min-width: 36px; height: 4px; }
+.lm b { width: 4ch; text-align: right; font: var(--w-bold) var(--fs-1)/1 var(--font); color: var(--text); }
+.ls { font-size: var(--fs-2); line-height: var(--lh-2); color: var(--text-2); }
+.lw, .la { margin-left: auto; font-size: var(--fs-2); line-height: var(--lh-2); color: var(--text-3); }
+.la { margin-left: 0; }
+.lw[data-tone] { color: var(--c); }
+.lane[data-dim] .ln { color: var(--text-2); }
+.crow { display: flex; align-items: center; gap: 16px; width: 100%; min-width: 0; padding: 8px 4px; text-align: left; box-shadow: inset 0 -1px 0 rgb(255 255 255 / .05); }
+.crow .ct { flex: 1 1 28%; min-width: 0; font-weight: var(--w-med); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.crow .cb { flex: 1 1 36%; min-width: 0; font-size: var(--fs-1); line-height: var(--lh-1); color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.crow .bar { flex: none; width: 56px; height: 4px; }
+.crow .cr { flex: none; min-width: 9ch; font-size: var(--fs-1); line-height: var(--lh-1); color: var(--text-2); text-align: right; white-space: nowrap; }
+.crow .cr[data-tone] { color: var(--c); }
+.crow .cr[data-tone="muted"] { color: var(--text-3); }
+.today { margin: 24px 0 0; font-size: var(--fs-2); line-height: var(--lh-2); color: var(--text-3); }
+.today b { margin-right: 6px; font-weight: var(--w-med); color: var(--text-2); }
+.today .link { margin-left: 12px; }
+.tiles[data-n="1"] { grid-template-columns: minmax(0, 1fr); } .tiles[data-n="2"] { grid-template-columns: repeat(2, minmax(0, 1fr)); } .tiles[data-n="3"] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .more { margin: 10px 2px 0; font-size: var(--fs-1); line-height: var(--lh-1); }
 /* nothing running: one quiet line (44px, a hairline above and below), "Nothing running. Last: <job> failed 1h ago"; machines that do not
    answer make it a sentence, which wraps in a box of its own (data-long) */
@@ -427,10 +420,6 @@ html[data-boot] .dv > :nth-child(2) { animation-delay: 220ms; } html[data-boot] 
 .foot .l, .foot .r { display: flex; align-items: center; gap: 12px; white-space: nowrap; min-width: 0; }
 .foot .l { flex: 1; } .foot .r { flex: none; }
 .foot .l b { font-weight: var(--w-bold); color: var(--text); flex: none; }
-.foot .l #fstat { color: var(--text-3); }
-html[data-stale] .foot .l #fstat { color: var(--amber); } /* the footer says nothing while all is well; when the server stops answering it says for how long */
-.foot #fstat { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.eyebrow { display: none; }
 .logo { width: 22px; height: 22px; flex: none; border-radius: 6px; display: grid; place-items: center; background: linear-gradient(135deg, #ff6b7d, #ff3d57 50%, #b3263c); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .35), 0 0 16px rgba(255, 80, 100, .5); }
 .logo .i { width: 14px; height: 14px; color: #fff; stroke-width: 2.4; }
 .foot .r button { display: inline-flex; align-items: center; gap: 4px; color: var(--text); padding: 4px 6px; border-radius: var(--r-1); transition: background .2s, transform .08s; }
@@ -451,9 +440,6 @@ html[data-stale] .foot .l #fstat { color: var(--amber); } /* the footer says not
 @starting-style { .palette[open] { opacity: 0; transform: translateY(-10px) scale(.94); } .palette[open]::backdrop { opacity: 0; } }
 .pal { position: relative; display: flex; flex-direction: column; max-height: 76vh; border-radius: 14px; overflow: hidden; background: rgb(22 22 27 / .94); -webkit-backdrop-filter: blur(28px) saturate(1.5); backdrop-filter: blur(28px) saturate(1.5);
   box-shadow: 0 0 0 1px rgb(255 255 255 / .1), inset 0 1px 0 rgb(255 255 255 / .08), 0 40px 100px -20px rgb(0 0 0 / .9); }
-/* the same light from above as the window: a line on the top edge and the mood-coloured spill (behind the text) */
-.pal::before { content: ""; position: absolute; left: 14%; right: 14%; top: 0; height: 1px; z-index: 3; pointer-events: none; background: linear-gradient(90deg, transparent, var(--edge) 50%, transparent); }
-.pal::after { content: ""; position: absolute; inset: 0 0 auto; height: 96px; pointer-events: none; z-index: 0; background: radial-gradient(50% 100% at 50% 0%, var(--spill), transparent 72%); }
 .pal > * { position: relative; z-index: 1; }
 .pal .in { display: flex; align-items: center; gap: 14px; padding: 18px 20px; box-shadow: inset 0 -1px 0 rgb(255 255 255 / .06); }
 .pal .in > .i { width: 20px; height: 20px; color: var(--text-3); }
@@ -490,19 +476,12 @@ html[data-hidden] *, html[data-hidden] *::before, html[data-hidden] *::after { a
 /* the shader cost readout of ?perf */
 .perf { position: fixed; left: 12px; bottom: 12px; z-index: 99; font: var(--fs-1)/1.4 var(--font); color: #cfe; background: rgb(0 0 0 / .75); padding: 8px 10px; border-radius: var(--r-1); white-space: pre; pointer-events: none; }
 
-/* ===== tall screens: the stage frames the window. A badge with the brand sits 28px above it (the footer gives up its logo and name), a faint
-   horizon runs across the page at its top edge and two guides fall from its sides (Reflect's horizon, Raycast's centred badge). The
+/* ===== tall screens: the stage frames the window. A faint
+   horizon runs across the page at its top edge and two guides fall from its sides (Reflect's horizon). The
    window's size is two custom properties here (--ww, --wh, --z), so the horizon, the guides and the palette are placed from the same numbers. ===== */
 @media (min-width: 1280px) and (min-height: 1000px) {
   .stage { --ww: min(1240px, calc(100vw - 56px)); --wh: min(880px, calc(100dvh - 160px)); --z: 1; overflow: clip; } /* the guides run past the window: they must not make the page scroll */
   .win { width: var(--ww); height: var(--wh); }
-  .eyebrow { position: absolute; left: 50%; bottom: calc(100% + 28px); translate: -50% 0; display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 16px 0 6px; border-radius: 99px; white-space: nowrap; font-size: var(--fs-2); line-height: 1;
-    background: rgb(14 14 18 / .88); box-shadow: inset 0 1px 0 rgb(255 255 255 / .12), 0 0 0 1px rgb(255 255 255 / .08), 0 10px 30px -10px rgb(0 0 0 / .8); } /* a solid enough ground for --text-3 over the brightest beam (ui-static.test.mjs) */
-  .eyebrow .logo { width: 24px; height: 24px; }
-  .eyebrow b { font-weight: var(--w-bold); }
-  .eyebrow .sep { width: 1px; height: 14px; background: rgb(255 255 255 / .14); }
-  .eyebrow #estat { color: var(--text-3); }
-  .foot .l .logo, .foot .l b, .foot .l .sep { display: none; }
   .stage::before, .stage::after { content: ""; position: absolute; pointer-events: none; z-index: 0; }
   .stage::before { left: 0; right: 0; top: calc((100dvh - var(--wh) * var(--z)) / 2); height: 1px;
     background: linear-gradient(90deg, transparent, rgb(255 140 160 / .22) 30%, rgb(255 170 182 / .35) 50%, rgb(255 140 160 / .22) 70%, transparent); }
@@ -528,7 +507,7 @@ html[data-hidden] *, html[data-hidden] *::before, html[data-hidden] *::after { a
 }
 
 /* a very wide screen (3440 x 1440): the window is a centred island with two black slabs beside it; a faint glow low on each side picks the
-   mood colour up there (outside the window: nothing the window's text sits on changes) */
+   glow up there (outside the window: nothing the window's text sits on changes) */
 @media (min-aspect-ratio: 2/1) and (min-width: 2200px) {
   .stage { background: radial-gradient(26% 55% at 10% 65%, rgb(255 60 90 / .05), transparent 70%), radial-gradient(26% 55% at 90% 65%, rgb(255 60 90 / .05), transparent 70%); }
 }
@@ -542,7 +521,7 @@ html[data-hidden] *, html[data-hidden] *::before, html[data-hidden] *::after { a
 }
 @media (min-width: 901px) and (max-height: 760px) {
   .cmd { height: 56px; }
-  .glance { height: 56px; } .chip { padding-top: 15px; } .chip b { font-size: var(--fs-5); line-height: var(--lh-5); } .chip + .chip::before { top: 12px; bottom: 12px; }
+  .glance { height: 64px; } .chip { padding-top: 10px; } .chip .led { top: 21px; } .chip b { font-size: var(--fs-5); line-height: var(--lh-5); } .chip + .chip::before { top: 12px; bottom: 12px; }
   .detail { padding: 24px 32px 28px; }
   .d-head h2 { font-size: var(--fs-5); line-height: var(--lh-5); } .hero { margin-top: 20px; } .big { font-size: var(--fs-7); line-height: var(--lh-7); } .bar.xl { margin: 12px 0 20px; }
   .tile { padding: 12px 16px 14px; } .tile .tv { font-size: var(--fs-5); line-height: var(--lh-5); margin-top: 4px; } .tiles.gauges .tv { font-size: var(--fs-6); line-height: var(--lh-6); }
@@ -606,7 +585,6 @@ html:has(.palette[open]) .bell { opacity: 0; transition: opacity .12s; }
 @media (max-width: 900px) {
   .stage { padding: 0; }
   .win { height: 100vh; height: 100dvh; min-height: 0; border-radius: 0; animation: none; }
-  .gb { display: none; }
   .foot { border-radius: 0; }
   .cmd { height: 56px; padding: 0 12px 0 16px; gap: 10px; } .clock { display: none; }
   /* the connection pill shrinks to its dot (its text stays for screen readers) and shows its words only when the server is lost */
@@ -620,22 +598,24 @@ html:has(.palette[open]) .bell { opacity: 0; transition: opacity .12s; }
   .win[data-detail] .detail { transform: none; box-shadow: -20px 0 60px #000; }
   .back { display: flex; position: sticky; top: 0; z-index: 3; width: calc(100% + 40px); margin: 0 -20px 20px; padding: 0 20px; height: 52px; background: rgb(14 14 18 / .94); box-shadow: inset 0 -1px 0 rgb(255 255 255 / .06); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); }
   .back:focus-visible { outline-offset: -4px; border-radius: 10px; } /* the bar is full width: a ring outside it is a stray line under the bar, so it is drawn inside */
-  .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .mcards { grid-template-columns: minmax(0, 1fr); }
+  .tiles, .tiles[data-n="3"] { grid-template-columns: repeat(2, minmax(0, 1fr)); } .tiles[data-n="1"] { grid-template-columns: minmax(0, 1fr); }
   .big { font-size: var(--fs-7); line-height: var(--lh-7); }
   .d-head h2 { font-size: var(--fs-5); line-height: var(--lh-5); }
   .d-head { flex-wrap: wrap; gap: 8px 12px; } .d-head .hx { flex-basis: 100%; order: 2; } .d-head .pill { order: 1; margin-top: 0; }
   .tiles.gauges .tv { font-size: var(--fs-6); line-height: var(--lh-6); }
   .kv { grid-template-columns: minmax(80px, 112px) minmax(0, 1fr); } .kv dt { padding-right: 16px; }
   .foot .hide-s, .foot .r button.hide-s { display: none; } .foot #openBtn { display: inline-flex; } .win[data-detail] .foot #openBtn { visibility: hidden; }
-  /* the counters scroll sideways: the edge that has more is faded (view-glance.js sets data-more-l / data-more-r) */
-  .glance { display: flex; overflow-x: auto; scrollbar-width: none; scroll-snap-type: x proximity; overscroll-behavior-x: contain; }
-  .win[data-detail] .glance { display: none; } /* the counters belong to the list: with the detail open they are 64px the detail can have */
+  /* the counters are a 2 x 2 grid: all four show, nothing scrolls sideways */
+  .glance { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(2, 64px); height: auto; }
+  .chip { padding: 10px 16px 0; } .chip + .chip::before { display: none; }
+  .chip:nth-child(even) { box-shadow: inset 1px 0 0 rgb(255 255 255 / .06); } .chip:nth-child(n+3) { box-shadow: inset 0 1px 0 rgb(255 255 255 / .06); } .chip:nth-child(4) { box-shadow: inset 1px 1px 0 rgb(255 255 255 / .06); }
+  .chip .led { top: 21px; }
+  .win[data-detail] .glance { display: none; } /* the counters belong to the list: with the detail open they are the room the detail can have */
   .lede { font-size: var(--fs-5); line-height: var(--lh-5); }
-  .chip { flex: 0 0 auto; width: auto; min-width: 168px; max-width: 240px; padding: 20px 16px 0; scroll-snap-align: start; } .chip b { font-size: var(--fs-5); line-height: var(--lh-5); }
-  .glance[data-more-r] { -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 44px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 44px), transparent); }
-  .glance[data-more-l] { -webkit-mask-image: linear-gradient(270deg, #000 calc(100% - 44px), transparent); mask-image: linear-gradient(270deg, #000 calc(100% - 44px), transparent); }
-  .glance[data-more-l][data-more-r] { -webkit-mask-image: linear-gradient(90deg, transparent, #000 44px, #000 calc(100% - 44px), transparent); mask-image: linear-gradient(90deg, transparent, #000 44px, #000 calc(100% - 44px), transparent); }
+  .chip b { font-size: var(--fs-5); line-height: var(--lh-5); }
+  .ny:nth-child(n+3) { display: none; } /* "Needs you" shows 2 cards */
+  .crow { flex-wrap: wrap; gap: 2px 12px; } .crow .ct { flex: 1 1 100%; white-space: normal; } .crow .cb { flex: 1 1 0; }
+  .lm { width: 130px; }
   .palette { margin-top: 10px; }
   .pal-help dl > div { grid-template-columns: 1fr; }
 }
@@ -733,16 +713,15 @@ html:has(.palette[open]) .bell { opacity: 0; transition: opacity .12s; }
   html:has(.palette[open]) .cmd > * { transition-duration: 1ms; }
 }
 @media (forced-colors: active) {
-  .gb, .spot::before, .spot::after, .fx, #bg, .win::before, .win::after, .pal::before, .pal::after, .eyebrow, .stage::before, .stage::after { display: none; }
+  .spot::before, .spot::after, .fx, #bg, .stage::before, .stage::after { display: none; }
   .bar, .bar > i, .ico, .pill, .dot, .led { forced-color-adjust: none; }
   .ico[data-st]::after { forced-color-adjust: none; } /* the state dot keeps its colour: it is the only thing that says the state */
   /* the sparkline is a line in the text colour; the faded area under it (a gradient) has no meaning without colour */
   .spark .ar { display: none; }
   .spark .ln { stroke: CanvasText; }
   .lede .hi { background: none; -webkit-background-clip: border-box; background-clip: border-box; color: CanvasText; forced-color-adjust: auto; }
-  .lede .lo em { color: CanvasText; text-decoration: underline; }
   /* the metallic digits are a text-clipped gradient: in forced colors they are plain text in the system colour */
-  .big .s > span, .big[data-tone] .s > span, .metal .s > span, .metal[data-tone] .s > span { background: none; -webkit-background-clip: border-box; background-clip: border-box; color: CanvasText; forced-color-adjust: auto; }
+  .big .s > span, .big[data-tone] .s > span { background: none; -webkit-background-clip: border-box; background-clip: border-box; color: CanvasText; forced-color-adjust: auto; }
   .tk > .u { color: CanvasText; }
   .bar.xl > i::before { display: none; }
   .palette .pal { border: 1px solid CanvasText; background: Canvas; }
@@ -758,7 +737,7 @@ html:has(.palette[open]) .bell { opacity: 0; transition: opacity .12s; }
   .items .item, .ev { border-bottom: 1px solid GrayText; }
   .quiet { border-top: 1px solid CanvasText; border-bottom: 1px solid CanvasText; } .quiet[data-long] { border: 1px solid CanvasText; }
   .log .ts, .log .lv { color: GrayText; }
-  .tile, .mcard, .jcard, .log, .code, .cmdline, .messages li, .banner { border: 1px solid CanvasText; }
+  .tile, .ny, .log, .code, .cmdline, .messages li, .banner { border: 1px solid CanvasText; }
   .jm, .jsel, .jq, .bd { border: 1px solid CanvasText; }
   .jbar, .jbar > i, .jdot, .jchip { forced-color-adjust: none; border: 1px solid CanvasText; }
   .jchip[aria-pressed="true"] { outline: 2px solid Highlight; }

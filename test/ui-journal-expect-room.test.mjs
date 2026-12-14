@@ -66,7 +66,7 @@ test('expected failure: no alert, not in the failed counters, in Recently finish
   assert.deepEqual(deriveAlerts(state, NOW).map((a) => a.items[0]).sort(), ['run:main/job-journal/plain', 'run:main/job-journal/surprise'], 'the plain failure and the fail-first run that passed: an expected failure raises no alert');
   assert.deepEqual(sel('recent').sort(), ['run:main/job-journal/expected', 'run:main/job-journal/fine', 'run:main/job-journal/plain', 'run:main/job-journal/surprise']);
   assert.equal(list.counts.failed, 1, 'the glance chip and the Overview count the plain failure only');
-  assert.equal(list.sections.find((s) => s.id === 'fleet').rows[0].sub.includes('1 failed'), true);
+  assert.equal(list.sections.find((s) => s.id === 'fleet').rows[0].sub.includes('failed'), false, 'failures are alerts: the Overview row does not say them');
   assert.equal(fleetOf(state, NOW).find((f) => f.id === 'builder').failed, 1, 'the fleet tile');
 
   const stats = splitStats(state.journal.entries);

@@ -540,6 +540,19 @@ test('the preference survives in localStorage, and a storage that throws (privat
   assert.doesNotThrow(() => saveShaderOn(true));
 });
 
+// Check 23, as the owner changed it (2026-12-14): the page drops its mood (html[data-mood], the glow and the spill: ui-app-render.test.mjs), but the
+// beams stay exactly as they are: on by default, the same shader, with the `mood` uniform they always had. This pin passes on the commit before
+// the redesign by design: it guards what must not change.
+test('23: the beams are unchanged: on with an empty localStorage, and the shader keeps its mood, energy and anchor uniforms and its colour lines', () => {
+  globalThis.localStorage = { getItem: () => null, setItem() {}, removeItem() {} };
+  try {
+    assert.equal(readShaderOn(), true, 'no key means on');
+  } finally {
+    delete globalThis.localStorage;
+  }
+  for (const line of ['uniform float mood; uniform float energy; uniform float ax; uniform float ay;', 'acc*=1.3+.15*mood;', 'vec3 crimson=mix(vec3(.9,.1,.22),vec3(.95,.3,.12),mood*.5), hot=vec3(1.,.5,.58), blue=vec3(.22,.24,.95);', 'col+=blue*g*(1.-core)*(1.-core)*.16*(1.-.4*mood);']) assert.ok(BEAMS_FRAG.includes(line), line);
+});
+
 test('the beams shader: a string with the uniforms the page sets', () => {
   assert.equal(typeof BEAMS_FRAG, 'string');
   assert.match(BEAMS_FRAG, /uniform float mood/);

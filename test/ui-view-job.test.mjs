@@ -117,3 +117,35 @@ test('the big percentage rolls while one job advances, and lands without a roll 
     else delete globalThis.requestAnimationFrame;
   }
 });
+
+// ---- UX round 2: a fact that contradicts another one is not shown, and a tile with no value is not drawn ----
+
+const factLabels = (view) => view.el.querySelectorAll('.kv dt').map((d) => d.textContent);
+const shownTiles = (view) => view.el.querySelectorAll('.tile').filter((t) => !t.hidden).map((t) => t.querySelector('.tl').textContent);
+
+test('26: the job pane never shows "Log quiet for" a span longer than the job\'s elapsed time', async () => {
+  const quiet = (elapsedSec, quietSec) => ({ id: 'g', kind: 'build', label: 'cargo build', state: 'running', elapsedSec, quietSec });
+  assert.deepEqual(factLabels(await mount(quiet(600, 300))), ['Log quiet for'], 'quiet for 5m of 10m: true, and shown');
+  assert.deepEqual(factLabels(await mount(quiet(200, 900))), [], 'quiet for 15m in a job that ran 3m: it contradicts the elapsed time, so it is not shown');
+  assert.deepEqual(factLabels(await mount(quiet(121, 3600))), []);
+  assert.deepEqual(factLabels(await mount(quiet(3600, 3000))), ['Log quiet for']);
+});
+
+test('a CPU of 0.0 cores is not shown for a job whose log grew in the last poll', async () => {
+  const j = (extra) => ({ id: 'g', kind: 'build', label: 'cargo build', state: 'running', elapsedSec: 90, cpu: 0, rssBytes: 2 ** 30, ...extra });
+  assert.deepEqual(shownTiles(await mount(j({ quietSec: 1 }))), ['Elapsed', 'Memory', 'Machine'], 'the log just grew: it is not idle');
+  assert.deepEqual(shownTiles(await mount(j({ quietSec: 200 }))), ['Elapsed', 'CPU', 'Memory', 'Machine'], 'quiet for a while: 0.0 cores is plausible');
+  assert.deepEqual(shownTiles(await mount(j({ quietSec: 1, cpu: 150 }))), ['Elapsed', 'CPU', 'Memory', 'Machine'], 'a real number stays');
+});
+
+test('a tile with no value is not drawn: no dash, no "no data", no "no total reported"', async () => {
+  const view = await mount({ id: 'g', kind: 'build', label: 'cargo build', state: 'running', elapsedSec: 90 });
+  assert.deepEqual(shownTiles(view), ['Elapsed', 'Machine']);
+  assert.equal(view.el.querySelector('.tiles').dataset.n, '2');
+  const text = view.el.querySelectorAll('.tile').filter((t) => !t.hidden).map((t) => t.textContent).join(' ');
+  assert.doesNotMatch(text, /—|no data|not running/);
+  const done = await mount({ id: 'g', kind: 'build', label: 'x', state: 'done', finishedAgoSec: 3, durationSec: 80 });
+  assert.deepEqual(shownTiles(done), ['Elapsed', 'Machine'], 'a finished job: how long it ran, and the machine');
+  const nothing = await mount({ id: 'g', kind: 'build', label: 'x', state: 'done', finishedAgoSec: 3 }, { ...machine(Date.now()), status: 'offline', updatedAt: Date.now() - 600_000 });
+  assert.equal(nothing.el.querySelector('.tiles').hidden, true, 'no value at all: not even the row of tiles');
+});

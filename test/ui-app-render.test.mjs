@@ -83,7 +83,7 @@ async function boot({ hash = '', state = raw(JOBS()), keys = {}, phone = false, 
   };
   const stage = make('main', 'stage');
   const win = make('div', 'win');
-  for (const id of ['conn', 'conn-text', 'clock', 'glance', 'list', 'detail', 'fstat', 'live']) make('div', id, id === 'conn-text' ? els.conn : id === 'conn' ? body : id === 'list' || id === 'detail' || id === 'glance' || id === 'fstat' ? win : body);
+  for (const id of ['conn', 'conn-text', 'clock', 'glance', 'list', 'detail', 'live']) make('div', id, id === 'conn-text' ? els.conn : id === 'conn' ? body : id === 'list' || id === 'detail' || id === 'glance' ? win : body);
   make('div', 'banner', win);
   els.list.classList.add('list');
   make('input', 'q', win);
@@ -151,26 +151,25 @@ async function boot({ hash = '', state = raw(JOBS()), keys = {}, phone = false, 
 
 test('the list is built from the data, the first row is selected and shown, and the address is left alone until the user chooses', async () => {
   const p = await boot();
-  assert.deepEqual(p.keys().filter((k) => !k.startsWith('h:')), ['fleet:overview', 'running:job:a/j1', 'waiting:job:a/j4', 'machines:machine:a', 'machines:machine:b', 'projects:project:app/main', 'recent:job:a/j3', 'recent:job:a/j2'], 'no "Needs attention" section (check 19): running and waiting are two sections, the failure is in Recently finished');
+  assert.deepEqual(p.keys().filter((k) => !k.startsWith('h:')), ['fleet:overview', 'machines:machine:a', 'machines:machine:b', 'running:job:a/j1', 'waiting:job:a/j4', 'projects:project:app/main', 'recent:job:a/j3', 'recent:job:a/j2'], 'no "Needs attention" section (check 19): running and waiting are two sections, the failure is in Recently finished');
   assert.equal(p.rows().filter((r) => r.dataset.key.startsWith('running:')).length, 1, 'the Running section holds as many rows as the Running counter says');
   assert.deepEqual(p.selected(), ['fleet:overview'], 'the first row: the Overview');
   assert.equal(p.title(), 'Overview');
-  assert.match(p.els.detail.querySelector('.lede .hi').textContent, /^1 job running on 1 machine\.$/);
-  assert.equal(p.els.detail.querySelector('.lede .lo').textContent, '1 failed, 1 queued.');
-  assert.equal(p.els.detail.querySelector('.lede .lo em').textContent, '1 failed', 'the failed count is the red part');
+  assert.equal(p.els.detail.querySelector('.lede .hi').textContent, '1 running, 1 waiting.');
+  assert.equal(p.els.detail.querySelector('.lede .lo').hidden, true, 'no steering fact to name: the lede is one sentence, and it carries no red');
   assert.match(p.els.clock.textContent, /^\d{1,2}[:.]\d{2}(\s?[AP]M)?$/i, 'the clock is HH:MM: nothing in the bar ticks');
   assert.equal(p.hash(), '', 'a default selection is not written into the address');
   assert.equal(p.els.list.attrs['aria-activedescendant'], p.row('overview').id);
   assert.match(p.els.glance.textContent, /running/);
   assert.equal(p.els.clock.textContent.length > 0, true);
   assert.equal(p.els.conn.dataset.state, 'live');
-  assert.match(p.els.fstat.textContent, /2 machines · 1 job running/);
+  assert.equal(p.els.fstat, undefined, 'no footer line says the fleet a second time');
 });
 
 test('the list sections are groups named by their headers, and every row is an option inside one', async () => {
   const p = await boot();
   const groups = p.els.list.querySelectorAll('[role="group"]');
-  assert.deepEqual(groups.map((g) => g.firstChild.firstChild.textContent), ['Fleet', 'Running', 'Waiting', 'Machines', 'Projects', 'Recently finished']);
+  assert.deepEqual(groups.map((g) => g.firstChild.firstChild.textContent), ['Fleet', 'Machines', 'Running', 'Waiting', 'Branches', 'Recently finished']);
   for (const g of groups) {
     const head = g.firstChild;
     assert.equal(g.attrs['aria-labelledby'], head.id, 'named by its header');
@@ -192,8 +191,12 @@ test('click and arrow keys select, write #sel= into the address, and the highlig
   assert.equal(e.defaultPrevented, true);
   assert.equal(p.hash(), '#sel=job%3Aa%2Fj4');
   p.press('ArrowDown');
-  p.press('ArrowDown');
-  assert.equal(p.title(), 'Beta', 'the machine rows follow the running ones');
+  assert.equal(p.hash(), '#sel=project%3Aapp%2Fmain', 'the branch row follows the waiting ones');
+  p.press('ArrowUp');
+  p.press('ArrowUp');
+  assert.deepEqual(p.selected(), ['running:job:a/j1']);
+  p.press('ArrowUp');
+  assert.equal(p.title(), 'Beta', 'the machine rows come before the running ones');
   assert.equal(p.hash(), '#sel=machine%3Ab');
   p.press('ArrowUp');
   assert.equal(p.title(), 'Alpha');
@@ -260,8 +263,8 @@ test('the search field is the combobox of the list: it mirrors the active row, s
   const q = p.els.q;
   assert.equal(q.attrs['aria-activedescendant'], p.row('overview').id);
   assert.equal(q.attrs['aria-activedescendant'], p.els.list.attrs['aria-activedescendant']);
-  p.press('ArrowDown', { target: q });
-  assert.equal(p.title(), 'job j1');
+  for (let i = 0; i < 3; i++) p.press('ArrowDown', { target: q });
+  assert.equal(p.title(), 'job j1', 'past the two machines');
   assert.equal(q.attrs['aria-activedescendant'], p.row('job:a/j1').id, 'moved with the arrow key typed in the field');
   q.value = 'zzzz';
   q.dispatch('input');
@@ -277,8 +280,8 @@ test('a selected job that disappears: the row that now has its place is selected
   await p.poll();
   assert.equal(p.rows().length, 7);
   assert.deepEqual(p.selected(), [p.rows()[at].dataset.key], 'the row at the same place in the list, not the first one');
-  assert.equal(p.title(), 'Alpha');
-  assert.equal(p.hash(), '#sel=machine%3Aa', 'the address no longer names the job that is gone');
+  assert.equal(p.title(), 'App / main', 'the branch row took its place');
+  assert.equal(p.hash(), '#sel=project%3Aapp%2Fmain', 'the address no longer names the job that is gone');
   p.row('job:a/j3', 'recent').click();
   p.answer.state = raw([job('j1', 'running', { elapsedSec: 95 })], 2);
   await p.poll();
@@ -538,10 +541,10 @@ test('a job of a machine that is offline reads "last seen", is grey, and keeps i
   const state = raw(JOBS(), 0, { a: { status: 'offline', updatedAt: Date.now() - 300_000, error: 'ssh: timed out' } });
   const p = await boot({ hash: '#sel=job%3Aa%2Fj1', state });
   const pane = p.els.detail;
-  assert.equal(pane.querySelector('.pill').textContent, 'Unknown · Alpha offline', 'not "Building" or "Running"');
+  assert.equal(pane.querySelector('.pill').textContent, 'Unknown · Alpha not answering', 'not "Building" or "Running"');
   assert.equal(pane.querySelector('.pill').dataset.tone, 'gray');
   assert.equal(pane.querySelector('.dv').dataset.stale, '');
-  assert.match(pane.querySelector('.banner').textContent, /Alpha offline for 5m · showing the last values/);
+  assert.match(pane.querySelector('.banner').textContent, /Alpha not answering · last seen 5m ago · the job may have finished since/);
   assert.match(pane.textContent, /40%/, 'the frozen numbers stay readable');
   assert.equal(pane.querySelector('.bar.xl').dataset.running, undefined, 'no sheen');
   assert.equal(p.rows().some((r) => r.parts.row.state === 'running'), false, 'it is not in the Running section');
@@ -552,8 +555,8 @@ test('a job of a machine that is offline reads "last seen", is grey, and keeps i
   assert.equal(rows.find((r) => r.parts.row.sel === 'job:a/j1').dataset.dim, '');
   const overview = await boot({ state });
   assert.match(overview.els.detail.textContent, /Nothing is running on the machines that answer\. 2 jobs were running on Alpha/, 'the Overview does not list them as running');
-  assert.equal(overview.els.detail.querySelectorAll('.jcard').length, 0);
-  assert.equal(overview.els.detail.querySelector('.quiet').hidden, false, 'the quiet line stands where the cards would');
+  assert.equal(overview.els.detail.querySelectorAll('.crow').length, 0, 'no row: nothing runs');
+  assert.equal(overview.els.detail.querySelector('.quiet').hidden, false, 'the quiet line stands where the rows would');
   assert.equal(overview.els.detail.querySelector('.quiet').dataset.long, '', 'a sentence about machines that do not answer wraps in a box of its own');
   assert.equal(overview.els.detail.querySelector('.quiet .last').textContent, 'Last: job j3 finished 5m ago', 'and says what finished last (counted from the machine\'s own report)');
 });
@@ -561,9 +564,9 @@ test('a job of a machine that is offline reads "last seen", is grey, and keeps i
 test('a machine that says "online" but has not reported for more than two intervals and the poll limit reads like an offline one (a stalled stream)', async () => {
   const stalled = (age) => raw(JOBS(), 0, { a: { status: 'online', updatedAt: Date.now() - age, intervalMs: 3000, timeoutMs: 1000 } }); // limit: 2 x 3 s + 1 s
   const p = await boot({ hash: '#sel=job%3Aa%2Fj1', state: stalled(9000) });
-  assert.equal(p.els.detail.querySelector('.pill').textContent, 'Unknown · Alpha offline', 'three intervals without a report: not "Building"');
+  assert.equal(p.els.detail.querySelector('.pill').textContent, 'Unknown · Alpha not answering', 'three intervals without a report: not "Building"');
   assert.equal(p.els.detail.querySelector('.dv').dataset.stale, '');
-  assert.match(p.els.detail.querySelector('.banner').textContent, /Alpha offline for 9s · showing the last values/);
+  assert.match(p.els.detail.querySelector('.banner').textContent, /Alpha not answering · last seen 9s ago/);
   assert.equal(p.rows().some((r) => r.parts.row.state === 'running'), false, 'it is not in the Running section');
   const m = await boot({ hash: '#sel=machine%3Aa', state: stalled(9000) });
   const row = m.els.detail.querySelectorAll('.jl .row').find((r) => r.parts.row.sel === 'job:a/j1');
@@ -578,7 +581,7 @@ test('a paused machine reads like an offline one: its jobs are "Unknown", grey, 
   const p = await boot({ hash: '#sel=job%3Aa%2Fj1', state });
   const pane = p.els.detail;
   assert.equal(pane.querySelector('.pill').textContent, 'Unknown · Alpha paused');
-  assert.match(pane.querySelector('.banner').textContent, /Alpha paused · showing the last values/);
+  assert.match(pane.querySelector('.banner').textContent, /Alpha paused · last seen 2m ago · the job may have finished since/);
   assert.equal(pane.querySelector('.bar.xl').dataset.running, undefined);
   assert.equal(pane.querySelector('.dv').dataset.stale, '');
   assert.equal(p.rows().filter((r) => r.parts.row.type === 'job').some((r) => r.dataset.state === 'running'), false, 'no row says running');
@@ -598,9 +601,9 @@ test('an unlabelled running job of a paused machine: the hero says when it was l
   assert.equal(pane.querySelector('.pill').textContent, 'Unknown · Alpha paused');
   assert.doesNotMatch(pane.textContent, /Building/);
   assert.match(pane.textContent, /last seen 2m ago/);
-  assert.match(pane.textContent, /showing the last values/);
+  assert.match(pane.textContent, /the job may have finished since/);
   assert.equal(pane.querySelector('.kv').parent.hidden, true, 'no facts to list: the block that would repeat the state and the machine the header already names is hidden');
-  assert.match(pane.textContent, /Machine—+paused/, 'the machine tile says paused');
+  assert.equal(pane.querySelectorAll('.tile').find((t) => t.querySelector('.tl').textContent === 'Machine').hidden, true, 'no tile that has no value to show: the pill and the banner say paused');
   assert.doesNotMatch(pane.textContent, /Alpha is offline/);
 });
 
@@ -609,8 +612,8 @@ test('a finished job counts its age from its machine\'s own report: the old fail
   const p = await boot({ state });
   assert.equal(p.row('job:a/old', 'attention'), undefined, 'not under Needs attention');
   assert.equal(p.row('job:a/old', 'recent').parts.text.textContent, 'failed · 1h ago', 'a failure says so in words, not only in red');
-  assert.equal(p.root.dataset.mood === 'bad', false, 'and the background is not red for it');
-  assert.match(p.els.glance.textContent, /offline|Alpha/i);
+  assert.equal(p.root.dataset.mood, undefined, 'the page has no mood: nothing in the window turns red');
+  assert.match(p.els.glance.textContent, /alerts/, 'the four counters are there');
   const pane = (await boot({ hash: '#sel=job%3Aa%2Fold', state })).els.detail;
   assert.match(pane.querySelector('.banner').textContent, /Failed 1h ago/, 'the job view says the same');
 });
@@ -621,9 +624,7 @@ test('Reconnecting: the page does not look alive: the elapsed time and "ago" sto
   const t0 = realNow();
   restore.push(() => { Date.now = realNow; });
   const elapsed = () => p.els.detail.querySelectorAll('.tile')[0].textContent;
-  const fstat = () => p.els.fstat.textContent;
   assert.equal(p.gl.uniforms.energy, 0.2, 'one job runs: the beams drift');
-  assert.doesNotMatch(fstat(), /updated/, 'live: the footer does not tick');
   Date.now = () => t0 + 3000;
   p.tick();
   const live = elapsed();
@@ -636,13 +637,10 @@ test('Reconnecting: the page does not look alive: the elapsed time and "ago" sto
   assert.match(p.els['conn-text'].textContent, /^Reconnecting · \d+s$/);
   assert.notEqual(frozen, live, 'it stopped a little later than the last live draw');
   assert.equal(p.gl.uniforms.energy, 0, 'the beams are idle');
-  assert.match(fstat(), /updated \d+s ago$/, 'stale: the footer says how old the data is (amber in CSS)');
-  const frozenStat = fstat();
   for (const s of [20, 60, 600]) {
     Date.now = () => t0 + s * 1000;
     p.tick();
     assert.equal(elapsed(), frozen, `${s}s without an answer: the elapsed time does not move`);
-    assert.equal(fstat(), frozenStat, '"updated … ago" does not keep counting');
     assert.match(p.els['conn-text'].textContent, new RegExp(`Reconnecting · ${s}s`), 'only the connection line counts');
   }
   p.answer.state = raw(JOBS(), 1);
@@ -684,29 +682,29 @@ test('the detail pane\'s job lists are lists of buttons (not a listbox with noth
   assert.equal(heading.attrs.tabindex, '-1');
 
   const overview = await boot();
-  const card = overview.els.detail.querySelectorAll('.mcard').find((c) => /Beta/.test(c.textContent));
-  card.focus();
-  card.click();
-  assert.equal(dom.document.activeElement, overview.els.detail.querySelector('h2'), 'a machine card too');
+  const lane = overview.els.detail.querySelectorAll('.lane').find((c) => /Beta/.test(c.textContent));
+  lane.focus();
+  lane.click();
+  assert.equal(dom.document.activeElement, overview.els.detail.querySelector('h2'), 'a machine lane too');
 
   const list2 = await boot();
   list2.row('machine:a', 'machines').click();
   assert.notEqual(dom.document.activeElement, list2.els.detail.querySelector('h2'), 'a choice in the main list leaves the focus where it is');
 });
 
-test('the job tiles: a running job whose collector gives no CPU or memory says "no data", a job that is not running says "not running"', async () => {
+test('the job tiles: a tile with no value is not drawn (no "—", no "no data", no "not running")', async () => {
+  const shown = (p) => p.els.detail.querySelectorAll('.tile').filter((t) => !t.hidden).map((t) => t.querySelector('.tl').textContent);
   const run = await boot({ hash: '#sel=job%3Aa%2Fj1' });
-  const [, cpu, mem] = run.els.detail.querySelectorAll('.tile');
-  assert.match(cpu.querySelector('.ts').textContent, /^no data$/);
-  assert.match(mem.querySelector('.ts').textContent, /^no data$/);
+  assert.deepEqual(shown(run), ['Elapsed', 'Machine'], 'a running job whose collector gives no CPU or memory: those two tiles are left out');
+  assert.equal(run.els.detail.querySelector('.tiles').dataset.n, '2');
+  assert.doesNotMatch(run.els.detail.querySelectorAll('.tile').filter((t) => !t.hidden).map((t) => t.textContent).join(' '), /no data|not running|—/);
   const withData = await boot({ hash: '#sel=job%3Aa%2Fj1', state: raw([job('j1', 'running', { cpu: 150, rssBytes: 2 * GB, children: 3 })]) });
+  assert.deepEqual(shown(withData), ['Elapsed', 'CPU', 'Memory', 'Machine']);
   const [, cpu2, mem2] = withData.els.detail.querySelectorAll('.tile');
   assert.match(cpu2.querySelector('.ts').textContent, /^of 4 cores$/, 'one short line under the number');
   assert.match(mem2.querySelector('.ts').textContent, /3 child processes/);
   const done = await boot({ hash: '#sel=job%3Aa%2Fj3' });
-  const [, cpu3, mem3] = done.els.detail.querySelectorAll('.tile');
-  assert.match(cpu3.querySelector('.ts').textContent, /^not running$/);
-  assert.match(mem3.querySelector('.ts').textContent, /^not running$/);
+  assert.deepEqual(shown(done), ['Elapsed', 'Machine'], 'a finished job has no CPU or memory of its own');
 });
 
 test('thirteen failures are thirteen alerts behind the bell, none in the list but Recently finished; Open selects the job and reads the alert', async () => {
@@ -838,10 +836,10 @@ test('a config error shows a strip inside the window that opens the notice; no e
   assert.equal(p.els.banner.hidden, true, 'the error is gone');
 });
 
-test('Overview: a machine card selects that machine; with no machines the list and the pane explain how to add one', async () => {
+test('Overview: a machine lane selects that machine; with no machines the list and the pane explain how to add one', async () => {
   const p = await boot();
-  const card = p.els.detail.querySelectorAll('.mcard').find((c) => /Beta/.test(c.textContent));
-  card.click();
+  const lane = p.els.detail.querySelectorAll('.lane').find((c) => /Beta/.test(c.textContent));
+  lane.click();
   assert.equal(p.title(), 'Beta');
   assert.equal(p.hash(), '#sel=machine%3Ab');
   const none = await boot({ state: { generatedAt: Date.now(), config: { version: 2, generation: 1 }, projects: [], machines: [] } });
@@ -849,17 +847,23 @@ test('Overview: a machine card selects that machine; with no machines the list a
   assert.match(none.els.detail.textContent, /machine-monitor add laptop/);
 });
 
-test('Overview: a machine card is a button of spans only; an offline machine with no GPU has no GPU meter either', async () => {
+test('Overview: a machine lane is a button of spans only; a machine that does not answer says so in place of its figures', async () => {
   const offline = raw(JOBS(), 0, { a: { status: 'offline', updatedAt: Date.now() - 300_000, error: 'ssh: timed out' } });
   const p = await boot({ state: offline });
-  const cards = p.els.detail.querySelectorAll('.mcard');
-  assert.equal(cards.length, 2);
-  for (const card of cards) assert.equal(card.querySelectorAll('div').length, 0, 'phrasing content inside a <button>');
-  const alpha = cards.find((c) => /Alpha/.test(c.textContent));
-  const meters = alpha.querySelectorAll('.mrow');
-  assert.deepEqual(meters.map((m) => m.hidden), [false, true], 'memory stays (as "-"), the GPU meter that has nothing to show is hidden');
-  assert.equal(alpha.querySelector('.metal .sr-only').textContent, '-', 'the CPU number is a dash for a machine that does not answer');
-  assert.equal(alpha.querySelector('.ico').dataset.st, 'stale', 'its dot is grey');
+  const lanes = p.els.detail.querySelectorAll('.lane');
+  assert.equal(lanes.length, 2);
+  for (const lane of lanes) assert.equal(lane.querySelectorAll('div').length, 0, 'phrasing content inside a <button>');
+  const alpha = lanes.find((c) => /Alpha/.test(c.textContent));
+  assert.equal(alpha.querySelector('.ln').textContent, 'Alpha');
+  assert.equal(alpha.querySelector('.la').hidden, false);
+  assert.equal(alpha.querySelector('.la').textContent, 'not answering · last seen 5m ago', 'Alpha not answering · last seen 5m ago');
+  assert.deepEqual(alpha.querySelectorAll('.lm').map((m) => m.hidden), [true, true], 'its CPU and memory are not shown: they are last values of a machine that does not answer');
+  assert.equal(alpha.querySelector('.ls').hidden, true);
+  assert.equal(alpha.querySelector('.ld').dataset.tone, 'gray', 'its dot is grey');
+  const beta = lanes.find((c) => /Beta/.test(c.textContent));
+  assert.deepEqual(beta.querySelectorAll('.lm').map((m) => m.hidden), [false, false]);
+  assert.equal(beta.querySelector('.la').hidden, true);
+  assert.match(beta.querySelector('.lm b').textContent, /^20%$/);
 });
 
 test('palette: "Overview" is a view; choosing it from another selection shows the Overview', async () => {
@@ -882,16 +886,16 @@ test('phone: the window narrowed with the focus inside the open detail pane: the
   assert.equal(dom.document.activeElement, p.els.list);
 });
 
-test('the counters read the layout (scrollWidth) only on a small screen', async () => {
+test('the counters never read the layout: they are a 2 x 2 grid on a small screen, not a scroller', async () => {
   const wide = await boot();
   let reads = 0;
   Object.defineProperty(wide.els.glance, 'scrollWidth', { get: () => (reads++, 400), configurable: true });
   wide.tick();
   wide.answer.state = raw(JOBS());
   await wide.poll();
-  assert.equal(reads, 0, 'a wide window: no layout read after a render');
   wide.setPhone(true);
-  assert.ok(reads > 0, 'a small one: the fades are measured');
+  wide.tick();
+  assert.equal(reads, 0, 'nothing is measured, wide or small');
 });
 
 test('300 jobs: a render with nothing new writes next to nothing; a poll that changes one job writes a handful', async (t) => {
@@ -926,8 +930,8 @@ test('300 jobs: a render with nothing new writes next to nothing; a poll that ch
 
 const withHealth = (n, cpu) => raw(JOBS(), n, { a: { health: { cpu: { pct: cpu, cores: 4 }, mem: { used: GB, total: 4 * GB } } } });
 
-test('Overview: a sparkline is drawn once per new sample and not at all between samples', async () => {
-  const p = await boot();
+test('a machine pane: a sparkline is drawn once per new sample and not at all between samples', async () => {
+  const p = await boot({ hash: '#sel=machine%3Aa' });
   const marks = new Map();
   const watch = () => {
     for (const el of p.els.detail.querySelectorAll('.spark path')) {
@@ -938,7 +942,7 @@ test('Overview: a sparkline is drawn once per new sample and not at all between 
       marks.set(el, n);
     }
   };
-  assert.equal(p.els.detail.querySelectorAll('.spark').length, 2, 'one chart per machine');
+  assert.equal(p.els.detail.querySelectorAll('.spark').length, 3, 'one chart each for CPU, memory and GPU: the Overview lanes carry none');
   assert.equal(p.els.detail.querySelector('.spark .ln').attrs.d, '', 'one sample is not a line yet');
   for (const n of [1, 2]) {
     p.answer.state = withHealth(n, 10 + n);
@@ -954,7 +958,7 @@ test('Overview: a sparkline is drawn once per new sample and not at all between 
   p.answer.state = same;
   await p.poll();
   const afterOne = [...marks.values()].reduce((s, m) => s + m.d, 0);
-  assert.equal(afterOne, 4, 'a new sample: the line and the area of each of the two charts, once');
+  assert.ok(afterOne >= 4 && afterOne % 2 === 0, `a new sample: the line and the area of each chart that has data, once (${afterOne})`);
   await p.poll();
   p.tick();
   assert.equal([...marks.values()].reduce((s, m) => s + m.d, 0), afterOne, 'the same report again adds no sample');
@@ -970,11 +974,10 @@ test('Overview: a sparkline is drawn once per new sample and not at all between 
 
 // ---- round 3: the charts are full on load (history from the server), the quiet Overview, the footer that does not tick ----
 
-test('the server\'s history is asked once at load and once after a reconnect, merged with the live samples, never on a steady poll; the chart says "last 5 min"', async () => {
-  const p = await boot();
+test('the server\'s history is asked once at load and once after a reconnect, merged with the live samples, never on a steady poll (the charts are in the machine pane)', async () => {
+  const p = await boot({ hash: '#sel=machine%3Aa' });
   await settle();
   assert.equal(p.calls.history, 1, 'asked once at load');
-  assert.equal(p.els.detail.querySelectorAll('.dsec h3 span').some((s) => s.textContent === 'last 5 min'), true, 'the heading of the charts says how far back they go');
   const t0 = p.answer.state.machines[0].updatedAt;
   const rows = Array.from({ length: 12 }, (_, i) => [t0 - (12 - i) * 5000, 10 + i, 25, null]);
   p.answer.history = { generatedAt: t0, windowS: 300, machines: { a: rows, ghost: [[1, 1, 1, 1]] } };
@@ -1055,10 +1058,9 @@ test('the first-load entrance (html[data-boot]) is over after 1.2 s and never co
   assert.equal('boot' in p.root.dataset, false, 'and a later render does not bring it back');
 });
 
-test('the footer does not tick: the fleet line is the same text from poll to poll, and no write happens in a steady render', async () => {
+test('the footer holds the brand and the key hints, no fleet line; a steady render writes at most one thing (the clock)', async () => {
   const p = await boot();
-  const before = p.els.fstat.textContent;
-  assert.doesNotMatch(before, /updated/);
+  assert.equal(p.els.fstat, undefined, 'no footer line, no badge above the window: the fleet is said once, in the counters');
   const realNow = Date.now;
   const t = realNow();
   restore.push(() => { Date.now = realNow; });
@@ -1067,17 +1069,15 @@ test('the footer does not tick: the fleet line is the same text from poll to pol
   p.tick();
   writes.count = 0;
   p.tick();
-  assert.equal(p.els.fstat.textContent, before);
   assert.ok(writes.count <= 1, `a steady render writes at most one thing (the clock): ${writes.count}`);
 });
 
-test('a quiet Overview: one line "Nothing running. Last: <job> failed 1h ago" (the job selects itself), "N machines idle" under "All quiet.", zero counters are quiet', async () => {
+test('a quiet Overview: one line "Nothing running. Last: <job> failed 1h ago" (the job selects itself), "All quiet." with no steering fact, zero counters are quiet', async () => {
   const state = raw([job('old', 'failed', { finishedAgoSec: 7200, label: 'Ghidra · old-sample' }), job('ok', 'done', { finishedAgoSec: 300 })], 0);
   const p = await boot({ state });
   const pane = p.els.detail;
-  assert.equal(pane.querySelector('.dv').dataset.quiet, '', 'the machine cards\' charts take the room');
   assert.equal(pane.querySelector('.lede .hi').textContent, 'All quiet.');
-  assert.equal(pane.querySelector('.lede .lo').textContent, '2 machines idle.');
+  assert.equal(pane.querySelector('.lede .lo').hidden, true, 'nothing to name: no second line');
   const quiet = pane.querySelector('.quiet');
   assert.equal(quiet.hidden, false);
   assert.equal(quiet.dataset.long, undefined);
@@ -1085,7 +1085,7 @@ test('a quiet Overview: one line "Nothing running. Last: <job> failed 1h ago" (t
   assert.equal(quiet.querySelector('.last').textContent, 'Last: job ok finished 5m ago');
   assert.equal(quiet.querySelector('.last button').textContent, 'job ok');
   const chips = p.els.glance.querySelectorAll('.chip');
-  assert.deepEqual(chips.map((c) => c.dataset.zero), ['', '', undefined, undefined], 'running and queued are zeros; the old failure is an unread alert (an error, 2 h old: it lasts 8 h), and the machines ratio is a fact');
+  assert.deepEqual(chips.map((c) => c.dataset.zero), ['', '', '', undefined], 'running, waiting and idle are zeros; the old failure is an unread alert (an error, 2 h old: it lasts 8 h)');
   quiet.querySelector('.last button').click();
   assert.equal(p.title(), 'job ok', 'the job in the line selects it');
   assert.equal(p.hash(), '#sel=job%3Aa%2Fok');
@@ -1093,11 +1093,10 @@ test('a quiet Overview: one line "Nothing running. Last: <job> failed 1h ago" (t
   const old = p.row('job:a/old', 'recent');
   assert.equal(old.parts.text.dataset.tone, 'muted');
   assert.equal(old.parts.ico.dataset.st, 'bad');
-  // something runs: no quiet line, no quiet charts, the zero counter is bright again
+  // something runs: no quiet line, the zero counter is bright again
   p.answer.state = raw([job('r', 'running', { elapsedSec: 10 })], 1);
   await p.poll();
   p.row('overview').click();
-  assert.equal(p.els.detail.querySelector('.dv').dataset.quiet, undefined);
   assert.equal(p.els.detail.querySelector('.quiet').hidden, true);
   assert.equal(p.els.glance.querySelectorAll('.chip')[0].dataset.zero, undefined);
 });
@@ -1114,34 +1113,34 @@ test('a machine pane has sparklines for CPU, memory and GPU (not the disk), hidd
   assert.deepEqual(p.els.detail.querySelectorAll('.tile').slice(0, 3).map((t) => t.querySelector('.spark').hidden), [false, false, false]);
 });
 
-test('Overview: running jobs are cards (at most six, then "+N more"), a total gives a percentage and a head, none a hatched track and "no total"', async () => {
-  const jobs = Array.from({ length: 8 }, (_, i) => job(`r${i}`, 'running', { label: `run ${i}`, elapsedSec: 200, progress: i === 0 ? { done: 58, total: 100, etaSeconds: 160 } : undefined }));
+test('Overview: running jobs are compact rows (at most six, then "N more →"), a total gives a percentage and a bar, none no bar', async () => {
+  const jobs = Array.from({ length: 8 }, (_, i) => job(`r${i}`, 'running', { label: `run ${i}`, elapsedSec: 200 - i, progress: i === 0 ? { done: 58, total: 100, etaSeconds: 160 } : undefined }));
   const p = await boot({ state: raw(jobs) });
-  const cards = p.els.detail.querySelectorAll('.jcard');
-  assert.equal(cards.length, 6);
-  assert.equal(p.els.detail.querySelector('.more').textContent, '+2 more');
-  assert.equal(p.els.detail.querySelector('.more').hidden, false);
-  const first = cards[0];
-  assert.equal(first.querySelector('.pc .sr-only').textContent, '58%');
-  assert.equal(first.querySelector('.bar').dataset.indet, undefined);
-  assert.match(first.querySelector('.ft').textContent, /^3m~2m left$/, 'a minute at a time: nothing ticks every second');
-  const plain = cards[1];
-  assert.equal(plain.querySelector('.pc').hidden, true);
-  assert.equal(plain.querySelector('.bar').dataset.indet, '', 'no total: a hatched track with no head');
-  assert.match(plain.querySelector('.ft').textContent, /no total/);
-  assert.equal(plain.querySelectorAll('div').length, 0, 'a card is a button: phrasing content only');
-  cards[2].click();
-  assert.equal(p.title(), 'run 2', 'a card opens the job');
+  const rows = p.els.detail.querySelector('.crows.rn').querySelectorAll('.crow');
+  assert.equal(rows.length, 6);
+  const more = p.els.detail.querySelectorAll('.more').filter((m) => !m.hidden);
+  assert.deepEqual(more.map((m) => m.textContent), ['2 more →']);
+  const first = rows.find((r) => r.querySelector('.ct').textContent === 'run 0');
+  assert.equal(first.querySelector('.cr').textContent, '58%');
+  assert.equal(first.querySelector('.bar').hidden, false);
+  const plain = rows.find((r) => r.querySelector('.ct').textContent === 'run 1');
+  assert.equal(plain.querySelector('.bar').hidden, true, 'no total: no bar');
+  assert.equal(plain.querySelectorAll('div').length, 0, 'a row is a button: phrasing content only');
+  assert.equal(plain.querySelectorAll('.tk').length, 0, 'no rolling digit in a row');
+  plain.click();
+  assert.equal(p.title(), 'run 1', 'a row opens the job');
 });
 
-test('Overview: with 30 running and 5 queued jobs the line says "+29 more" and the heading counts like the lede, not the first 20', async () => {
-  const jobs = [...Array.from({ length: 30 }, (_, i) => job(`r${i}`, 'running', { label: `run ${i}`, elapsedSec: 200 })), ...Array.from({ length: 5 }, (_, i) => job(`q${i}`, 'queued', { label: `wait ${i}` }))];
+test('Overview: with 30 running and 8 waiting jobs the Running rows stop at six, the Waiting rows at five, and the headings count like the lede', async () => {
+  const jobs = [...Array.from({ length: 30 }, (_, i) => job(`r${i}`, 'running', { label: `run ${i}`, elapsedSec: 200 })), ...Array.from({ length: 8 }, (_, i) => job(`q${i}`, 'queued', { label: `wait ${i}` }))];
   const p = await boot({ state: raw(jobs) });
-  assert.equal(p.els.detail.querySelectorAll('.jcard').length, 6, 'cards stay at six');
-  assert.equal(p.els.detail.querySelector('.more').textContent, '+29 more', 'of 35 listed, not of 20');
-  assert.equal(p.els.detail.querySelector('.lede .hi').textContent, '30 jobs running on 1 machine.');
-  const heading = p.els.detail.querySelectorAll('h3').map((h) => h.textContent).find((t) => t.startsWith('Running now'));
-  assert.equal(heading, 'Running now30 · 5 queued', 'the heading count is the lede\'s');
+  const pane = p.els.detail;
+  assert.equal(pane.querySelector('.crows.rn').querySelectorAll('.crow').length, 6);
+  assert.equal(pane.querySelector('.crows.wt').querySelectorAll('.crow').length, 5);
+  assert.deepEqual(pane.querySelectorAll('.more').filter((m) => !m.hidden).map((m) => m.textContent), ['3 more →', '24 more →'], 'Waiting, then Running');
+  assert.equal(pane.querySelector('.lede .hi').textContent, '30 running, 8 waiting.');
+  const headings = pane.querySelectorAll('h3').map((h) => h.textContent);
+  assert.ok(headings.some((t) => t.startsWith('Running (30)')) && headings.some((t) => t.startsWith('Waiting (8)')), headings.join(' | '));
 });
 
 test('the job card and the Overview line stay put while the clock runs: a second tick writes nothing but the footer', async () => {
@@ -1172,15 +1171,15 @@ test('the detail pane rises from the side the arrow key went: data-dir down movi
   assert.equal(p.els.detail.dataset.dir, 'down', 'a click further down');
 });
 
-test('a finished job shows no CPU or memory tiles (Elapsed and Load fill the row) and its log is "Last lines"; a running one has all four and "Log"', async () => {
-  const state = raw([job('j1', 'running', { log: ['one'] }), job('j3', 'done', { log: ['built it', 'done'] })]);
+test('a finished job shows no CPU or memory tiles (Elapsed and Machine fill the row) and its log is "Last lines"; a running one with numbers has all four and "Log"', async () => {
+  const state = raw([job('j1', 'running', { log: ['one'], cpu: 120, rssBytes: GB }), job('j3', 'done', { log: ['built it', 'done'] })]);
   const done = (await boot({ hash: '#sel=job%3Aa%2Fj3', state })).els.detail;
   const tiles = done.querySelector('.tiles');
-  assert.equal(tiles.dataset.two, '');
+  assert.equal(tiles.dataset.n, '2');
   assert.deepEqual(done.querySelectorAll('.tile').map((t) => t.hidden), [false, true, true, false]);
   assert.equal(done.querySelectorAll('.dsec h3').find((h3) => /Last lines|Log/.test(h3.textContent)).textContent, 'Last lines');
   const run = (await boot({ hash: '#sel=job%3Aa%2Fj1', state })).els.detail;
-  assert.equal(run.querySelector('.tiles').dataset.two, undefined);
+  assert.equal(run.querySelector('.tiles').dataset.n, '4');
   assert.deepEqual(run.querySelectorAll('.tile').map((t) => t.hidden), [false, false, false, false]);
   assert.equal(run.querySelectorAll('.dsec h3').find((h3) => /Last lines|Log/.test(h3.textContent)).textContent, 'Log');
   const head = done.querySelector('.d-head .ico.lg');
@@ -1388,4 +1387,133 @@ test('the toast is announced at most once in 5 seconds: a second error 2 s later
   p.clock.advance(100); // 5 s
   p.tick();
   assert.match(said(), /error: job boom2 failed on Alpha/, 'now');
+});
+
+// ---- UX round 2: the Overview as a steering page, words, counters, visuals (checks 19-21, 23-25) ----
+
+const countOf = (chip) => chip.querySelector('.sr-only').textContent;
+const ancestorsHidden = (el, stop) => {
+  for (let n = el; n && n !== stop; n = n.parent) if (n.attrs && n.attrs['aria-hidden'] === 'true') return true;
+  return false;
+};
+
+test('19: no list section "attention"; Running and Waiting are two sections whose row counts are the Running and Waiting counters', async () => {
+  const jobs = [...Array.from({ length: 3 }, (_, i) => job(`r${i}`, 'running', { label: `run ${i}` })), ...Array.from({ length: 2 }, (_, i) => job(`q${i}`, 'queued', { label: `wait ${i}` })), job('bad', 'failed', { finishedAgoSec: 30 })];
+  const p = await boot({ state: raw(jobs) });
+  assert.equal(p.rows().some((r) => r.dataset.key.startsWith('attention:')), false);
+  const [running, waiting] = p.els.glance.querySelectorAll('.chip');
+  assert.equal(p.rows().filter((r) => r.dataset.key.startsWith('running:')).length, Number(countOf(running)));
+  assert.equal(p.rows().filter((r) => r.dataset.key.startsWith('waiting:')).length, Number(countOf(waiting)));
+  assert.deepEqual([countOf(running), countOf(waiting)], ['3', '2']);
+});
+
+test('20: no rendered text says "queued": the list, the counters, the Overview, a machine, a waiting job and the palette say "waiting"', async () => {
+  const seen = [];
+  for (const hash of ['', '#sel=machine%3Aa', '#sel=job%3Aa%2Fj4', '#sel=job%3Aa%2Fj1']) {
+    const p = await boot({ hash });
+    seen.push([hash, [p.els.list, p.els.glance, p.els.detail].map((e) => e.textContent).join('\n')]);
+  }
+  const p = await boot();
+  dom.fire('keydown', { key: 'k', ctrlKey: true });
+  const input = p.els.palette.querySelector('.pal-input');
+  input.value = 'job';
+  input.dispatch('input');
+  seen.push(['the palette', p.els.palette.textContent]);
+  for (const [where, text] of seen) assert.doesNotMatch(text, /queued/i, where);
+  assert.match(seen[0][1], /waiting/);
+});
+
+test('21: a row\'s sub-line has at most three parts, a row at most one chip, in the list and in the Overview rows', async () => {
+  const jobs = [job('j1', 'running', { elapsedSec: 90, policy: { state: 'warn' }, inWorktreeOf: 'x' }), job('j2', 'running'), job('j4', 'queued'), job('j3', 'done'), job('j5', 'failed', { finishedAgoSec: 10 })];
+  const p = await boot({ state: raw(jobs) });
+  const rows = p.rows().filter((r) => r.parts.row.type !== 'overview');
+  assert.ok(rows.length >= 6);
+  for (const r of rows) {
+    assert.ok(r.parts.sub.textContent.split(' · ').length <= 3, `${r.dataset.key}: "${r.parts.sub.textContent}"`);
+    assert.ok(r.parts.badges.children.length <= 1, `${r.dataset.key}: one chip at most`);
+  }
+  for (const r of p.els.detail.querySelectorAll('.crow')) assert.ok(r.querySelector('.cb').textContent.split(' · ').length <= 3);
+});
+
+test('23: with an empty localStorage the page has no mood (html has no data-mood) and the beams still start, as before', async () => {
+  const p = await boot({ gl: true });
+  assert.equal(p.store.has('mm.shader'), false, 'no shader choice stored: the defaults');
+  assert.equal(p.root.dataset.mood, undefined, 'no mood on the page: the window is one colour whatever the fleet does');
+  assert.equal(p.els.bg.hidden, false, 'the beams are on by default (owner: they stay as they are)');
+  assert.ok(p.gl.draws > 0);
+  p.answer.state = raw([job('bad', 'failed', { finishedAgoSec: 10 })], 1);
+  await p.poll();
+  assert.equal(p.root.dataset.mood, undefined, 'a failure does not tint the page; only the beams read it');
+  assert.equal(p.gl.uniforms.mood, 1, 'the beams show it as they always did');
+});
+
+test('24: the digit strips of a counter are inside aria-hidden elements, and the counter\'s name is its value and its words ("6 running")', async () => {
+  const p = await boot({ state: raw(Array.from({ length: 6 }, (_, i) => job(`r${i}`, 'running', { label: `run ${i}` }))) });
+  const chips = p.els.glance.querySelectorAll('.chip');
+  assert.equal(chips.length, 4);
+  assert.deepEqual(chips.map((c) => c.attrs['aria-label']), ['6 running', '0 waiting', '0 idle while waiting', '0 alerts']);
+  for (const chip of chips) {
+    const strips = chip.querySelectorAll('.s');
+    assert.ok(strips.length > 0);
+    for (const strip of strips) assert.ok(ancestorsHidden(strip, chip), 'a strip is read by no screen reader');
+    assert.equal(chip.querySelector('.sr-only').textContent, chip.attrs['aria-label'].split(' ')[0], 'the value is in text');
+  }
+  assert.equal(p.els.detail.querySelectorAll('.tk').length, 0, 'no other rolling digit on the Overview');
+});
+
+test('25: at 390 x 844 the four counters are a 2 x 2 grid (no sideways scroll) and the bell stays', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const css = await readFile(new URL('../public/style.css', import.meta.url), 'utf8');
+  const narrow = [...css.matchAll(/@media \(max-width: 900px\) \{\n([\s\S]*?)\n\}\n/g)].map((m) => m[1]).join('\n');
+  const glance = /\n\s*\.glance \{([^}]*)\}/.exec(narrow)?.[1] ?? '';
+  assert.match(glance, /grid-template-columns:\s*repeat\(2, minmax\(0, 1fr\)\)/, 'two columns, two rows: all four show');
+  assert.doesNotMatch(narrow, /\.glance \{[^}]*overflow-x/, 'no scroller');
+  assert.doesNotMatch(narrow, /data-more/, 'no edge fades for a scroller that is gone');
+  assert.doesNotMatch(narrow, /\.bell \{[^}]*display:\s*none/, 'the bell is there');
+  assert.match(narrow, /\.clock \{ display: none; \}/, 'the clock gives its room to the bell');
+  assert.match(narrow, /\.ny:nth-child\(n\+3\) \{ display: none; \}/, '"Needs you" shows 2 cards');
+  assert.doesNotMatch(css, /overflow-x: auto; scrollbar-width: none; scroll-snap-type: x proximity/, 'the counters\' scroller is gone');
+});
+
+test('Overview: "Needs you" shows at most three unread alerts, Read takes one away, Open selects its job and reads it, and with none there is one muted line', async () => {
+  const failures = Array.from({ length: 5 }, (_, i) => job(`f${i}`, 'failed', { finishedAgoSec: 10 + i, label: `check ${i}` }));
+  const p = await boot({ state: raw(failures) });
+  const need = () => p.els.detail.querySelectorAll('.ny');
+  assert.equal(need().length, 3, 'five unread failures: three cards');
+  assert.match(p.els.detail.querySelector('.meta').textContent, /^5 unread · All alerts →$/);
+  assert.equal(p.els.detail.querySelector('.nys-none').hidden, true);
+  const first = need()[0];
+  assert.equal(first.querySelector('.sev b').textContent, 'ERROR');
+  assert.match(first.querySelector('.t').textContent, /failed on Alpha/);
+  first.querySelector('.ny-read').click();
+  assert.equal(need().length, 3, 'a fourth takes its place');
+  assert.match(p.els.detail.querySelector('.meta').textContent, /^4 unread/);
+  const open = need()[0];
+  const title = open.querySelector('.t').textContent;
+  open.querySelector('.ny-open').click();
+  assert.match(p.hash(), /^#sel=job/);
+  assert.equal(p.title(), title.replace(/ failed on Alpha$/, ''), 'the job of the alert');
+  const calm = await boot({ state: raw([job('ok', 'done', { finishedAgoSec: 20 })]) });
+  assert.equal(calm.els.detail.querySelectorAll('.ny').length, 0);
+  assert.equal(calm.els.detail.querySelector('.nys-none').hidden, false);
+  assert.equal(calm.els.detail.querySelector('.nys-none').textContent, 'Nothing needs you.');
+});
+
+test('Overview: Waiting lists the longest wait first; a lane says what runs and waits for it', async () => {
+  const p = await boot({ state: raw([job('j1', 'running'), job('w1', 'queued', { label: 'first' }), job('w2', 'queued', { label: 'second' })]) });
+  const wait = p.els.detail.querySelector('.crows.wt');
+  assert.deepEqual(wait.querySelectorAll('.ct').map((c) => c.textContent), ['first', 'second'], 'a stable order where no wait is known');
+  assert.equal(p.els.detail.querySelector('.lane .ln').textContent, 'Alpha');
+  assert.equal(p.els.detail.querySelector('.lane .ls').textContent, '1 running');
+});
+
+test('a machine pane says how the monitor reaches it, and what waits for it', async () => {
+  const p = await boot({ hash: '#sel=machine%3Ab' });
+  const kv = p.els.detail.querySelectorAll('.kv').find((k) => /Connection/.test(k.textContent));
+  assert.ok(kv, 'a Connection fact');
+  assert.match(kv.textContent, /ssh · every 3s · last poll [\d.]+ s/);
+  const persistent = await boot({ hash: '#sel=machine%3Ab', state: raw(JOBS(), 0, { b: { persistent: true } }) });
+  assert.match(persistent.els.detail.textContent, /ssh · one session · every 3s/);
+  const local = await boot({ hash: '#sel=machine%3Aa' });
+  assert.match(local.els.detail.textContent, /this machine · every 3s/);
 });

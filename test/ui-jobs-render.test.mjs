@@ -122,7 +122,7 @@ test('the Job split row is in the list with the split in a line; it opens the Jo
   const p = await boot();
   const row = p.row('jobs');
   assert.ok(row, 'a Job split row under Overview');
-  assert.equal(row.querySelector('.t').textContent, 'Job split');
+  assert.equal(row.querySelector('.t').textContent, 'Jobs');
   assert.equal(p.sub(row), 'last 100 finished + 3 live · Mini 46 · Builder 44 · Main 5 (4 fallback, 1 -Local) · 3 ran nowhere · 1 waiting · 4 gates');
   row.click();
   assert.equal(p.title(), 'Job split');
@@ -179,17 +179,18 @@ test('filters: a chip, a select, the outcome and a text each narrow the queue an
   p.chips(0).find((b) => label(b) === 'Mini').click();
   assert.equal(p.hash(), '#sel=jobs&m=mini');
   assert.deepEqual(pressed(p.chips(0)), ['Mini']);
-  assert.ok(history().length > 0 && history().every((r) => p.sub(r).startsWith('Mini')), 'only what ran on Mini');
+  assert.ok(history().length > 0 && history().every((r) => p.sub(r).split(' · ').includes('Mini')), 'only what ran on Mini (the sub-line is branch, machine, why)');
   p.chips(1).find((b) => label(b) === 'failed').click();
   assert.equal(p.hash(), '#sel=jobs&m=mini&o=failed');
   assert.ok(history().length > 0 && history().every((r) => /^(failed|time limit)/.test(p.acc(r))), 'failed ones (or past their time limit), with the word');
   const [cls, project] = p.selects();
   assert.deepEqual(cls.children.map((o) => o.textContent), ['All classes', 'bash-test', 'compile', 'gate', 'heavy-test', 'portable-test']);
   assert.deepEqual(project.children.map((o) => o.textContent), ['All projects', 'app']);
+  const before = history().length;
   cls.value = 'compile';
   cls.dispatch('change');
   assert.equal(p.hash(), '#sel=jobs&m=mini&o=failed&c=compile');
-  assert.ok(history().every((r) => p.sub(r).includes('compile')), 'only the class');
+  assert.ok(history().length > 0 && history().length < before, 'only the class (the class is no longer in a row: it is the select and the search)');
   const search = p.pane().querySelector('.jq');
   search.value = 'cargo check';
   search.dispatch('input');
@@ -235,14 +236,9 @@ test('the filters come back from the address on load, and a link to the pane fro
   assert.equal(q.hash(), '#sel=jobs&m=builder');
   assert.equal(q.title(), 'Job split');
   assert.deepEqual(pressed(q.chips(0)), ['Builder']);
-  // the Overview: one muted line with the split and a link
+  // the Overview has no split line any more: it is the Jobs row of the list
   const o = await boot({ hash: '#sel=overview' });
-  const overview = o.els.detail.querySelector('.jline');
-  assert.equal(overview.hidden, false);
-  assert.equal(overview.textContent, 'Job split: last 100 finished + 3 live · Mini 46 · Builder 44 · Main 5 (4 fallback, 1 -Local) · 3 ran nowhere · 1 waiting · 4 gates. Open the job split');
-  overview.querySelector('.link').click();
-  assert.equal(o.title(), 'Job split');
-  assert.equal(o.hash(), '#sel=jobs');
+  assert.equal(o.els.detail.querySelector('.jline'), null);
 });
 
 test('at 360 px: the same pane, the table\'s cells carry their labels so a row is a two-line card, the chips scroll sideways, the touch targets are 44 px', async () => {

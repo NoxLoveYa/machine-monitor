@@ -1,7 +1,7 @@
 // The command palette's data side, pure: the fuzzy matcher, the index of what can be opened, and the search over it. No DOM,
 // no clock (the time is an argument), so all of it is tested with invented data. The dialog itself is palette-ui.js.
 
-import { agoShort, duration, jobDot, kindTone, machineDot, OS_NAME, STATUS } from './format.js';
+import { agoShort, duration, jobDot, kindTone, machineDot, OS_NAME, stateWord, STATUS } from './format.js';
 import { kindIcon, machineIcon } from './icons.js';
 import { hasSource, isGroup, isLiveEntry, machineOf, namer, placementWords } from './journal-model.js';
 import { jobTitle } from './label.js';
@@ -104,7 +104,7 @@ const jobText = (j, extraSec, stale = '', age = 0) => {
   if (stale) return stale;
   if (j.state === 'running' || j.state === 'degraded') return j.elapsedSec === undefined ? j.state : `${j.state} ${duration(j.elapsedSec + extraSec)}`;
   if (j.state === 'done' || j.state === 'failed' || j.state === 'stopped') return Number.isFinite(j.finishedAgoSec) ? `${j.state} ${agoShort(age)}` : j.state;
-  return j.state || 'job';
+  return stateWord(j.state || 'job');
 };
 
 // What the palette can open, in index order: actions, views, filters, machines, groups, jobs. `state` is a normalized state,
@@ -125,7 +125,7 @@ export function buildIndex(state, now, { view = '', filter = '', keysOn = true, 
   out.push(item('action:shader', 'action', shaderOn ? 'Turn the background animation off' : 'Turn the background animation on', '', { kind: 'action', name: 'shader' }, { keywords: 'shader background gpu beams animation motion', icon: 'pulse', right: 'action' }));
   out.push(item('action:help', 'action', 'Keyboard shortcuts', '', { kind: 'action', name: 'help' }, { keywords: 'keys help ?', icon: 'queue', right: 'action' }));
   if (hasSource(state)) out.push(item('action:jobs', 'action', 'Show the job split', '', { kind: 'action', name: 'jobs' }, { keywords: 'jobs job split scheduler history placement where ran', icon: 'queue', right: 'action' }));
-  [['overview', 'Overview', '', 'grid'], ['projects', 'Projects', '1', 'branch'], ['machines', 'Machines', '2', 'desktop'], ['activity', 'Recently finished', '3', 'ok']].forEach(([id, title, key, glyph]) => {
+  [['overview', 'Overview', '', 'grid'], ['projects', 'Branches', '1', 'branch'], ['machines', 'Machines', '2', 'desktop'], ['activity', 'Recently finished', '3', 'ok']].forEach(([id, title, key, glyph]) => {
     out.push(item(`view:${id}`, 'view', title, 'view', { kind: 'view', view: id }, { key, current: view === id, icon: glyph, iconTone: id === 'projects' ? 'violet' : 'neutral', right: 'view' }));
   });
   for (const [f, title, glyph] of [['running', 'Show running only', 'pulse'], ['', 'Show all', 'grid']]) {
@@ -153,7 +153,7 @@ export function buildIndex(state, now, { view = '', filter = '', keysOn = true, 
       const stale = isStale(m, j);
       const where = g.type === 'unassigned' ? '' : name;
       const pct = !stale && (j.state === 'running' || j.state === 'degraded') ? progressOf(j, jobSince(m, now)).pct : null;
-      out.push(item(`job:${r.key}`, 'job', jobTitle({ label: j.label || j.id }), [r.machineName, where, jobText(j, extra, stale ? lastSeen(m, now) : '', finishedAge(m, j, now, extra))].filter(Boolean).join(' · '), { kind: 'job', key: r.key }, { tone: stale ? 'gray' : JOB_TONE[j.state] || 'gray', iconTone: stale ? 'gray' : j.state === 'queued' ? 'gray' : kindTone(j.kind), st: jobDot(j.state, stale), icon: kindIcon(j.kind), right: pct !== null ? `${pct}%` : stale ? 'last seen' : j.state, keywords: `${j.kind || ''} ${j.project || ''} ${j.label || ''}` }));
+      out.push(item(`job:${r.key}`, 'job', jobTitle({ label: j.label || j.id }), [r.machineName, where, jobText(j, extra, stale ? lastSeen(m, now) : '', finishedAge(m, j, now, extra))].filter(Boolean).join(' · '), { kind: 'job', key: r.key }, { tone: stale ? 'gray' : JOB_TONE[j.state] || 'gray', iconTone: stale ? 'gray' : j.state === 'queued' ? 'gray' : kindTone(j.kind), st: jobDot(j.state, stale), icon: kindIcon(j.kind), right: pct !== null ? `${pct}%` : stale ? 'last seen' : stateWord(j.state), keywords: `${j.kind || ''} ${j.project || ''} ${j.label || ''}` }));
     }
   }
   // the jobs of the job journal (and its gates): found by label, class, machine and run id (`!`)
@@ -166,7 +166,7 @@ export function buildIndex(state, now, { view = '', filter = '', keysOn = true, 
     const on = machineOf(e);
     const pct = !stale && j.state === 'running' ? progressOf(j, jobSince(m, now)).pct : null;
     const runIds = e.attempts.flatMap((a) => [a.runId, a.machine]).filter(Boolean).join(' ');
-    out.push(item(`run:${e.key}`, 'job', jobTitle(e), [on ? nameOf(on) : isLiveEntry(e) ? 'waiting' : 'no machine', e.class, gone ? 'dispatcher gone' : jobText(j, extra, stale ? lastSeen(m, now) : '', finishedAge(m, j, now, extra)), placementWords(e)].filter(Boolean).join(' · '), { kind: 'run', key: e.key }, { tone: stale ? 'gray' : JOB_TONE[j.state] || 'gray', iconTone: stale ? 'gray' : j.state === 'queued' ? 'gray' : kindTone(j.kind), st: jobDot(j.state, stale), icon: isGroup(e) ? 'check' : kindIcon(e.kind), right: gone ? 'gone' : pct !== null ? `${pct}%` : stale ? 'last seen' : j.state, keywords: `${e.kind} ${e.project} ${e.class} ${e.id} ${e.label} ${e.command || ''} ${runIds}` }));
+    out.push(item(`run:${e.key}`, 'job', jobTitle(e), [on ? nameOf(on) : isLiveEntry(e) ? 'waiting' : 'no machine', e.class, gone ? 'dispatcher gone' : jobText(j, extra, stale ? lastSeen(m, now) : '', finishedAge(m, j, now, extra)), placementWords(e)].filter(Boolean).join(' · '), { kind: 'run', key: e.key }, { tone: stale ? 'gray' : JOB_TONE[j.state] || 'gray', iconTone: stale ? 'gray' : j.state === 'queued' ? 'gray' : kindTone(j.kind), st: jobDot(j.state, stale), icon: isGroup(e) ? 'check' : kindIcon(e.kind), right: gone ? 'gone' : pct !== null ? `${pct}%` : stale ? 'last seen' : stateWord(j.state), keywords: `${e.kind} ${e.project} ${e.class} ${e.id} ${e.label} ${e.command || ''} ${runIds}` }));
   }
   return out;
 }

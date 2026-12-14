@@ -2,7 +2,7 @@ import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { installDom } from './support/fake-dom.mjs';
 import { fleetOf, mood, normalizeState, policyOf, policyWords } from '../public/model.js';
-import { buildList, fleetLede, machineJobRows, resolveSelection } from '../public/list-model.js';
+import { buildList, machineJobRows, resolveSelection } from '../public/list-model.js';
 import { deriveAlerts } from '../public/notify-model.js';
 
 // The job policy on the page (the server's `job.policy`, see src/policy.mjs): words, a corner dot, the alerts and the counts.
@@ -43,7 +43,7 @@ test('a flagged job row says it in words and with the warn dot; a fallback says 
   assert.match(rows.warned.search, /another machine/);
 });
 
-test('a machine with warned jobs (not fallbacks) is one alert that opens the first of them; the counts and the lede say how many', () => {
+test('a machine with warned jobs (not fallbacks) is one alert that opens the first of them; the count says how many (the Overview\'s lede is about steering, not policy)', () => {
   const s = state([machine('main', [job('warned', WARN), job('fell-back', FALLBACK), job('plain')]), machine('builder', [job('other', WARN)])]);
   const list = buildList(s, T);
   const alerts = deriveAlerts(s, T);
@@ -54,14 +54,10 @@ test('a machine with warned jobs (not fallbacks) is one alert that opens the fir
   assert.equal(list.sections.find((x) => x.id === 'attention'), undefined, 'no list section: the alerts are behind the bell');
   assert.equal(resolveSelection(s, 'notice:policy'), null, 'the old pane is gone');
   assert.equal(list.counts.policy, 2);
-  const lede = fleetLede(list.counts);
-  assert.ok(lede.lo.some((p) => p.text === '2 jobs should run on another machine'), JSON.stringify(lede.lo));
-  assert.ok(fleetLede({ ...list.counts, policy: 1 }).lo.some((p) => p.text === '1 job should run on another machine'));
   // no warning: nothing about it
   const calm = buildList(state([machine('main', [job('plain'), job('fell-back', FALLBACK)])]), T);
   assert.equal(calm.counts.policy, 0);
   assert.equal(calm.sections.find((x) => x.id === 'attention'), undefined);
-  assert.ok(!fleetLede(calm.counts).lo.some((p) => /another machine/.test(p.text)));
 });
 
 test('many warnings are one alert: an offline machine and the config error (critical) come first', () => {

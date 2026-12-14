@@ -66,22 +66,34 @@ test('ticker: the first text lands without a roll (data-still on the element unt
   }
 });
 
-test('ticker: the seconds digit of an elapsed time swaps without rolling (data-still on that digit only); the others roll', () => {
+test('ticker: an elapsed time never rolls (every digit is data-still, whether it is the seconds or the minutes); a percentage rolls', () => {
   dom = installDom();
   const el = dom.document.createElement('span');
   const tk = ticker(el);
   const stills = () => el.querySelectorAll('.d').map((d) => 'still' in d.dataset);
   tk.set('4m 29s');
-  assert.deepEqual(stills(), [false, false, true], 'the 9 of 29s');
+  assert.deepEqual(stills(), [true, true, true]);
   tk.set('4m 30s');
   assert.deepEqual(strips(el), ['4', '3', '0']);
-  assert.deepEqual(stills(), [false, false, true], 'the same shape keeps the mark');
+  assert.deepEqual(stills(), [true, true, true], 'the same shape keeps the mark');
   tk.set('59s');
-  assert.deepEqual(stills(), [false, true], 'under a minute: the ones digit');
+  assert.deepEqual(stills(), [true, true]);
   tk.set('1h 04m');
-  assert.deepEqual(stills(), [false, false, false], 'minutes are not seconds: they roll');
+  assert.deepEqual(stills(), [true, true, true], 'the minutes of an elapsed time do not roll either');
   tk.set('47%');
-  assert.deepEqual(stills(), [false, false]);
+  assert.deepEqual(stills(), [false, false], 'only the counters and their percentages roll');
+});
+
+test('ticker: { roll: false } never rolls any text (only the four counters of the page roll)', () => {
+  dom = installDom();
+  const el = dom.document.createElement('span');
+  const tk = ticker(el, { roll: false });
+  const stills = () => el.querySelectorAll('.d').map((d) => 'still' in d.dataset);
+  tk.set('47%');
+  assert.deepEqual(stills(), [true, true]);
+  tk.set('48%');
+  assert.deepEqual(strips(el), ['4', '8']);
+  assert.deepEqual(stills(), [true, true]);
 });
 
 test('ticker: only what follows the last digit is the unit (class u); a "." or "/" between digits and a text without digits are not', () => {
