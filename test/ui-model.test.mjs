@@ -61,7 +61,7 @@ test('groupJobs: one group per project and worktree, across machines; "main" apa
   assert.equal(wt.name, 'App');
   assert.equal(wt.projectId, 'app');
   assert.equal(wt.worktree, 'wt-x');
-  assert.deepEqual(wt.counts, { running: 2, queued: 0, degraded: 0, failed: 1, done: 0, stale: 0, related: 0 });
+  assert.deepEqual(wt.counts, { running: 2, queued: 0, degraded: 0, failed: 1, done: 0, stale: 0, gone: 0, related: 0 });
   assert.equal(wt.active, true);
   assert.deepEqual(wt.machines, ['Desktop', 'Laptop']);
   // rows: running (machine order), then failed
@@ -372,7 +372,7 @@ test('feed: a machine removed and added again (hot reload) gives events with new
 
 test('groupJobs: rows of a machine that is not live count as stale, not as running, and do not make the group active', () => {
   const g = groupJobs(snap([machine('desktop', 'Desktop', [job('a', 'running', inApp('main')), job('b', 'queued', inApp('main')), job('f', 'failed', { finishedAgoSec: 60, ...inApp('main') })], { status: 'offline' })]))[0];
-  assert.deepEqual(g.counts, { running: 0, queued: 0, degraded: 0, failed: 1, done: 0, stale: 2, related: 0 });
+  assert.deepEqual(g.counts, { running: 0, queued: 0, degraded: 0, failed: 1, done: 0, stale: 2, gone: 0, related: 0 });
   assert.equal(g.active, false);
   assert.deepEqual(groupSentence(g, T).map((c) => c.verb), ['failed']);
   const mixed = groupJobs(snap([machine('desktop', 'Desktop', [job('a', 'running', inApp('main'))], { status: 'offline' }), machine('laptop', 'Laptop', [job('b', 'running', inApp('main'))])]))[0];

@@ -30,7 +30,9 @@ function cleanOpen(o) {
   if (typeof o.target === 'string') out.target = o.target;
   if (Array.isArray(o.items)) out.items = o.items.filter((x) => typeof x === 'string');
   if (finite(o.count)) out.count = o.count;
+  if (Array.isArray(o.origins)) out.origins = o.origins.filter((x) => typeof x === 'string');
   if (finite(o.expiresAt)) out.expiresAt = o.expiresAt;
+  if (finite(o.heldAt)) out.heldAt = o.heldAt;
   return out;
 }
 
@@ -50,7 +52,7 @@ function cleaned(raw) {
 
 // The History log within its limits: no record older than 7 days, at most 300, the newest kept. Pure.
 export function pruneLog(log, now) {
-  return [...log].filter((r) => now - r.endedAt <= LOG_MAX_AGE_MS).sort((a, b) => a.endedAt - b.endedAt).slice(-LOG_MAX);
+  return [...log].filter((r) => now - r.endedAt <= LOG_MAX_AGE_MS).sort((a, b) => a.endedAt - b.endedAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)).slice(-LOG_MAX);
 }
 
 // The union of two read maps by id: the later `at` wins. Pure.
@@ -133,13 +135,20 @@ export function createNotifyStore({ storage, target, now = Date.now } = {}) {
       return true;
     }
     saved = text;
-    data = { v: 1, read: mergeRead(data.read, other.read), log: mergeLog(data.log, other.log), open: other.open, watch: other.watch };
+    // a record whose episode is open in the stored value reopened there (the committing tab dropped it): it is no History any more, and
+    // keeping it would have this tab write it back, and the other tab drop it again
+    const ids = new Set(Object.values(other.open).map((o) => o.id));
+    data = { v: 1, read: mergeRead(data.read, other.read), log: mergeLog(data.log, other.log).filter((r) => !ids.has(r.id)), open: other.open, watch: other.watch };
     return true;
   }
 
+  // The same state always gives the same text, whatever order a tab merged it in: two tabs that hold the same state never see a
+  // difference to write over each other.
+  const byKey = (o) => Object.fromEntries(Object.entries(o).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
+
   function snapshot() {
-    const out = { v: 1, read: data.read, log: data.log, open: data.open };
-    if (Object.keys(data.watch).length) out.watch = data.watch;
+    const out = { v: 1, read: byKey(data.read), log: data.log, open: byKey(data.open) };
+    if (Object.keys(data.watch).length) out.watch = byKey(data.watch);
     return out;
   }
 
@@ -148,7 +157,8 @@ export function createNotifyStore({ storage, target, now = Date.now } = {}) {
     data.log = pruneLog(data.log, t);
     for (const [id, r] of Object.entries(data.read)) if (t - r.at > READ_MAX_AGE_MS) delete data.read[id];
     const ids = Object.keys(data.read);
-    if (ids.length > READ_MAX) for (const id of ids.sort((a, b) => data.read[a].at - data.read[b].at).slice(0, ids.length - READ_MAX)) delete data.read[id];
+    // the oldest go first; the same `at` (Mark all read) goes by id, so that two tabs prune the same marks
+    if (ids.length > READ_MAX) for (const id of ids.sort((a, b) => data.read[a].at - data.read[b].at || (a < b ? -1 : a > b ? 1 : 0)).slice(0, ids.length - READ_MAX)) delete data.read[id];
     let text = JSON.stringify(snapshot());
     while (text.length > STORE_MAX_BYTES && data.log.length) {
       data.log.shift(); // the oldest record goes first
@@ -180,9 +190,26 @@ export function createNotifyStore({ storage, target, now = Date.now } = {}) {
   data = read();
   if (bad) write(); // a value that was not ours is replaced at once
   if (target && typeof target.addEventListener === 'function') {
+    // Another tab wrote (or the storage was cleared): merge what it holds into this tab's state, as `latest` does, never replace it (a read
+    // mark of this tab that the other tab's commit has not seen yet would be lost in both). When the merge holds something the storage
+    // does not, it is written back once; the other tab then finds nothing new and writes nothing.
     target.addEventListener('storage', (e) => {
       if (e && e.key !== undefined && e.key !== null && e.key !== STORE_KEY) return;
-      data = read();
+      let text = null;
+      try {
+        text = store ? store.getItem(STORE_KEY) : null;
+      } catch {
+        text = null;
+      }
+      if (typeof text !== 'string') {
+        if (!store) return;
+        saved = ''; // the value is gone: this tab's state goes back
+        known = '';
+      } else {
+        if (!e || e.key === undefined || e.key === null) known = ''; // storage.clear(): look at the value again
+        if (!latest()) return;
+      }
+      write();
       notify();
     });
   }

@@ -17,6 +17,7 @@ export const GONE_POLL_MS = 3000; // ... or, when the entries have been silent f
 export const FAILURE_EXPIRES_MS = 8 * 3_600_000; // an unread, unfixed failure hides after 8 hours (owner, 2026-12-13)
 export const NOTE_EXPIRES_MS = 24 * 3_600_000; // a fail-first run that passed, a short-estimate desktop use, an infra retry: 24 hours
 export const REOPEN_MS = 5 * 60_000; // a key that comes back within this reopens its old episode
+export const HOLD_MAX_MS = 3_600_000; // an alert with no `expiresAt` that is held for a source that cannot be read: at most this long, then it ends as resolved
 // `lastAt` of a failure is worked out from a machine's report time and the "finished N s ago" it gave, so it jitters by a second or two
 // from one poll to the next: a later `lastAt` is a new occurrence only when it is later by more than this.
 export const LAST_SLACK_MS = 5000;
@@ -32,6 +33,8 @@ const endedOf = (e) => (Number.isFinite(e.times?.ended) ? e.times.ended : Number
 const branchOf = (e) => `${e.project ?? ''}/${e.worktree ?? ''}`;
 const runSel = (e) => `run:${e.key}`;
 const times = (list) => [...new Set(list)].slice(0, 3).map(clockShort).join(', ');
+// The machines whose journal sources an alert's entries come from: the alert is held only while one of them cannot be read.
+const originsOf = (entries) => [...new Set(entries.map((e) => e.originMachine).filter(Boolean))].sort();
 
 // The id of an episode: "<key>#<firstAt>". A key longer than 100 characters (a long command) is cut and hashed, so that the id fits
 // in an address (`#sel=alert:<id>`).
@@ -47,7 +50,7 @@ const isHung = (e) => e.outcome === 'limit' || e.attempts.some((a) => a.outcome 
 // Builds an alert. `firstAt` and `lastAt` are the times of its first and latest occurrence (a condition that goes on is not a new
 // occurrence: `lastAt` moves only when something new happens, or a read alert would be unread again every second).
 function make(base) {
-  return { sub: '', group: EMPTY_GROUP, groupTitle: EMPTY_GROUP, target: '', items: [], count: 1, expiresAfter: 0, ...base, id: idOf(base.key, base.firstAt), expiresAt: base.expiresAfter ? base.lastAt + base.expiresAfter : null };
+  return { sub: '', group: EMPTY_GROUP, groupTitle: EMPTY_GROUP, target: '', items: [], count: 1, expiresAfter: 0, origins: [], ...base, id: idOf(base.key, base.firstAt), expiresAt: base.expiresAfter ? base.lastAt + base.expiresAfter : null };
 }
 
 // critical first, then the newest, then by key: the order of every list of alerts
@@ -59,7 +62,8 @@ const groupOf = (e) => ({ group: branchOf(e) === '/' ? EMPTY_GROUP : branchOf(e)
 // now in the page's memory, for the conditions the data does not date (a config warning, a policy flag). `watch`: { [key]: ms } what the
 // last look at the data noticed and the data does not date either: when a flag was first seen (a journal that cannot be read, a dispatcher
 // that is gone: both wait before they are an alert) and when a process row's failure was first dated. The returned `watch` is the next
-// one: only what is still true. `down`: a journal source did not answer, so what the journal says is missing, not over.
+// one: only what is still true. `down`: the Set of machines whose journal source did not answer, so what their journals say is missing,
+// not over. `fixed`: key -> the latest passing run { sel, at } of every failure key, also of a failure that left the newest 100.
 export function deriveAll(state, now, seen = {}, watch = {}) {
   const nameOf = nameOfIn(state);
   const machineName = (id) => (id ? nameOf(id) : '');
@@ -84,10 +88,10 @@ export function deriveAll(state, now, seen = {}, watch = {}) {
   }
   const error = state.config?.error;
   if (error) add({ key: 'config:error', sev: 'critical', kind: 'config-error', title: 'Config not applied', sub: error.messages[0] || 'the monitor keeps the last valid config', target: 'notice:config-error', items: ['notice:config-error'], firstAt: error.at || undated('config:error'), lastAt: error.at || undated('config:error') });
-  let down = false;
+  const down = new Set();
   for (const s of state.journal?.sources ?? []) {
     if (s.ok !== false) continue;
-    down = true;
+    down.add(s.machine);
     // one poll that fails is a hiccup: it is an alert after as long as a machine that does not answer
     const at = firstSeen(`journal:${s.machine}`);
     if (now - at < MACHINE_DOWN_MS) continue;
@@ -134,12 +138,12 @@ export function deriveAll(state, now, seen = {}, watch = {}) {
     if (isGroup(e)) {
       const kids = kidsOf(newest);
       const step = failedStepOf(e, kids.map((k) => k.e));
-      add({ key, sev: 'error', kind: 'gate-failed', title: `gate failed${step ? ` at ${step.step}` : ''}${count > 1 ? ` ${count}×` : ''}`, sub: [on, times(at), kids.length ? plural(kids.length, 'failing job') : ''].filter(Boolean).join(' · '), ...groupOf(e), target: runSel(e), items: [...occ.map((o) => runSel(o.r.e)), ...kids.map((k) => runSel(k.e))], count, firstAt: Math.min(...at), lastAt: Math.max(...at), expiresAfter: FAILURE_EXPIRES_MS });
+      add({ key, sev: 'error', kind: 'gate-failed', title: `gate failed${step ? ` at ${step.step}` : ''}${count > 1 ? ` ${count}×` : ''}`, sub: [on, times(at), kids.length ? plural(kids.length, 'failing job') : ''].filter(Boolean).join(' · '), ...groupOf(e), target: runSel(e), items: [...occ.map((o) => runSel(o.r.e)), ...kids.map((k) => runSel(k.e))], origins: originsOf([...occ.map((o) => o.r.e), ...kids.map((k) => k.e)]), count, firstAt: Math.min(...at), lastAt: Math.max(...at), expiresAfter: FAILURE_EXPIRES_MS });
       continue;
     }
     const hung = occ.some((o) => isHung(o.r.e));
     const word = hung ? 'hit its limit' : isInfra(e) && !hasFailed(e) ? 'was dropped (infra)' : 'failed';
-    add({ key, sev: 'error', kind: hung ? 'job-hung' : 'job-failed', title: `${jobTitle(e)} ${word}${count > 1 ? ` ${count}×` : ''}${on ? ` on ${on}` : ''}`, sub: times(at), ...groupOf(e), target: runSel(e), items: occ.map((o) => runSel(o.r.e)), count, firstAt: Math.min(...at), lastAt: Math.max(...at), expiresAfter: FAILURE_EXPIRES_MS });
+    add({ key, sev: 'error', kind: hung ? 'job-hung' : 'job-failed', title: `${jobTitle(e)} ${word}${count > 1 ? ` ${count}×` : ''}${on ? ` on ${on}` : ''}`, sub: times(at), ...groupOf(e), target: runSel(e), items: occ.map((o) => runSel(o.r.e)), origins: originsOf(occ.map((o) => o.r.e)), count, firstAt: Math.min(...at), lastAt: Math.max(...at), expiresAfter: FAILURE_EXPIRES_MS });
   }
 
   // --- waits: a job that has waited WAIT_ALERT_MS or more, grouped by the machine of its first reason and the kind of that reason
@@ -160,13 +164,15 @@ export function deriveAll(state, now, seen = {}, watch = {}) {
     const oldest = [...g.list].sort((a, b) => b.w.waitedSec - a.w.waitedSec)[0];
     const n = g.list.length;
     const over = coarse(WAIT_ALERT_MS / 1000);
-    add({ key, sev: longest * 1000 >= desktopWaitMs() ? 'error' : 'warning', kind: 'long-wait', title: n === 1 ? `${jobTitle(oldest.r.e)} waiting over ${over}` : `${n} jobs waiting over ${over}${g.machine ? ` for ${machineName(g.machine)}` : ''}`, sub: [oldest.w.text, `longest ${coarse(longest)}`].join(' · '), target: runSel(oldest.r.e), items: g.list.sort((a, b) => b.w.waitedSec - a.w.waitedSec).map((x) => runSel(x.r.e)), count: n, firstAt: Math.min(...sinces), lastAt: Math.min(...sinces) }); // a longer list of waiters is no new occurrence: the wait is as old as its oldest
+    add({ key, sev: longest * 1000 >= desktopWaitMs() ? 'error' : 'warning', kind: 'long-wait', title: n === 1 ? `${jobTitle(oldest.r.e)} waiting over ${over}` : `${n} jobs waiting over ${over}${g.machine ? ` for ${machineName(g.machine)}` : ''}`, sub: [oldest.w.text, `longest ${coarse(longest)}`].join(' · '), target: runSel(oldest.r.e), items: g.list.sort((a, b) => b.w.waitedSec - a.w.waitedSec).map((x) => runSel(x.r.e)), origins: originsOf(g.list.map((x) => x.r.e)), count: n, firstAt: Math.min(...sinces), lastAt: Math.min(...sinces) }); // a longer list of waiters is no new occurrence: the wait is as old as its oldest
   }
 
   // --- a machine with room while jobs wait (the steering figures' own rule)
+  const waitingNow = [...counted].filter((e) => e.state === 'waiting' || e.state === 'queued');
   for (const c of idleSignals(idleOf(state, now), IDLE_ALERT_MS)) {
     const at = now - c.idleWaitingMs;
-    add({ key: `idle:${c.id}`, sev: 'warning', kind: 'idle-capacity', title: idleWords(c, nameOf), sub: 'idle capacity while jobs wait', target: `machine:${c.id}`, items: [`machine:${c.id}`], count: c.waitingNow, firstAt: at, lastAt: at });
+    const forC = waitingNow.filter((e) => e.wait?.machines?.some((x) => x.machine === c.id));
+    add({ key: `idle:${c.id}`, sev: 'warning', kind: 'idle-capacity', title: idleWords(c, nameOf), sub: 'idle capacity while jobs wait', target: `machine:${c.id}`, items: [`machine:${c.id}`], origins: originsOf(forC.length ? forC : waitingNow), count: c.waitingNow, firstAt: at, lastAt: at });
   }
 
   // --- a dispatcher that is gone: all of its entries are one alert
@@ -191,7 +197,7 @@ export function deriveAll(state, now, seen = {}, watch = {}) {
     const waiting = list.every((x) => x.r.e.state !== 'running');
     const pid = list[0].r.e.origin?.pid ?? list[0].r.e.owner?.pid;
     const lasts = list.map((x) => x.last);
-    add({ key, sev: 'warning', kind: 'dispatcher-gone', title: `${n === 1 ? jobTitle(list[0].r.e) : plural(n, waiting ? 'waiting job' : 'job')} lost ${n === 1 ? 'its' : 'their'} dispatcher`, sub: `${machineName(list[0].r.e.originMachine)}${pid !== undefined ? `, pid ${pid}` : ''}`, target: runSel(list[0].r.e), items: list.map((x) => runSel(x.r.e)), count: n, firstAt: Math.min(...lasts), lastAt: Math.max(...lasts) });
+    add({ key, sev: 'warning', kind: 'dispatcher-gone', title: `${n === 1 ? jobTitle(list[0].r.e) : plural(n, waiting ? 'waiting job' : 'job')} lost ${n === 1 ? 'its' : 'their'} dispatcher`, sub: `${machineName(list[0].r.e.originMachine)}${pid !== undefined ? `, pid ${pid}` : ''}`, target: runSel(list[0].r.e), items: list.map((x) => runSel(x.r.e)), origins: originsOf(list.map((x) => x.r.e)), count: n, firstAt: Math.min(...lasts), lastAt: Math.max(...lasts) });
   }
 
   // --- the job policy: a kind of job on a machine where it should not run
@@ -208,9 +214,9 @@ export function deriveAll(state, now, seen = {}, watch = {}) {
     if (isLiveEntry(e)) continue;
     const at = endedOf(e);
     if (isFailPassed(e)) {
-      add({ key: `failpass:${e.project ?? ''}/${e.worktree ?? ''}/${commandKey(e)}`, sev: 'warning', kind: 'failpass', title: `${jobTitle(e)}: the fail-first run passed`, sub: 'the new test did not catch the bug', ...groupOf(e), target: runSel(e), items: [runSel(e)], firstAt: at, lastAt: at, expiresAfter: NOTE_EXPIRES_MS });
+      add({ key: `failpass:${e.project ?? ''}/${e.worktree ?? ''}/${commandKey(e)}`, sev: 'warning', kind: 'failpass', title: `${jobTitle(e)}: the fail-first run passed`, sub: 'the new test did not catch the bug', ...groupOf(e), target: runSel(e), items: [runSel(e)], origins: originsOf([e]), firstAt: at, lastAt: at, expiresAfter: NOTE_EXPIRES_MS });
     } else if (e.outcome === 'ok' && e.attempts.some((a) => a.outcome === 'infra')) {
-      add({ key: `infra:${e.project ?? ''}/${e.worktree ?? ''}/${commandKey(e)}`, sev: 'info', kind: 'infra-retry', title: `${jobTitle(e)} passed after an infra retry`, sub: times([at]), ...groupOf(e), target: runSel(e), items: [runSel(e)], firstAt: at, lastAt: at, expiresAfter: NOTE_EXPIRES_MS });
+      add({ key: `infra:${e.project ?? ''}/${e.worktree ?? ''}/${commandKey(e)}`, sev: 'info', kind: 'infra-retry', title: `${jobTitle(e)} passed after an infra retry`, sub: times([at]), ...groupOf(e), target: runSel(e), items: [runSel(e)], origins: originsOf([e]), firstAt: at, lastAt: at, expiresAfter: NOTE_EXPIRES_MS });
     }
   }
   const entries = countedEntries(state);
@@ -222,14 +228,14 @@ export function deriveAll(state, now, seen = {}, watch = {}) {
   }
   for (const [day, list] of days) {
     const at = list.map((i) => endedOf(i.e));
-    add({ key: `desk:${day}`, sev: 'warning', kind: 'desk-short', title: `${plural(list.length, 'job')} ran on the ${list[0].e.originMachine ? machineName(list[0].e.originMachine) : 'dispatching machine'} on a short estimate`, sub: `${list[0].estimateMin ?? '?'} min wait estimate`, target: runSel(list[0].e), items: list.map((i) => runSel(i.e)), count: list.length, firstAt: Math.min(...at), lastAt: Math.max(...at), expiresAfter: NOTE_EXPIRES_MS });
+    add({ key: `desk:${day}`, sev: 'warning', kind: 'desk-short', title: `${plural(list.length, 'job')} ran on the ${list[0].e.originMachine ? machineName(list[0].e.originMachine) : 'dispatching machine'} on a short estimate`, sub: `${list[0].estimateMin ?? '?'} min wait estimate`, target: runSel(list[0].e), items: list.map((i) => runSel(i.e)), origins: originsOf(list.map((i) => i.e)), count: list.length, firstAt: Math.min(...at), lastAt: Math.max(...at), expiresAfter: NOTE_EXPIRES_MS });
   }
   const today = dayOf(now);
   for (const r of gateRepeats(entries, dailyOf(state.machines)?.days ?? []).flagged) {
     if (r.day !== today) continue;
     const key = `repeat:${r.day}/${r.worktree}`;
     const at = undated(key);
-    add({ key, sev: 'info', kind: 'gate-repeats', title: `${r.n} gates on ${r.worktree} today`, sub: 'more than 3 is a repeat to look at', group: r.worktree, groupTitle: r.worktree, target: 'jobs', items: ['jobs'], count: r.n, firstAt: at, lastAt: at });
+    add({ key, sev: 'info', kind: 'gate-repeats', title: `${r.n} gates on ${r.worktree} today`, sub: 'more than 3 is a repeat to look at', group: r.worktree, groupTitle: r.worktree, target: 'jobs', items: ['jobs'], origins: originsOf(entries.filter((e) => e.worktree === r.worktree)), count: r.n, firstAt: at, lastAt: at });
   }
   const warnings = state.config?.warnings ?? [];
   if (warnings.length) {
@@ -238,13 +244,23 @@ export function deriveAll(state, now, seen = {}, watch = {}) {
   }
 
   alerts.sort(byUrgency);
-  // The failures that a later run fixed: key -> the run that passed, for the History line "fixed by the 14:31 run".
+  // The latest passing run of every key, for the History line "fixed by the 14:31 run": from the entries that passed (a failure that
+  // left the newest 100 has no entry to carry its `fixedBy`), from the gates that their children fixed, and from the process rows that
+  // are done (a row's failure key is `fail:<project>/<worktree>/<label>`). `trackAlerts` closes a held failure when the pass is later.
   const fixed = new Map();
+  const pass = (k, sel, at) => {
+    if (!fixed.has(k) || fixed.get(k).at < at) fixed.set(k, { sel, at });
+  };
   for (const r of runs) {
-    if (isLiveEntry(r.e) || !r.fixedBy) continue;
-    const k = keyOf(r.e);
-    const at = endedOf(r.fixedBy);
-    if (!fixed.has(k) || fixed.get(k).at < at) fixed.set(k, { sel: runSel(r.fixedBy), at });
+    if (isLiveEntry(r.e)) continue;
+    if (r.fixedBy) pass(keyOf(r.e), runSel(r.fixedBy), endedOf(r.fixedBy));
+    if (r.e.outcome === 'ok' && r.e.expect !== 'fail' && Number.isFinite(r.e.times?.ended) && commandKey(r.e)) pass(keyOf(r.e), runSel(r.e), r.e.times.ended);
+  }
+  for (const m of state.machines) {
+    for (const j of visibleJobs(state, m)) {
+      if (j.state !== 'done' || !Number.isFinite(j.finishedAgoSec)) continue;
+      pass(`fail:${j.projectId ?? ''}/${j.worktree ?? ''}/${j.label || j.id}`, `job:${m.id}/${j.id}`, (Number.isFinite(m.updatedAt) ? m.updatedAt : state.generatedAt) - j.finishedAgoSec * 1000);
+    }
   }
   return { open: alerts.filter((a) => !a.expiresAt || now <= a.expiresAt), expired: alerts.filter((a) => a.expiresAt && now > a.expiresAt), fixed, watch: nextWatch, down };
 }
@@ -263,7 +279,7 @@ const FAILURE_KINDS = /^(?:job-|gate-)/;
 const JOURNAL_KINDS = new Set(['job-failed', 'gate-failed', 'job-hung', 'long-wait', 'idle-capacity', 'dispatcher-gone', 'failpass', 'infra-retry', 'desk-short', 'gate-repeats']);
 
 // What an open episode keeps of its alert, to show it again from memory: `memory.open[key]`.
-const memoryOf = (a) => ({ id: a.id, firstAt: a.firstAt, lastAt: a.lastAt, sev: a.sev, kind: a.kind, title: a.title, sub: a.sub, group: a.group, groupTitle: a.groupTitle, target: a.target, items: a.items.slice(0, 50), count: a.count, ...(a.expiresAt ? { expiresAt: a.expiresAt } : {}) });
+const memoryOf = (a) => ({ id: a.id, firstAt: a.firstAt, lastAt: a.lastAt, sev: a.sev, kind: a.kind, title: a.title, sub: a.sub, group: a.group, groupTitle: a.groupTitle, target: a.target, items: a.items.slice(0, 50), count: a.count, ...(a.origins?.length ? { origins: a.origins } : {}), ...(a.expiresAt ? { expiresAt: a.expiresAt } : {}) });
 const alertOf = (key, p) => ({ key, id: p.id, firstAt: p.firstAt, lastAt: p.lastAt, sev: p.sev, kind: p.kind, title: p.title, sub: p.sub ?? '', group: p.group ?? EMPTY_GROUP, groupTitle: p.groupTitle ?? EMPTY_GROUP, target: p.target ?? '', items: p.items ?? [], count: p.count ?? 1, expiresAt: Number.isFinite(p.expiresAt) ? p.expiresAt : null });
 
 // `memory`: { open: { [key]: { id, firstAt, lastAt, sev, kind, title, sub, group, groupTitle, target, items, count, expiresAt } }, log: [record],
@@ -303,14 +319,20 @@ export function trackAlerts(memory, derived, now, { baseline = false } = {}) {
   for (const [key, p] of Object.entries(memory.open)) {
     if (open[key]) continue;
     const kind = String(p.kind);
-    const fix = derived.fixed.get(key);
+    // a pass that ended after the failure's last occurrence fixes it, whether or not the failure is still in the data
+    const pass = derived.fixed.get(key);
+    const fix = pass && pass.at > p.lastAt ? pass : undefined;
     const lapsed = derived.expired.find((a) => a.key === key);
     const expiresAt = Number.isFinite(p.expiresAt) ? p.expiresAt : null;
-    // A failure the data no longer shows, not fixed and not yet expired, is still open; so is anything the journal said when its source
-    // does not answer. It is shown from memory, and it is not news.
+    // A failure the data no longer shows, not fixed and not yet expired, is still open; so is what the journal said while the source it
+    // came from does not answer (an alert of a source that reads fine is not held), for at most HOLD_MAX_MS when it has no `expiresAt`.
+    // It is shown from memory, and it is not news.
     const live = expiresAt === null || now <= expiresAt;
-    if (!expiredKeys.has(key) && !fix && live && ((FAILURE_KINDS.test(kind) && expiresAt !== null) || (derived.down && JOURNAL_KINDS.has(kind)))) {
-      open[key] = p;
+    const heldAt = Number.isFinite(p.heldAt) ? p.heldAt : now;
+    const origins = Array.isArray(p.origins) ? p.origins : [];
+    const sourceDown = JOURNAL_KINDS.has(kind) && derived.down.size > 0 && (!origins.length || origins.some((m) => derived.down.has(m))) && (expiresAt !== null || now - heldAt <= HOLD_MAX_MS);
+    if (!expiredKeys.has(key) && !fix && live && ((FAILURE_KINDS.test(kind) && expiresAt !== null) || sourceDown)) {
+      open[key] = expiresAt === null ? { ...p, heldAt } : p;
       alerts.push(alertOf(key, p));
       continue;
     }

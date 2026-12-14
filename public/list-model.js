@@ -279,7 +279,8 @@ export const groupFailures = (g, now) => {
 
 function groupRow(g, now) {
   const sentence = groupText(g, now);
-  const unseen = g.rows.filter((r) => !r.live && r.job.state in RUNNING_SORT); // jobs of a machine that does not answer
+  const unseen = g.rows.filter((r) => !r.live && !r.gone && r.job.state in RUNNING_SORT); // jobs of a machine that does not answer
+  const gone = g.counts.gone; // entries whose dispatcher is gone: their machine may answer, they have a text of their own
   const failed = groupFailures(g, now) > 0;
   const running = g.counts.running + g.counts.degraded;
   return {
@@ -287,12 +288,12 @@ function groupRow(g, now) {
     sel: groupSel(g),
     type: 'project',
     title: groupTitle(g),
-    sub: g.idle ? `idle · ${g.machines.join(', ')}` : sentence || (unseen.length ? `not answering: ${[...new Set(unseen.map((r) => r.machineName))].join(', ')}` : 'idle'),
+    sub: g.idle ? `idle · ${g.machines.join(', ')}` : sentence || [unseen.length ? `not answering: ${[...new Set(unseen.map((r) => r.machineName))].join(', ')}` : '', gone ? 'dispatcher gone' : ''].filter(Boolean).join(' · ') || 'idle',
     tone: 'violet', // red is for failures
     icon: 'branch',
     iconTone: 'violet',
     state: running ? 'running' : failed ? 'failed' : 'idle',
-    accText: running ? `${running} running` : failed ? 'failed' : g.counts.queued ? `${g.counts.queued} queued` : unseen.length ? `${unseen.length} not seen` : g.counts.related ? `${g.counts.related} related` : 'idle',
+    accText: running ? `${running} running` : failed ? 'failed' : g.counts.queued ? `${g.counts.queued} queued` : unseen.length ? `${unseen.length} not seen` : gone ? `${gone} gone` : g.counts.related ? `${g.counts.related} related` : 'idle',
     accTone: !running && failed ? 'red' : '',
     search: `${groupTitle(g)} ${g.projectId} ${g.machines.join(' ')}`,
   };
@@ -347,7 +348,7 @@ const troubledMachines = (state) => state.machines.filter((m) => !m.paused && (m
 const policyWarnings = (state) => state.machines.flatMap((m) => m.jobs.filter((j) => policyOf(m, j) === 'warn').map((j) => ({ m, j })));
 // The list for `state` at the page clock `now` (ms). `query` filters rows by fuzzy match (empty sections vanish); `filter` is
 // 'running' to show only that section. -> { sections: [{ id, title, rows }], rows (flat, in order), counts }.
-export function buildList(state, now, { query = '', filter = '', open = [], selected = '' } = {}) {
+export function buildList(state, now, { query = '', filter = '', open = [] } = {}) {
   const extra = sinceSec(state, now);
   const freshFailed = freshFailures(state, now);
   const troubled = troubledMachines(state);
@@ -382,9 +383,9 @@ export function buildList(state, now, { query = '', filter = '', open = [], sele
   for (const s of SECTIONS) {
     if (filter && !(FILTER_SECTION[filter] ?? []).includes(s.id)) continue;
     const rows = q ? all[s.id].filter((r) => fuzzy(q, r.search)) : all[s.id];
-    // a collapsed section keeps its rows (the header counts them) but they are not part of the flat list the keys step through; opening it,
-    // a search, or a selection that is one of its rows (a link from an alert) shows them
-    if (rows.length) sections.push({ ...s, rows, collapsed: Boolean(s.collapsible && !q && !open.includes(s.id) && !rows.some((r) => r.sel === selected)) });
+    // a collapsed section keeps its rows (the header counts them) but they are not part of the flat list the keys step through; opening it
+    // (`open`: the page adds a section there when a link selects one of its rows) or a search shows them. Nothing else: Hide must work.
+    if (rows.length) sections.push({ ...s, rows, collapsed: Boolean(s.collapsible && !q && !open.includes(s.id)) });
   }
 
   const trouble = troubled[0];

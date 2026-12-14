@@ -107,7 +107,7 @@ export function mountSteer() {
     );
 
     // the step a running gate is in (from the progress-log collector, through the row the gate is linked to)
-    const running = runsOf(state).filter((r) => isLiveEntry(r.e) && r.e.state === 'running' && (isGroup(r.e) || /^gate/i.test(r.e.class || '')));
+    const running = runsOf(state).filter((r) => isLiveEntry(r.e) && !r.gone && r.e.state === 'running' && (isGroup(r.e) || /^gate/i.test(r.e.class || '')));
     gates.set(running.map((r) => ({ key: r.e.key, text: `${r.e.label} · ${r.j.progress?.label || 'step not known (no progress-log on its machine)'}` })));
 
     // days of history.csv

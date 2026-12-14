@@ -46,7 +46,7 @@ function start() {
   // started: the job keys the feed saw start in the last poll (only those rows get the sheen), used by one render.
   // jobsFilter: the Jobs pane's filters (machine m, class c, project p, outcome o, text q), kept in the address next to `sel=jobs`.
   // pendingAlerts: the address asked for the alert panel (#sel=alerts, #sel=alert:<id>, or an old #f=attention): opened at the next draw.
-  const app = { pendingAlerts: null, jobsFilter: { ...NO_FILTER }, state: null, feed: createFeed(), lastOk: 0, sel: '', rowKey: '', query: '', filter: '', open: [], viewHint: '', polling: false, seeding: false, drawn: false, returning: false, silent: false, started: new Set(), stale: false, keysOn: readKeysOn(), shaderOn: readShaderOn() };
+  const app = { pendingAlerts: null, jobsFilter: { ...NO_FILTER }, state: null, feed: createFeed(), lastOk: 0, sel: '', revealed: '', rowKey: '', query: '', filter: '', open: [], viewHint: '', polling: false, seeding: false, drawn: false, returning: false, silent: false, started: new Set(), stale: false, keysOn: readKeysOn(), shaderOn: readShaderOn() };
 
   const win = $('win');
   const search = $('q');
@@ -299,7 +299,17 @@ function start() {
     // While the server does not answer nothing may look alive: no entrance, no glow, no sweep.
     const animate = app.drawn && !app.returning && !silent && !reduced() && !app.stale;
     const fx = animate ? rowFxFor(started, (el) => (el.parts && el.parts.row ? el.parts.row.sel.slice(4) : '')) : null;
-    const built = buildList(state, now, { query: app.query, filter: app.filter, open: app.open, selected: app.sel });
+    let built = buildList(state, now, { query: app.query, filter: app.filter, open: app.open });
+    // A link that selects a row of a collapsed section (an alert's "Open") opens that section, once: the open list is the user's from then
+    // on, so Hide closes it and it stays closed while the selection stays.
+    if (app.sel !== app.revealed) {
+      app.revealed = app.sel;
+      const hidden = built.sections.find((s) => s.collapsed && s.rows.some((r) => r.sel === app.sel));
+      if (hidden) {
+        app.open = [...app.open, hidden.id];
+        built = buildList(state, now, { query: app.query, filter: app.filter, open: app.open });
+      }
+    }
     const before = lastList;
     lastList = built;
     refreshAlerts(state, now);

@@ -292,12 +292,12 @@ export function groupJobs(state) {
   const groups = new Map();
   const machineOrder = new Map(state.machines.map((m, i) => [m.id, i]));
   const add = (key, init) => {
-    if (!groups.has(key)) groups.set(key, { key, ...init, active: false, idle: false, counts: { running: 0, queued: 0, degraded: 0, failed: 0, done: 0, stale: 0, related: 0 }, asOf: state.generatedAt, machines: [], rows: [] });
+    if (!groups.has(key)) groups.set(key, { key, ...init, active: false, idle: false, counts: { running: 0, queued: 0, degraded: 0, failed: 0, done: 0, stale: 0, gone: 0, related: 0 }, asOf: state.generatedAt, machines: [], rows: [] });
     return groups.get(key);
   };
   // A process row (`run` undefined) or a journal entry (`run`: the entry, `job` its job-shaped copy) is one row of its group.
   const nowhere = { id: '', name: '', status: 'online', paused: false, jobs: [], updatedAt: state.generatedAt };
-  const place = (machine, job, index, run, originLive = true) => {
+  const place = (machine, job, index, run, originLive = true, gone = false) => {
     // an entry that has not run anywhere yet (waiting) is on no machine: the sentence of a project never names the dispatcher
     const m = run && !run.ranOn ? nowhere : machine;
     let group;
@@ -309,11 +309,14 @@ export function groupJobs(state) {
     } else {
       group = add('\0unassigned', { type: 'unassigned', projectId: '', name: 'Unassigned', worktree: '' });
     }
-    const live = isLive(m) && originLive; // a running entry whose dispatcher machine is silent is not known to run
+    const live = isLive(m) && originLive && !gone; // a running entry whose dispatcher machine is silent, or whose dispatcher is gone, is not known to run
     const key = run ? `run:${run.key}` : jobKey(m.id, job.id);
-    group.rows.push({ key, machineId: m.id, machineName: m.name || m.id, updatedAt: m.updatedAt, live, job, run, order: [STATE_ORDER[job.state] ?? 5, machineOrder.get(m.id) ?? 1e9, index] });
+    const lost = gone && originLive; // the flag of a dispatcher machine that does not answer is its old file's: that is "not seen", not "gone"
+    group.rows.push({ key, machineId: m.id, machineName: m.name || m.id, updatedAt: m.updatedAt, live, gone: lost, job, run, order: [STATE_ORDER[job.state] ?? 5, machineOrder.get(m.id) ?? 1e9, index] });
     // A running process row of an entry's worktree (its entry counted) is that job's: listed here, counted apart, never as a second job.
     if (!run && live && RUNNING_LIKE.has(job.state) && isCoveredRow(state, job)) group.counts.related++;
+    // An entry whose dispatcher is gone is its own count: its machine may answer, so it is not "not seen"
+    else if (lost && RUNNING_LIKE.has(job.state)) group.counts.gone++;
     // What "is running" says nothing about a machine that is not live: those rows are counted apart, as stale.
     else if (!live && RUNNING_LIKE.has(job.state)) group.counts.stale++;
     else if (job.state in group.counts && job.state !== 'stale') group.counts[job.state]++;
@@ -321,8 +324,8 @@ export function groupJobs(state) {
   };
   for (const m of state.machines) m.jobs.forEach((job, index) => (isMerged(job) ? undefined : place(m, job, index, undefined)));
   // a gate (a group entry) is not a job of a project: the jobs it started are
-  // an entry whose dispatcher is gone is not known to run: it counts as not seen, as the jobs of a machine that does not answer
-  runsOf(state).forEach(({ e, m, j, originLive, gone }, index) => (isGroup(e) ? undefined : place(m, j, 1e6 + index, e, originLive && !gone)));
+  // an entry whose dispatcher is gone is not known to run: it is not a running job of its group; it has its own count (`gone`)
+  runsOf(state).forEach(({ e, m, j, originLive, gone }, index) => (isGroup(e) ? undefined : place(m, j, 1e6 + index, e, originLive, gone)));
   for (const g of groups.values()) {
     g.rows.sort((a, b) => a.order[0] - b.order[0] || a.order[1] - b.order[1] || a.order[2] - b.order[2]);
     for (const r of g.rows) delete r.order;

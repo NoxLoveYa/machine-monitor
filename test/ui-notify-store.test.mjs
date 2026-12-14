@@ -199,3 +199,19 @@ test('subscribe: a change calls the listeners; another tab\'s change (the storag
   store.markRead(alertOf({ id: 'q#1' }));
   assert.equal(calls, 3, 'unsubscribed');
 });
+
+test('R1/R3: an open episode keeps its origins and when it began to be held; the same state is the same text whatever the order it was merged in', () => {
+  const storage = memoryStorage();
+  const open = { 'wait:builder:busy': { id: 'wait:builder:busy#1', firstAt: 1, lastAt: 1, sev: 'warning', kind: 'long-wait', title: 'w', origins: ['main', 'mini'], heldAt: NOW } };
+  const A = createNotifyStore({ storage, now: () => NOW });
+  A.commit({ open, log: [], watch: {} });
+  assert.deepEqual(createNotifyStore({ storage, now: () => NOW }).memory().open['wait:builder:busy'], open['wait:builder:busy']);
+  const one = memoryStorage();
+  const two = memoryStorage();
+  const marks = ['b', 'a', 'c'].map((id) => alertOf({ id }));
+  const s1 = createNotifyStore({ storage: one, now: () => NOW });
+  const s2 = createNotifyStore({ storage: two, now: () => NOW });
+  s1.markRead(marks);
+  s2.markRead([...marks].reverse());
+  assert.equal(one.map.get(STORE_KEY), two.map.get(STORE_KEY));
+});

@@ -32,7 +32,7 @@ export function mountGroup(host) {
     setText(crumbs, groupText(g, ctx.now) || (g.idle ? `idle · ${g.machines.join(', ')}` : 'idle'));
     // Where it runs: the machines that answer and run one of its jobs; the jobs of a machine that does not answer are counted apart.
     const on = [...new Set(g.rows.filter((r) => r.live && (r.job.state === 'running' || r.job.state === 'degraded')).map((r) => r.machineName))].join(', ');
-    const sub = [on ? `on ${on}` : '', c.stale ? `${c.stale} not seen (machine not answering)` : ''].filter(Boolean).join(' · ');
+    const sub = [on ? `on ${on}` : '', c.stale ? `${c.stale} not seen (machine not answering)` : '', c.gone ? `${c.gone} dispatcher gone` : ''].filter(Boolean).join(' · ');
     // A zero is quiet (grey, with no label under it): "0 none" and "0 done" say nothing. Failed and Finished both at zero leave the
     // row to Running and Queued.
     const counts = [c.running + c.degraded, c.queued, groupFailures(g, ctx.now), c.done]; // the failed ones of the last hour, like the list

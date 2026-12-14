@@ -73,9 +73,23 @@ test('a live entry whose dispatcher is gone is in neither Running nor Waiting no
   // opened, or searched, or selected: the rows are in the list
   assert.equal(buildList(state, NOW, { open: ['gone'] }).rows.filter((r) => r.key.startsWith('gone:')).length, 8);
   assert.equal(buildList(state, NOW, { query: 'g3' }).sections.find((s) => s.id === 'gone').collapsed, false);
-  assert.equal(buildList(state, NOW, { selected: 'run:main/job-journal/g1' }).sections.find((s) => s.id === 'gone').collapsed, false);
+  assert.equal(buildList(state, NOW, { selected: 'run:main/job-journal/g1' }).sections.find((s) => s.id === 'gone').collapsed, true, 'a selection alone does not open it: the page adds it to `open` (Hide must be able to close it)');
   // the running filter is about jobs that run
   assert.equal(buildList(state, NOW, { filter: 'running' }).sections.some((s) => s.id === 'gone'), false);
+});
+
+test('the project row of entries whose dispatcher is gone says "dispatcher gone", not "not answering" or "not seen"; its pane counts them apart', () => {
+  const state = stateOf(goneFixture().filter((e) => e.dispatcherGone));
+  const row = buildList(state, NOW).sections.find((s) => s.id === 'projects').rows[0];
+  assert.equal(row.sub, 'dispatcher gone');
+  assert.equal(row.accText, '8 gone');
+  const group = groupJobs(state)[0];
+  assert.deepEqual([group.counts.gone, group.counts.stale, group.counts.running, group.counts.queued], [8, 0, 0, 0]);
+  // a machine that does not answer keeps its own words, next to the gone ones
+  const mixed = stateOf([...goneFixture().filter((e) => e.dispatcherGone), entry('far', { ranOn: 'mini', attempts: [{ n: 1, machine: 'mini', started: NOW - 5 * MIN, outcome: 'running', link: [] }] })], MACHINES().map((m) => (m.id === 'mini' ? { ...m, status: 'offline', updatedAt: NOW - 5 * MIN } : m)));
+  const both = buildList(mixed, NOW).sections.find((s) => s.id === 'projects').rows[0];
+  assert.equal(both.sub, 'not answering: Mini · dispatcher gone');
+  assert.equal(both.accText, '1 not seen');
 });
 
 test('a gone entry leaves its section when the producer\'s sweep marks it stopped, and is in Recently finished as stopped', () => {

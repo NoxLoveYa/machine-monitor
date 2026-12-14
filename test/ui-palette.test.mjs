@@ -271,3 +271,15 @@ test('buildIndex: a running job with a total shows its percentage on the right',
   const s = normalizeState({ generatedAt: T, machines: [machine('m', 'M', [job('p', { progress: { done: 45, total: 100 } })])] });
   assert.equal(buildIndex(s, T).find((i) => i.id === 'job:m/p').right, '45%');
 });
+
+test('buildIndex: a live entry whose dispatcher is gone is grey and says so: it is not a running job with a percentage', () => {
+  const running = (id, over = {}) => run(id, { state: 'running', outcome: null, exit: null, attempts: [{ n: 1, machine: 'laptop', started: T - 60_000, outcome: 'running', link: [] }], times: { requested: T - 70_000, started: T - 60_000 }, updated: T - 5 * 60_000, ownerAlive: true, ...over });
+  const index = buildIndex(journalState([running('alive'), running('lost', { dispatcherGone: true, ownerAlive: false, originAlive: false })]), T);
+  const lost = index.find((i) => i.id === 'run:main/job-journal/lost');
+  assert.deepEqual([lost.right, lost.tone], ['gone', 'gray']);
+  assert.match(lost.sub, /dispatcher gone/);
+  assert.doesNotMatch(lost.sub, /running|%/);
+  const alive = index.find((i) => i.id === 'run:main/job-journal/alive');
+  assert.notEqual(alive.right, 'gone');
+  assert.notEqual(alive.tone, 'gray');
+});

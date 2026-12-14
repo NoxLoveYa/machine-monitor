@@ -19,18 +19,28 @@ const settle = async () => {
   for (let i = 0; i < 6; i++) await later();
 };
 
-function browser() {
+// `stale`: every tab reads its own view of the storage, which another tab's write reaches only with its event (as a browser's per-page
+// cache does): a tab can write on top of a value that another tab has already replaced.
+function browser({ stale = false } = {}) {
   const map = new Map();
   const tabs = [];
   const log = { writes: 0 };
   const spawn = (clock) => {
-    const tab = { listeners: [], draws: 0, drawn: [], fire: (e) => tab.listeners.forEach((fn) => fn(e)), addEventListener: (type, fn) => type === 'storage' && tab.listeners.push(fn) };
+    const view = stale ? new Map(map) : map;
+    const tab = { view, listeners: [], draws: 0, drawn: [], fire: (e) => tab.listeners.forEach((fn) => fn(e)), addEventListener: (type, fn) => type === 'storage' && tab.listeners.push(fn) };
     const storage = {
-      getItem: (k) => map.get(k) ?? null,
+      getItem: (k) => view.get(k) ?? null,
       setItem: (k, v) => {
+        view.set(k, String(v));
         map.set(k, String(v));
         log.writes++;
-        for (const other of tabs) if (other !== tab) setImmediate(() => other.fire({ key: k }));
+        for (const other of tabs) {
+          if (other === tab) continue;
+          setImmediate(() => {
+            if (stale) other.view.set(k, String(v));
+            other.fire({ key: k });
+          });
+        }
       },
     };
     tabs.push(tab);
@@ -158,4 +168,65 @@ test('C1: a storage event of another key is ignored, and a cleared storage reset
   await settle();
   assert.ok(A.draws <= draws + 3, `draws after a clear: ${A.draws - draws}`);
   assert.ok(log.writes < 12, `writes: ${log.writes}`);
+});
+
+// R3: with a cache that another tab's write reaches late, a tab can commit on top of a value that does not hold the other tab's read mark.
+const settleLong = async () => {
+  for (let i = 0; i < 12; i++) await later();
+};
+const downMachine = (id) => machine(id, { status: 'offline', updatedAt: NOW - 5 * MIN, error: 'ssh: timed out' });
+// alerts that the data dates (a machine that stopped answering at a known time), so that every tab derives the same episode id
+const failing = (extra = []) => stateOf([downMachine('b'), ...extra]);
+
+test('R3: a read mark made while the other tab commits a change in the same moment survives, in the storage and in both tabs', async () => {
+  const { spawn, map } = browser({ stale: true });
+  const A = spawn(() => NOW);
+  const B = spawn(() => NOW + 7);
+  A.show(failing());
+  B.show(failing());
+  A.draw();
+  B.draw();
+  await settleLong();
+  const alert = A.alerts.find((a) => a.key === 'machine:b');
+  assert.ok(alert, 'A has the alert');
+  // A reads it; before A's write reaches B, B draws a poll with something new (a machine that went down) and commits
+  A.store.markRead(A.alerts);
+  B.show(failing([downMachine('c')])); // something new: a second machine went down
+  B.draw();
+  await settleLong();
+  assert.ok(JSON.parse(map.get(STORE_KEY)).read[alert.id], 'the read mark is in the stored value');
+  assert.equal(A.store.isRead(A.alerts.find((a) => a.id === alert.id)), true, 'A still has it');
+  assert.equal(B.store.isRead(B.alerts.find((a) => a.id === alert.id)), true, 'and so does B');
+});
+
+test('R3: three tabs, 520 read marks of one `at`, and a flapping machine: the tabs converge on one value with writes bounded by the draws', async () => {
+  const { spawn, log, map } = browser({ stale: true });
+  const tabs = [spawn(() => NOW), spawn(() => NOW), spawn(() => NOW + 11)]; // the two that mark read share a clock: one `at` for all 520
+  const up = stateOf([machine('m')]);
+  const down = stateOf([downMachine('m')]);
+  for (const t of tabs) {
+    t.show(down);
+    t.draw();
+  }
+  await settleLong();
+  const marks = Array.from({ length: 520 }, (_, i) => ({ id: `x${i}`, lastAt: NOW, sev: 'warning' }));
+  tabs[0].store.markRead(marks.slice(0, 260));
+  tabs[1].store.markRead(marks.slice(260));
+  await settleLong();
+  const before = log.writes;
+  let draws = 0;
+  for (let i = 0; i < 20; i++) {
+    for (const [n, t] of tabs.entries()) {
+      t.show((i + n) % 2 ? up : down);
+      t.draw();
+      draws++;
+    }
+    await settleLong();
+  }
+  assert.ok(log.writes - before <= draws, `writes ${log.writes - before} for ${draws} draws`);
+  const after = log.writes;
+  await settleLong();
+  assert.equal(log.writes, after, 'no writes without draws');
+  const stored = JSON.parse(map.get(STORE_KEY)).read;
+  assert.deepEqual(Object.keys(stored).sort(), marks.map((m) => m.id).sort().slice(20), 'of marks with one `at`, the first 20 by id are the pruned ones, whichever tab prunes');
 });

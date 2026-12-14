@@ -42,8 +42,16 @@ These are all the kinds. A failure that "failed as expected" never raises an ale
 **Gaps in the data.** The journal is the newest 100 entries of a source, and a source can fail a poll. Neither ends an alert.
 - A failure, a gate or a hang (`job-failed`, `gate-failed`, `job-hung`) that the data no longer shows stays open, from the page's memory, until it
   is fixed since or reaches its `expiresAt`. It then ends as `fixed` or `expired`, never as `resolved`.
+- **Fixed since** is worked out from every passing run the data holds, not only from the failures still in it: the latest passing journal
+  entry of the key, a gate whose failing jobs were fixed, and a process row that is `done` (its key is `fail:<project>/<worktree>/<label>`). A held
+  failure ends as `fixed` when a pass ended after the failure's `lastAt`; a pass from before it fixes nothing.
 - While a journal source cannot be read (`ok: false`), what only the journal says is held as it was: failures, long waits, idle capacity,
   dispatcher gone, notes and gate repeats. Machine, config and policy alerts do not depend on it.
+  - An alert is held only while a source it came from is down. Each alert remembers its `origins`: the machines of the entries it is made of
+    (`originMachine`, which is also the machine of the source that read them). A wait of a healthy source ends when it is over, whatever
+    another source does. An alert with no origins on record is held by any source that is down.
+  - A hold of an alert with no `expiresAt` (a wait, idle capacity, dispatcher gone, gate repeats) lasts at most 1 hour (`HOLD_MAX_MS`, counted from the first
+    poll that held it, `heldAt` in the memory), then it ends as `resolved`. A note with an `expiresAt` is held until it expires.
 - A held alert, and a key that returns unchanged (same `lastAt` within 5 s), is not news: no toast, not unread again.
 
 **A long wait is as old as its oldest wait.** Its `firstAt` and `lastAt` are the oldest `since` of its jobs and never move later while the
@@ -94,7 +102,7 @@ moves "finished N s ago" in steps; the row's time is fixed at first sight, so a 
 
 **Recommended: per browser, in `localStorage`.**
 
-- The key is `mm.alerts.v1`, holding `{ v: 1, read: { [id]: { at, lastAt, sev } }, log: [...], open: { [key]: { id, firstAt, lastAt, sev, kind, title, sub, group, groupTitle, target, items, count, expiresAt? } }, watch: { [key]: ms } }`.
+- The key is `mm.alerts.v1`, holding `{ v: 1, read: { [id]: { at, lastAt, sev } }, log: [...], open: { [key]: { id, firstAt, lastAt, sev, kind, title, sub, group, groupTitle, target, items, count, origins?, expiresAt?, heldAt? } }, watch: { [key]: ms } }`.
   - `open` is the memory of the episodes: their ids, the first time of what the data does not date, and what an alert needs to be shown again
     from memory when the data has a gap (`items` at most 50).
   - `watch` is described under [Rules](#rules); it is left out when empty.
@@ -109,7 +117,11 @@ moves "finished N s ago" in steps; the row's time is fixed at first sight, so a 
   - a draw that only answers another tab's event shows what is stored and writes nothing (`follow`);
   - `commit` merges and never replaces: the stored episode id and `firstAt` win, the History log is the union by id (the stored record wins),
     a read mark is the union by id (the later `at` wins);
-  - a commit of the same memory as the last one, with nobody else having written, touches nothing.
+  - a commit of the same memory as the last one, with nobody else having written, touches nothing;
+  - the `storage` event merges as well: it takes the stored value into the tab's state (read marks and History by the same rules; the open episodes
+    and `watch` are the stored ones) and writes the result back once, only when it differs from what is stored. A read mark made in the moment
+    another tab commits is therefore never lost. The text written is the same for the same state (keys sorted, the History by `endedAt` then id), and
+    the 500-mark cut goes by `at` then id, so tabs never keep re-adding the marks the other one pruned.
 
   Two tabs that draw the same data therefore settle in at most 2 writes, with the same ids, also for a record of something that ended.
 
@@ -162,7 +174,10 @@ History (7 days)
   entry), a process row that a counted entry already stands for (`inWorktreeOf`), and an entry of a machine that does not answer.
 - **Dispatcher gone (will be closed):** live entries whose dispatcher process is gone (`dispatcherGone`, or `ownerAlive` false). They are never in
   Running or Waiting and in no counter (the header, the fleet tiles, the Overview, the project rows and the palette agree). The section is greyed
-  and collapsed by default; Show, a search, or a selection that is one of its rows opens it. One line per entry: its title and "written 4m ago"
+  and collapsed by default; Show or a search opens it. A link that selects one of its rows (an alert's "Open", an address) adds the section to the page's
+  list of open sections once, so Hide closes it again and it stays closed. The project row says "dispatcher gone" (and "N gone") for such entries, never
+  "not answering" or "not seen"; the palette lists them grey with "dispatcher gone"; the steering block's "Gates running" leaves them out. Idle capacity
+  does count the running attempts of a gone entry as load on the machine they run on (deliberate: the process may still run there). One line per entry: its title and "written 4m ago"
   (`updated`, the producer's last write), the longest silent first. An entry leaves it when the producer's sweep marks it `stopped` (10 minutes);
   it is then in Recently finished as stopped. The bell has one alert per dispatcher (`gone:<machine>/<pid>`), not one per row.
 

@@ -440,10 +440,30 @@ test('the "Dispatcher gone (will be closed)" section: collapsed with its count, 
   assert.equal(group().parts.list.hidden, true);
   // an address that names one of them (a link from the alert) opens the section
   const q = await boot({ hash: `#sel=run%3A${encodeURIComponent(K(goneIds[0]))}`, state });
-  assert.equal('collapsed' in q.els.list.querySelector('#sec-gone').parent.dataset, false);
+  const qGroup = () => q.els.list.querySelector('#sec-gone').parent;
+  assert.equal('collapsed' in qGroup().dataset, false);
+  // Hide closes it though one of its rows is the selection, and it stays closed on the next draw
+  q.els.list.querySelector('#sec-gone').querySelector('.sec-toggle').click();
+  assert.equal('collapsed' in qGroup().dataset, true, 'Hide works with a gone row selected');
+  assert.equal(qGroup().parts.list.hidden, true);
+  assert.equal(q.els.list.querySelector('#sec-gone').querySelector('.sec-toggle').textContent, 'Show');
+  q.tick();
+  assert.equal('collapsed' in qGroup().dataset, true, 'and stays closed');
+  q.els.list.querySelector('#sec-gone').querySelector('.sec-toggle').click();
+  assert.equal('collapsed' in qGroup().dataset, false, 'Show opens it again');
   // no gone entry: no section
   const none = await boot({ state: raw(now) });
   assert.equal(none.els.list.querySelector('#sec-gone'), null);
+});
+
+test('the steering block\'s "Gates running" lists a running gate, and leaves out one whose dispatcher is gone', async () => {
+  const now = Date.now();
+  const template = served(now).find((e) => e.state === 'running');
+  const gate = (id, over = {}) => ({ ...template, id, key: K(id), kind: 'group', class: 'gate', label: `gate on ${id}`, command: `checks ${id}`, attempts: [], ranOn: null, ...over });
+  const text = async (entries) => (await boot({ hash: '#sel=jobs', state: raw(now, { entries: [...served(now), ...entries] }) })).pane().querySelector('.jsteer').textContent;
+  assert.match(await text([gate('alive')]), /gate on alive/);
+  const gone = await text([gate('lost', { dispatcherGone: true, ownerAlive: false, originAlive: false })]);
+  assert.doesNotMatch(gone, /gate on lost/);
 });
 
 test('the Jobs pane is built once: a tick keeps its elements and rewrites nothing that did not change', async () => {

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { normalizeState } from '../public/model.js';
-import { bellOf, deriveAll, deriveAlerts, FAILURE_EXPIRES_MS, groupAlerts, idOf, needsYou, NOTE_EXPIRES_MS, trackAlerts, unreadOf } from '../public/notify-model.js';
+import { bellOf, deriveAll, deriveAlerts, FAILURE_EXPIRES_MS, groupAlerts, HOLD_MAX_MS, idOf, needsYou, NOTE_EXPIRES_MS, trackAlerts, unreadOf } from '../public/notify-model.js';
 import { createNotifyStore } from '../public/notify-store.js';
 
 // Alerts (public/notify-model.js, docs/ux-redesign/alerts.md): derived from the state, one per group key, with episodes and a read state
@@ -375,7 +375,8 @@ test('H1: a failure that rolled out of the newest 100 stays open until it is fix
   assert.deepEqual(expired.ended.map((r) => [r.id, r.end, r.endedAt]), [[first.alerts[0].id, 'expired', NOW - 30 * MIN + FAILURE_EXPIRES_MS]]);
   // a later pass of the same command, seen after the failure left the window, ends it as fixed
   const fixed = rolled(NOW + 2 * HOUR, first.memory, [passed('good', 5)]);
-  assert.deepEqual(fixed.ended.map((r) => r.end), []);
+  assert.deepEqual(fixed.ended.map((r) => [r.end, r.ref]), [['fixed', 'run:main/job-journal/good']], 'the failure is no longer in the data, the pass is: it ends as fixed');
+  assert.deepEqual(fixed.alerts, []);
   const again = rolled(NOW + 3 * HOUR, first.memory, [entry('bad', 30), passed('good', 5)]);
   assert.deepEqual(again.ended.map((r) => [r.end, r.ref]), [['fixed', 'run:main/job-journal/good']]);
   // a gate and a hang are failures too
@@ -496,4 +497,71 @@ test('alerts of one branch are grouped under one heading, the fleet last; a long
   assert.ok(one.id.length < 150, one.id);
   assert.match(decodeURIComponent(encodeURIComponent(`alert:${one.id}`)), /^alert:.{1,200}$/);
   assert.equal(idOf('fail:a', 5), 'fail:a#5');
+});
+
+// R1: an alert is held for a source that cannot be read only while one of the machines it came from is that source
+const addDownSource = (state, machineId) => {
+  state.journal.sources.push({ machine: machineId, name: 'job-journal', ok: false, error: 'timed out', entries: 0, live: 0, skipped: {} });
+  return state;
+};
+const FRESH = () => ({ open: {}, log: [], watch: {} });
+const journalKinds = (alerts) => alerts.map((a) => a.kind).filter((k) => ['long-wait', 'idle-capacity'].includes(k)).sort();
+
+test('R1: a wait of a healthy source ends when it is over, however long another source stays unreadable', () => {
+  let t = poll(FRESH(), stateOf([waiting('w1', 15)]), NOW, { baseline: true });
+  assert.deepEqual(journalKinds(t.alerts), ['idle-capacity', 'long-wait'], 'the wait and the idle machine are open');
+  // the waiter on main's healthy journal starts and passes; the mini's journal keeps failing for 72 h
+  for (const h of [0.001, 1, 6, 24, 72]) t = poll(t.memory, addDownSource(stateOf([passed('w1', 1)]), 'mini'), NOW + h * HOUR);
+  assert.deepEqual(journalKinds(t.alerts), []);
+  assert.deepEqual(Object.keys(t.memory.open).filter((k) => /^(?:wait|idle):/.test(k)), []);
+  // the first poll that saw the wait over ended it, as resolved, though mini was down
+  const once = poll(poll(FRESH(), stateOf([waiting('w1', 15)]), NOW, { baseline: true }).memory, addDownSource(stateOf([passed('w1', 1)]), 'mini'), NOW + 3000);
+  assert.deepEqual(once.ended.map((r) => [r.kind, r.end]).sort(), [['idle-capacity', 'resolved'], ['long-wait', 'resolved']]);
+  // and the machine that does hold it: a wait of main's journal is held while main's source is down
+  const held = poll(poll(FRESH(), stateOf([waiting('w1', 15)]), NOW, { baseline: true }).memory, withSource(stateOf([]), false), NOW + 3000);
+  assert.deepEqual(journalKinds(held.alerts), ['idle-capacity', 'long-wait']);
+});
+
+test('R1: a held alert with no expiry closes as resolved at the cap (an hour), and one with an expiry is not cut by it', () => {
+  const start = poll(FRESH(), stateOf([waiting('w1', 15)]), NOW, { baseline: true });
+  const down = (memory, at) => poll(memory, withSource(stateOf([]), false), at);
+  const first = down(start.memory, NOW + 3000);
+  assert.ok(first.alerts.some((a) => a.kind === 'long-wait'), 'held');
+  const waitKey = Object.keys(first.memory.open).find((k) => k.startsWith('wait:'));
+  assert.equal(first.memory.open[waitKey].heldAt, NOW + 3000, 'since the first poll that held it');
+  const nearly = down(first.memory, NOW + 3000 + HOLD_MAX_MS);
+  assert.ok(nearly.alerts.some((a) => a.kind === 'long-wait'), 'still held at the cap itself');
+  assert.deepEqual(nearly.ended, []);
+  const over = down(nearly.memory, NOW + 3001 + HOLD_MAX_MS);
+  assert.deepEqual(journalKinds(over.alerts), []);
+  assert.deepEqual(over.ended.filter((r) => r.kind === 'long-wait').map((r) => [r.end, r.endedAt]), [['resolved', NOW + 3001 + HOLD_MAX_MS]]);
+  // a note with an expiry (24 h) is held while its source is down, whatever the cap: its own expiry ends it
+  const retry = passed('i1', 5, { attempts: [{ n: 1, machine: 'mini', outcome: 'infra', link: [] }, { n: 2, machine: 'builder', outcome: 'ok', link: [] }] });
+  const note = poll(FRESH(), stateOf([retry]), NOW, { baseline: true });
+  assert.equal(note.alerts.length, 1);
+  const held = down(down(note.memory, NOW + 3000).memory, NOW + 3 * HOUR);
+  assert.deepEqual(held.alerts.map((a) => a.kind).filter((k) => k !== 'journal-unreadable'), ['infra-retry']);
+});
+
+test('R2: a failure that rolled out of the newest 100 is closed as fixed by a later pass, not by an earlier one', () => {
+  const first = poll(FRESH(), stateOf([entry('bad', 30)]), NOW, { baseline: true });
+  const earlier = poll(first.memory, stateOf([passed('old', 60)]), NOW + HOUR);
+  assert.deepEqual(earlier.alerts.map((a) => a.kind), ['job-failed'], 'a pass from before the failure fixes nothing');
+  assert.deepEqual(earlier.ended, []);
+  const after = poll(earlier.memory, stateOf([passed('good', 5)]), NOW + HOUR + 3000);
+  assert.deepEqual(after.alerts, []);
+  assert.deepEqual(after.ended.map((r) => [r.end, r.ref]), [['fixed', 'run:main/job-journal/good']]);
+  assert.deepEqual(bellOf(after.alerts, () => false), { count: 0, error: false });
+});
+
+test('R2: the failure of a process row that left the lists is closed as fixed by a later done row of the same command', () => {
+  const row = (over) => ({ id: 'j1', kind: 'build', label: 'cargo build', state: 'failed', finishedAgoSec: 10, ...over });
+  const at = (job, updatedAt) => stateOf([], [machine('main'), machine('builder', { updatedAt, jobs: job ? [job] : [] }), machine('mini')]);
+  const first = poll(FRESH(), at(row(), NOW - 1000), NOW, { baseline: true });
+  assert.deepEqual(first.alerts.map((a) => [a.kind, a.key]), [['job-failed', 'fail://cargo build']]);
+  const gap = poll(first.memory, at(null, NOW + HOUR - 1000), NOW + HOUR);
+  assert.deepEqual(gap.alerts.map((a) => a.kind), ['job-failed'], 'held while nothing says it was fixed');
+  const done = poll(gap.memory, at(row({ id: 'j2', state: 'done', finishedAgoSec: 5 }), NOW + 2 * HOUR - 1000), NOW + 2 * HOUR);
+  assert.deepEqual(done.alerts, []);
+  assert.deepEqual(done.ended.map((r) => [r.end, r.ref]), [['fixed', 'job:builder/j2']]);
 });
