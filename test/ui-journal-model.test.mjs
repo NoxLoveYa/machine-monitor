@@ -284,7 +284,8 @@ test('"dispatcher gone", a long wait on an unreachable machine and a source that
   const stuck = waiting('stuck1', { label: 'gate waiting', wait: { since: NOW - 12 * MIN, position: 1, of: 1, machines: [{ machine: 'mini', why: 'unreachable', downSince: NOW - 20 * MIN }] }, times: { requested: NOW - 12 * MIN } });
   const state = stateOf([gone, stuck]);
   state.journal.sources.push({ machine: 'builder', name: 'job-journal', ok: false, error: 'folder missing', entries: 0, live: 0, skipped: {} });
-  const byKey = Object.fromEntries(deriveAlerts(state, NOW).map((a) => [a.key, a]));
+  // the page has seen the flag and the unreadable source for a while (`watch`): both wait before they are an alert
+  const byKey = Object.fromEntries(deriveAlerts(state, NOW, {}, { 'gone:main/4242': NOW - 3 * MIN, 'journal:builder': NOW - 3 * MIN }).map((a) => [a.key, a]));
   assert.equal(byKey['gone:main/4242'].title, 'cargo test · gone1 lost its dispatcher', 'the title is the readable one, not the command line');
   assert.equal(byKey['gone:main/4242'].sev, 'warning');
   assert.equal(byKey['wait:mini:unreachable'].sub, `Mini unreachable since ${clockShort(NOW - 20 * MIN)} · longest 12m`);
@@ -297,7 +298,7 @@ test('"dispatcher gone", a long wait on an unreachable machine and a source that
 test('a waiting entry whose dispatcher process is gone is an alert about its dispatcher and nothing else: no wait alert, no idle alert', () => {
   const gone = waiting('g1', { ownerAlive: false, dispatcherGone: true, updated: NOW - 5 * MIN, times: { requested: NOW - 180 * MIN }, wait: { since: NOW - 180 * MIN, position: 1, of: 1, machines: [{ machine: 'builder', why: 'busy flag' }] } });
   const alive = waiting('w1', { ownerAlive: true, times: { requested: NOW - 180 * MIN }, wait: { since: NOW - 180 * MIN, position: 1, of: 1, machines: [{ machine: 'builder', why: 'busy flag' }] } });
-  const keys = (entries) => deriveAlerts(stateOf(entries), NOW).map((a) => a.key).sort();
+  const keys = (entries) => deriveAlerts(stateOf(entries), NOW, {}, { 'gone:main/4242': NOW - 3 * MIN }).map((a) => a.key).sort();
   assert.deepEqual(keys([gone]), ['gone:main/4242']);
   assert.deepEqual(keys([gone, alive]), ['gone:main/4242', 'idle:builder', 'idle:main', 'wait:builder:full'], 'the one that still waits keeps its alerts: the machine it names, and the dispatching machine, past its hour');
   const wait = deriveAlerts(stateOf([gone, alive]), NOW).find((a) => a.kind === 'long-wait');
@@ -310,7 +311,8 @@ test('a job on a machine that does not answer is grey "<machine> not answering" 
   const down = MACHINES.map((m) => (m.id === 'builder' ? { ...m, status: 'offline' } : m));
   const state = stateOf([running('r1'), waiting('w1')], down);
   const list = buildList(state, NOW);
-  const rows = list.sections.find((s) => s.id === 'running').rows;
+  const rows = list.sections.find((s) => s.id === 'uncounted').rows; // listed, not counted: "Not counted"
+  assert.equal(list.sections.some((s) => s.id === 'running'), false, 'Running holds only what the counter counts');
   const r1 = rows.find((r) => r.sel === 'run:main/job-journal/r1');
   assert.equal(r1.accText, 'Builder not answering');
   assert.equal(r1.state, 'stale');
@@ -318,7 +320,7 @@ test('a job on a machine that does not answer is grey "<machine> not answering" 
   assert.equal(list.counts.running, 0, 'it is not known to be running');
   assert.equal(list.counts.queued, 1);
   const origin = stateOf([waiting('w2')], MACHINES.map((m) => (m.id === 'main' ? { ...m, status: 'offline', updatedAt: NOW - 5 * MIN } : m)));
-  const w2 = buildList(origin, NOW).sections.find((s) => s.id === 'waiting').rows.find((r) => r.sel === 'run:main/job-journal/w2');
+  const w2 = buildList(origin, NOW).sections.find((s) => s.id === 'uncounted').rows.find((r) => r.sel === 'run:main/job-journal/w2');
   assert.match(w2.accText, /^last seen 5m ago$/);
   assert.equal(w2.dim, true);
 });
@@ -346,7 +348,7 @@ test('a running job whose dispatcher machine does not answer is grey "<dispatche
   const state = stateOf([running('r1'), gone, stuck], down);
   assert.equal(runsOf(state).find((r) => r.e.id === 'r1').originLive, false);
   const list = buildList(state, NOW);
-  const rows = list.sections.find((s) => s.id === 'running').rows;
+  const rows = list.sections.find((s) => s.id === 'uncounted').rows;
   const r1 = rows.find((r) => r.sel === 'run:main/job-journal/r1');
   assert.equal(r1.accText, 'Main not answering · last seen 5m ago');
   assert.equal(r1.state, 'stale');
@@ -360,8 +362,9 @@ test('a running job whose dispatcher machine does not answer is grey "<dispatche
   // a dispatcher that answers again: back to normal, the other rows too
   const back = stateOf([running('r1'), gone, stuck]);
   assert.equal(runsOf(back).find((r) => r.e.id === 'r1').originLive, true);
-  assert.equal(buildList(back, NOW).counts.running, 2);
-  const alerts = deriveAlerts(back, NOW);
+  assert.equal(buildList(back, NOW).counts.running, 1, 'the one whose dispatcher is gone is not running');
+  assert.equal(buildList(back, NOW).sections.find((s) => s.id === 'gone').rows.length, 1);
+  const alerts = deriveAlerts(back, NOW, {}, { 'gone:main/4242': NOW - 3 * MIN });
   assert.deepEqual(alerts.map((a) => a.kind).sort(), ['dispatcher-gone', 'idle-capacity', 'long-wait'], 'the gone dispatcher, the long wait, and the machine with room that the wait names');
   assert.ok(alerts.some((a) => a.key === 'idle:mini'));
 });
@@ -381,7 +384,7 @@ test('a process row that is folded or linked stays one row when its machine does
   }));
   const state = stateOf([e], machines);
   assert.deepEqual(groupJobs(state).map((g) => g.rows.map((r) => r.key)), [['run:main/job-journal/e1']], 'one row, not the entry and the process rows beside it');
-  assert.deepEqual(buildList(state, NOW).sections.find((s) => s.id === 'running').rows.map((r) => r.sel), ['run:main/job-journal/e1']);
+  assert.deepEqual(buildList(state, NOW).sections.find((s) => s.id === 'uncounted').rows.map((r) => r.sel), ['run:main/job-journal/e1']);
   assert.deepEqual(machines.flatMap((m) => visibleJobs(state, m)), []);
 });
 

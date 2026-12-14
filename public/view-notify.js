@@ -10,6 +10,7 @@ import { icon } from './icons.js';
 import { bellOf, groupAlerts, SEVERITY_WORDS, unreadOf } from './notify-model.js';
 
 const TOAST_MS = 8000;
+const SHEET = '(max-width: 900px)'; // the layout where the panel is a full sheet
 const TABS = [['unread', 'Unread'], ['all', 'All'], ['history', 'History']];
 const END_WORDS = { fixed: '✓ fixed', resolved: '✓ resolved', expired: '· expired' };
 const BACK_KINDS = new Set(['machine-down', 'journal-unreadable']); // a condition that "ended" because the machine answers again
@@ -43,7 +44,10 @@ export function mountNotify({ bell, panel, toast }, host) {
   let opener = null;
   let selected = '';
   let toastTimer = 0;
+  let shown = false; // the panel is open as far as the page knows (a modal sheet can also be closed by the browser: Esc)
   const isOpen = () => panel.open === true;
+  // The row of an alert, found by comparing its id: an id may hold any character, so it never goes into a selector.
+  const rowOf = (id) => (id ? [...list.children].find((el) => el.dataset.id === id) ?? null : null);
 
   function unreadList() {
     return unreadOf(model.alerts, model.isRead);
@@ -61,11 +65,23 @@ export function mountNotify({ bell, panel, toast }, host) {
     const open = h('button', { class: 'al-open', type: 'button', text: 'Open' });
     const read = h('button', { class: 'al-read', type: 'button', text: 'Read' });
     const el = h('li', { class: 'al', role: 'listitem' }, main, open, read);
-    el.parts = { glyph, word, t, sub, open, read, alert: null };
+    el.parts = { glyph, word, t, sub, main, open, read, alert: null };
     const choose = () => el.parts.alert && host.openTarget(el.parts.alert);
     main.addEventListener('click', choose);
     open.addEventListener('click', choose);
-    read.addEventListener('click', () => el.parts.alert && host.markRead([el.parts.alert]));
+    read.addEventListener('click', () => {
+      const alert = el.parts.alert;
+      if (!alert) return;
+      // The Read button is about to go (and in Unread the row with it): the focus goes to the next row, else the one before, else the tab.
+      const rows = [...list.children].filter((r) => r.parts && r.parts.alert);
+      const near = rows[rows.indexOf(el) + 1] ?? rows[rows.indexOf(el) - 1];
+      const nearId = near ? near.parts.alert.id : '';
+      host.markRead([alert]);
+      const same = rowOf(alert.id);
+      const to = tab === 'unread' ? rowOf(nearId) : same;
+      if (to && to.parts) to.parts.main.focus({ preventScroll: true });
+      else tabs[tab].focus({ preventScroll: true });
+    });
     el.addEventListener('focusin', () => {
       selected = el.parts.alert ? el.parts.alert.id : '';
     });
@@ -153,22 +169,34 @@ export function mountNotify({ bell, panel, toast }, host) {
   function open() {
     if (isOpen()) return;
     opener = typeof document !== 'undefined' ? document.activeElement : null;
-    panel.show();
+    // A small screen gets the full sheet: modal, so that the page behind it is inert and Esc closes it.
+    if (typeof matchMedia === 'function' && matchMedia(SHEET).matches && typeof panel.showModal === 'function') panel.showModal();
+    else panel.show();
+    shown = true;
     setAttr(bell, 'aria-expanded', 'true');
     renderPanel();
     host.opened();
     tabs[tab].focus({ preventScroll: true });
   }
 
-  function close() {
-    if (!isOpen()) return;
-    panel.close();
+  function finish() {
+    shown = false;
     setAttr(bell, 'aria-expanded', 'false');
     host.closed();
     const to = opener && opener.isConnected ? opener : bell;
     opener = null;
     if (typeof to.focus === 'function') to.focus({ preventScroll: true });
   }
+
+  function close() {
+    if (!isOpen()) return;
+    panel.close();
+    finish();
+  }
+  // the browser closed the sheet itself (Esc on a modal dialog)
+  panel.addEventListener('close', () => {
+    if (shown && !isOpen()) finish();
+  });
 
   // The toast: "✕ ERROR queue.test.ps1 failed on Builder", or "3 new alerts". Never marks anything read.
   function showToast(alerts, reduced) {
@@ -223,7 +251,7 @@ export function mountNotify({ bell, panel, toast }, host) {
       selected = id;
       if (!isOpen()) open();
       else renderPanel();
-      const row = list.querySelector(`[data-id="${id.replace(/"/g, '\\"')}"]`);
+      const row = rowOf(id);
       if (row && row.parts) row.parts.open.focus({ preventScroll: true });
       return true;
     },

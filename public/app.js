@@ -1,7 +1,7 @@
 // The page: boots from the embedded state, polls /api/state, and keeps the window in step with it once a second. All machine data
 // reaches the DOM as text (never HTML). This file wires modules together:
 //   list-model.js (what the list holds) -> view-list.js and view-glance.js; the selection (in the address as #sel=…) -> view-detail.js;
-//   notify-model.js (the alerts) + notify-store.js (what was read, in this browser) -> view-notify.js (bell, panel, toast);
+//   notify-model.js (the alerts) + notify-store.js (what was read, in this browser) via notify-session.js -> view-notify.js (bell, panel, toast);
 //   shader.js + bg-beams.js (the background); palette.js + palette-ui.js (Ctrl K); keys.js (single keys).
 
 import { setAttr, setData, setText } from './dom.js';
@@ -13,8 +13,9 @@ import { NO_FILTER, setSteering } from './journal-model.js';
 import { buildList, groupSel, resolveSelection, stepRow, VIEW_SECTION } from './list-model.js';
 import { createFeed, groupJobs, mood, normalizeState } from './model.js';
 import { mountSpotlight, reduced, rowFxFor } from './motion.js';
-import { bellOf, deriveAll, trackAlerts, unreadOf } from './notify-model.js';
+import { bellOf, unreadOf } from './notify-model.js';
 import { createNotifyStore } from './notify-store.js';
+import { createAlertSession } from './notify-session.js';
 import { buildIndex } from './palette.js';
 import { mountPalette } from './palette-ui.js';
 import { mountPerf, readShaderOn, saveShaderOn, startShader } from './shader.js';
@@ -45,7 +46,7 @@ function start() {
   // started: the job keys the feed saw start in the last poll (only those rows get the sheen), used by one render.
   // jobsFilter: the Jobs pane's filters (machine m, class c, project p, outcome o, text q), kept in the address next to `sel=jobs`.
   // pendingAlerts: the address asked for the alert panel (#sel=alerts, #sel=alert:<id>, or an old #f=attention): opened at the next draw.
-  const app = { pendingAlerts: null, jobsFilter: { ...NO_FILTER }, state: null, feed: createFeed(), lastOk: 0, sel: '', rowKey: '', query: '', filter: '', viewHint: '', polling: false, seeding: false, drawn: false, returning: false, silent: false, started: new Set(), stale: false, keysOn: readKeysOn(), shaderOn: readShaderOn() };
+  const app = { pendingAlerts: null, jobsFilter: { ...NO_FILTER }, state: null, feed: createFeed(), lastOk: 0, sel: '', rowKey: '', query: '', filter: '', open: [], viewHint: '', polling: false, seeding: false, drawn: false, returning: false, silent: false, started: new Set(), stale: false, keysOn: readKeysOn(), shaderOn: readShaderOn() };
 
   const win = $('win');
   const search = $('q');
@@ -137,11 +138,11 @@ function start() {
   // The alerts. `alerts`: the open ones as of the last draw; `memory`: their episodes (notify-model.js trackAlerts), kept in the store.
   // What was read is the store's, per browser. Reading is: a click on an alert, its Read button, "Mark all read", or selecting its target.
   const store = createNotifyStore({ target: typeof window !== 'undefined' ? window : undefined });
+  const session = createAlertSession(store);
   let alerts = [];
-  let memory = store.memory();
-  let firstLook = true; // the first draw with data is the baseline: what is open then is not "new"
   let rendering = false;
   let quiet = false; // the page itself is changing the store and draws afterwards
+  let follow = false; // the next draw only shows what another tab stored: it writes nothing (else two tabs answer each other forever)
   let beforeAlerts = ''; // what `sel=` said before the panel opened
   const readOf = (a) => store.isRead(a);
   const pairs = () => alerts.map((alert) => ({ alert, read: readOf(alert) }));
@@ -161,6 +162,7 @@ function start() {
   // Another tab changed the read state (the `storage` event): draw it.
   store.subscribe(() => {
     if (rendering || quiet) return;
+    follow = true;
     app.silent = true;
     render();
   });
@@ -195,17 +197,20 @@ function start() {
 
   // The alerts of `state` at `now`, tracked across draws; a new or returning error is a toast.
   function refreshAlerts(state, now) {
-    const tracked = trackAlerts(memory, deriveAll(state, now, memory.open), now, { baseline: firstLook });
-    firstLook = false;
-    memory = tracked.memory;
+    const tracked = session.refresh(state, now, { follow });
+    follow = false;
     alerts = tracked.alerts;
-    store.commit(memory);
-    const news = tracked.fresh.filter((a) => !readOf(a));
-    if (notify && news.length) notify.toast(news, reduced());
+    if (notify && tracked.news.length) notify.toast(tracked.news, reduced());
   }
 
   const host = {
     markRead,
+    // a collapsible section of the list (Dispatcher gone) opens and closes; it stays as the user left it
+    toggleSection(id) {
+      app.open = app.open.includes(id) ? app.open.filter((x) => x !== id) : [...app.open, id];
+      app.silent = true;
+      render();
+    },
     select: (row, e) => select(row.sel, { rowKey: row.key, fromPane: Boolean(e && e.target && $('detail').contains(e.target)) }),
     back: () => closePane(),
     // the Jobs pane, from a link in another pane (the machine's "All jobs on …", the Overview's line): its row in the list is highlighted
@@ -294,7 +299,7 @@ function start() {
     // While the server does not answer nothing may look alive: no entrance, no glow, no sweep.
     const animate = app.drawn && !app.returning && !silent && !reduced() && !app.stale;
     const fx = animate ? rowFxFor(started, (el) => (el.parts && el.parts.row ? el.parts.row.sel.slice(4) : '')) : null;
-    const built = buildList(state, now, { query: app.query, filter: app.filter });
+    const built = buildList(state, now, { query: app.query, filter: app.filter, open: app.open, selected: app.sel });
     const before = lastList;
     lastList = built;
     refreshAlerts(state, now);
@@ -497,7 +502,8 @@ function start() {
     } else if (e.key === 'Enter' && (inSearch || e.target === $('list'))) {
       openPane();
     } else if (e.key === 'Escape' && inSearch) {
-      if (app.query) setSearch('');
+      if (notify && notify.isOpen) notify.close(); // the panel is open beside the search: Esc closes it first
+      else if (app.query) setSearch('');
       else $('list').focus();
     } else if (e.key.length === 1 && e.key !== ' ' && !isTyping(e.target) && !e.target.closest?.('button, dialog')) search.focus();
   });

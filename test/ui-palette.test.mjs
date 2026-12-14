@@ -184,6 +184,8 @@ test('keyAction: Ctrl/Cmd K always, single keys only outside fields and when on'
   // No letter is a shortcut but the alert keys: the first character of a search typed from the list ("job") must reach the search field.
   for (const letter of 'jkabcdefghilmopqstuvwxyz') assert.equal(keyAction(key(letter)), null, letter);
   assert.deepEqual([keyAction(key('n')), keyAction(key('r')), keyAction(key('R', { shiftKey: true }))], ['alerts', 'read', 'read-all'], 'n opens the alerts; r and Shift+R read (the page answers them only while the panel is open)');
+  assert.equal(keyAction(key('R')), null, 'L4: an "R" without Shift is Caps Lock, not Shift+R (and it is not "r" either)');
+  assert.equal(keyAction(key('R', { shiftKey: true }), { keysOn: false }), null);
   assert.deepEqual(['n', 'r'].map((k) => keyAction(key(k), { keysOn: false })), [null, null], 'the single-key switch covers them');
   assert.deepEqual(['n', 'r'].map((k) => keyAction(key(k), { typing: true })), [null, null], 'and a field');
   assert.equal(keyAction(key('1'), { typing: true }), null);

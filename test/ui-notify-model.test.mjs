@@ -123,19 +123,50 @@ test('6: a gate that failed because one of its jobs failed is one alert, the gat
 test('7: five live entries of one dispatcher whose process is gone are one alert; for less than 2 minutes they are none', () => {
   const gone = (i, silent) => running(`r${i}`, { ownerAlive: false, originAlive: false, dispatcherGone: true, updated: NOW - silent });
   const five = (silent) => stateOf([0, 1, 2, 3, 4].map((i) => gone(i, silent)));
-  const alerts = deriveAlerts(five(3 * MIN), NOW);
+  // The flag is counted from when the page first saw it (`watch`): the producer does not rewrite `updated` while a job runs.
+  const alerts = deriveAlerts(five(3 * MIN), NOW, {}, { 'gone:main/4242': NOW - 3 * MIN });
   assert.equal(alerts.length, 1);
   assert.deepEqual([alerts[0].kind, alerts[0].key, alerts[0].count, alerts[0].sev], ['dispatcher-gone', 'gone:main/4242', 5, 'warning']);
   assert.equal(alerts[0].title, '5 jobs lost their dispatcher');
   assert.equal(alerts[0].sub, 'Main, pid 4242');
-  assert.deepEqual(deriveAlerts(five(MIN + 59_000), NOW), [], 'silent for less than two minutes: not an alert yet');
-  assert.equal(deriveAlerts(five(2 * MIN), NOW).length, 1, 'two minutes is the grace');
+  const seenFor = (ms) => ({ 'gone:main/4242': NOW - ms });
+  assert.deepEqual(deriveAlerts(five(0), NOW, {}, seenFor(MIN + 59_000)), [], 'seen for less than two minutes, and written just now: not an alert yet');
+  assert.equal(deriveAlerts(five(0), NOW, {}, seenFor(2 * MIN)).length, 1, 'two minutes is the grace');
+  assert.deepEqual(deriveAlerts(five(30 * MIN), NOW, {}, seenFor(2000)), [], 'one poll that saw the flag is no alert, however old `updated` is (M1)');
+  assert.equal(deriveAlerts(five(30 * MIN), NOW, {}, seenFor(3000)).length, 1, 'a second poll that sees it, with the entries silent for two minutes: an alert');
   // another dispatcher is another alert
   const other = running('r9', { ownerAlive: false, originAlive: false, dispatcherGone: true, updated: NOW - 5 * MIN, origin: { machine: 'main', pid: 777, pidStart: NOW - 600 * MIN } });
-  assert.equal(deriveAlerts(stateOf([gone(0, 3 * MIN), other]), NOW).length, 2);
+  assert.equal(deriveAlerts(stateOf([gone(0, 3 * MIN), other]), NOW, {}, { 'gone:main/4242': NOW - 3 * MIN, 'gone:main/777': NOW - 3 * MIN }).length, 2);
   // an entry whose dispatcher machine does not answer is old news (the machine is the alert)
   const down = stateOf([gone(0, 3 * MIN)], MACHINES().map((m) => (m.id === 'main' ? { ...m, status: 'offline', updatedAt: NOW - 10 * MIN } : m)));
-  assert.deepEqual(kinds(deriveAlerts(down, NOW)), ['machine-down']);
+  assert.deepEqual(kinds(deriveAlerts(down, NOW, {}, seenFor(3 * MIN))), ['machine-down']);
+});
+
+test('M1: the dispatcher-gone grace counts the flag, not `updated` (the producer does not refresh it while a job runs)', () => {
+  const gone = () => stateOf([0, 1].map((i) => running(`r${i}`, { ownerAlive: false, originAlive: false, dispatcherGone: true, updated: NOW - 30 * MIN })));
+  const poll = (memory, at) => {
+    const derived = deriveAll(gone(), at, memory.open, memory.watch);
+    return trackAlerts(memory, derived, at);
+  };
+  const one = poll({ open: {}, log: [], watch: {} }, NOW);
+  assert.deepEqual(one.alerts, [], '`updated` is 30 minutes old and the flag is on in one poll: no alert');
+  assert.deepEqual(Object.keys(one.memory.watch), ['gone:main/4242'], 'the page remembers when it first saw the flag');
+  const next = poll(one.memory, NOW + 3000);
+  assert.equal(next.alerts.length, 1, 'a later poll with the flag still on and `updated` older than the grace: an alert');
+  assert.equal(next.alerts[0].kind, 'dispatcher-gone');
+  // `updated` that is fresh: it takes the 2 minutes of the flag
+  const fresh = () => stateOf([running('r0', { ownerAlive: false, originAlive: false, dispatcherGone: true, updated: NOW })]);
+  let memory = { open: {}, log: [], watch: {} };
+  const seenAt = (at) => {
+    const t = trackAlerts(memory, deriveAll(fresh(), at, memory.open, memory.watch), at);
+    memory = t.memory;
+    return t.alerts.length;
+  };
+  assert.deepEqual([seenAt(NOW), seenAt(NOW + MIN), seenAt(NOW + 2 * MIN - 1)], [0, 0, 0]);
+  assert.equal(seenAt(NOW + 2 * MIN), 1, '2 minutes of the flag: an alert');
+  // the flag going away forgets it
+  memory = trackAlerts(memory, deriveAll(stateOf([]), NOW + 3 * MIN, memory.open, memory.watch), NOW + 3 * MIN).memory;
+  assert.deepEqual(memory.watch, {});
 });
 
 test('8: a wait of 9 minutes is no alert, 10 a warning, 60 an error (and a dispatcher that is gone waits for nobody)', () => {
@@ -281,7 +312,8 @@ test('the other kinds: config error and warnings, a journal that cannot be read,
   state.config.warnings = ['wt-* matched nothing'];
   state.journal.sources.push({ machine: 'builder', name: 'job-journal', ok: false, error: 'folder missing', entries: 0, live: 0, skipped: {} });
   state.machines[1].jobs = [{ id: 'j1', kind: 'build', label: 'cargo build', state: 'running', elapsedSec: 5, policy: { state: 'warn' } }];
-  const byKey = Object.fromEntries(deriveAlerts(state, NOW).map((a) => [a.key, a]));
+  assert.deepEqual(deriveAlerts(state, NOW).map((a) => a.key).sort(), ['config:error', 'config:warnings', 'policy:builder'], 'M5: a journal that failed one poll is no alert yet');
+  const byKey = Object.fromEntries(deriveAlerts(state, NOW, {}, { 'journal:builder': NOW - 31_000 }).map((a) => [a.key, a]));
   assert.deepEqual(Object.keys(byKey).sort(), ['config:error', 'config:warnings', 'journal:builder', 'policy:builder']);
   assert.deepEqual([byKey['config:error'].sev, byKey['config:error'].target, byKey['config:error'].sub], ['critical', 'notice:config-error', 'bad key "x"']);
   assert.deepEqual([byKey['config:warnings'].sev, byKey['config:warnings'].target, byKey['config:warnings'].title], ['warning', 'notice:config-warnings', '1 config warning']);
@@ -299,6 +331,159 @@ test('the other kinds: config error and warnings, a journal that cannot be read,
   // an infra retry that passed is info
   const retry = passed('i1', 5, { attempts: [{ n: 1, machine: 'mini', outcome: 'infra', link: [] }, { n: 2, machine: 'builder', outcome: 'ok', link: [] }] });
   assert.deepEqual(deriveAlerts(stateOf([retry]), NOW).map((a) => [a.sev, a.kind]), [['info', 'infra-retry']]);
+});
+
+// One poll of a page: the data of `state` at `at`, tracked against `memory`. `watch` travels in the memory as the store keeps it.
+const poll = (memory, state, at, opts) => trackAlerts(memory, deriveAll(state, at, memory.open, memory.watch), at, opts);
+const withSource = (state, ok) => {
+  state.journal.sources[0].ok = ok;
+  if (!ok) state.journal.sources[0].error = 'timed out';
+  return state;
+};
+
+test('H1: a poll where the journal cannot be read does not end the failures: [fail], [] with ok:false, [fail] is one episode, no toast, no History', () => {
+  const bad = entry('bad', 30);
+  const first = poll({ open: {}, log: [], watch: {} }, stateOf([bad]), NOW, { baseline: true });
+  const id = first.alerts[0].id;
+  const gap = poll(first.memory, withSource(stateOf([]), false), NOW + 3000);
+  assert.deepEqual(gap.alerts.map((a) => [a.kind, a.id]), [['job-failed', id]], 'the failure stays open, from memory');
+  assert.deepEqual([gap.ended, gap.fresh], [[], []]);
+  assert.equal(gap.alerts[0].title, first.alerts[0].title);
+  assert.deepEqual(gap.alerts[0].items, first.alerts[0].items, 'with its items');
+  const back = poll(gap.memory, stateOf([bad]), NOW + 6000);
+  assert.deepEqual(back.alerts.map((a) => a.id), [id], 'the same id');
+  assert.deepEqual([back.fresh, back.ended, back.memory.log], [[], [], []], 'a key that returns unchanged is not news, and was never History');
+  // a read mark survives the gap, too
+  const store = storeAt();
+  store.markRead(first.alerts[0]);
+  assert.equal(store.isRead(back.alerts[0]), true);
+});
+
+test('H1: a failure that rolled out of the newest 100 stays open until it is fixed or expires; then it is "fixed" or "expired", never "resolved"', () => {
+  const bad = entry('bad', 30); // lastAt = NOW - 30 min, so it expires at NOW + 7.5 h
+  const first = poll({ open: {}, log: [], watch: {} }, stateOf([bad]), NOW, { baseline: true });
+  const rolled = (at, memory, entries = []) => poll(memory, stateOf(entries), at);
+  let memory = first.memory;
+  for (const hours of [1, 4, 7]) {
+    const t = rolled(NOW + hours * HOUR, memory);
+    assert.equal(t.alerts.length, 1, `still open after ${hours} h`);
+    assert.deepEqual([t.ended, t.fresh], [[], []]);
+    memory = t.memory;
+  }
+  const expired = rolled(NOW + 8 * HOUR, memory);
+  assert.deepEqual(expired.alerts, []);
+  assert.deepEqual(expired.ended.map((r) => [r.id, r.end, r.endedAt]), [[first.alerts[0].id, 'expired', NOW - 30 * MIN + FAILURE_EXPIRES_MS]]);
+  // a later pass of the same command, seen after the failure left the window, ends it as fixed
+  const fixed = rolled(NOW + 2 * HOUR, first.memory, [passed('good', 5)]);
+  assert.deepEqual(fixed.ended.map((r) => r.end), []);
+  const again = rolled(NOW + 3 * HOUR, first.memory, [entry('bad', 30), passed('good', 5)]);
+  assert.deepEqual(again.ended.map((r) => [r.end, r.ref]), [['fixed', 'run:main/job-journal/good']]);
+  // a gate and a hang are failures too
+  const gate = entry('g1', 12, { kind: 'group', class: 'gate', label: 'gate on builder', command: 'powershell -File checks.ps1', exit: 1, attempts: [], ranOn: null });
+  const hung = entry('h1', 20, { outcome: 'limit', command: 'cargo test -p net', label: 'cargo test -p net' });
+  const both = poll({ open: {}, log: [], watch: {} }, stateOf([gate, hung]), NOW, { baseline: true });
+  assert.deepEqual(both.alerts.map((a) => a.kind).sort(), ['gate-failed', 'job-hung']);
+  assert.equal(rolled(NOW + HOUR, both.memory).alerts.length, 2, 'both stay');
+});
+
+test('H1: what the journal says (a wait, a dispatcher gone, a note) is held while its source cannot be read, and ends when it reads again', () => {
+  const start = poll({ open: {}, log: [], watch: {} }, stateOf([waiting('w1', 15)]), NOW, { baseline: true });
+  assert.deepEqual(start.alerts.map((a) => a.kind).filter((k) => k === 'long-wait'), ['long-wait']);
+  const down = poll(start.memory, withSource(stateOf([]), false), NOW + 3000);
+  assert.ok(down.alerts.some((a) => a.kind === 'long-wait'), 'held');
+  assert.deepEqual(down.ended, []);
+  assert.deepEqual(down.alerts.filter((a) => a.kind === 'long-wait').map((a) => a.id), start.alerts.filter((a) => a.kind === 'long-wait').map((a) => a.id));
+  // it reads again and the wait is over: it ends, as resolved
+  const over = poll(down.memory, stateOf([]), NOW + 6000);
+  assert.deepEqual(over.ended.filter((r) => r.kind === 'long-wait').map((r) => r.end), ['resolved']);
+  // a machine alert is not held by it: the machine answers, whatever the journal says
+  const m = poll({ open: {}, log: [], watch: {} }, stateOf([], [machine('main'), machine('builder', { status: 'offline', updatedAt: NOW - 5 * MIN })]), NOW, { baseline: true });
+  const answers = poll(m.memory, withSource(stateOf([]), false), NOW + 3000);
+  assert.deepEqual(answers.ended.map((r) => [r.kind, r.end]), [['machine-down', 'resolved']]);
+});
+
+test('H2: a wait alert read at error does not come back unread, and is no toast, when a third job crosses 10 minutes or the oldest one leaves', () => {
+  const store = storeAt();
+  // jobs that began to wait at fixed times (the wait of each grows with the clock)
+  const waitFrom = (id, since) => waiting(id, 0, { times: { requested: since }, wait: { since, position: 1, of: 3, machines: [{ machine: 'builder', why: 'busy flag' }] } });
+  const A = NOW - 70 * MIN;
+  const B = NOW - 30 * MIN;
+  const first = poll({ open: {}, log: [], watch: {} }, stateOf([waitFrom('a', A), waitFrom('b', B)]), NOW, { baseline: true });
+  const read = first.alerts.find((a) => a.kind === 'long-wait');
+  assert.deepEqual([read.sev, read.count], ['error', 2]);
+  store.markRead(read);
+  // a minute later a third job has waited 10 minutes: one more waiter, the same alert, no toast, still read
+  const later = NOW + MIN;
+  const s2 = stateOf([waitFrom('a', A), waitFrom('b', B), waitFrom('c', later - 10 * MIN)]);
+  const second = poll(first.memory, s2, later);
+  const w2 = second.alerts.find((a) => a.kind === 'long-wait');
+  assert.equal(w2.count, 3);
+  assert.equal(w2.id, read.id);
+  assert.equal(w2.lastAt, read.lastAt, 'a longer list of waiters is no new occurrence');
+  assert.equal(store.isRead(w2), true);
+  assert.deepEqual(second.fresh.filter((a) => a.kind === 'long-wait'), [], 'no toast');
+  // the oldest waiter starts running and leaves: the alert's `lastAt` never moves later
+  const t3 = NOW + 2 * MIN;
+  const third = poll(second.memory, stateOf([waitFrom('b', B), waitFrom('c', later - 10 * MIN)]), t3);
+  const w3 = third.alerts.find((a) => a.kind === 'long-wait');
+  assert.equal(w3.count, 2);
+  assert.equal(w3.lastAt, read.lastAt, 'it is as old as the oldest wait it ever had');
+  assert.equal(store.isRead(w3), true, 'a milder alert stays read');
+  assert.deepEqual(third.fresh.filter((a) => a.kind === 'long-wait'), []);
+});
+
+test('M2: a process row whose "finished N s ago" moves in steps (a collector slower than the poll) is dated once: a read alert stays read, no toast', () => {
+  for (const every of [3000, 6000, 15_000]) {
+    const store = storeAt();
+    const finishedAt = NOW - 120_000;
+    let memory = { open: {}, log: [], watch: {} };
+    let unreadPolls = 0;
+    let toasts = 0;
+    for (let t = 0; t <= 60_000; t += 3000) {
+      const reported = Math.floor(t / every) * every; // the last time the collector ran
+      const ago = Math.round((NOW + reported - finishedAt) / 1000);
+      const state = stateOf([], [machine('m', { updatedAt: NOW + t, jobs: [{ id: 'g', kind: 'analysis', label: 'Ghidra x', state: 'failed', finishedAgoSec: ago }] })]);
+      const tracked = poll(memory, state, NOW + t, { baseline: t === 0 });
+      memory = tracked.memory;
+      toasts += tracked.fresh.length;
+      if (t === 0) store.markRead(tracked.alerts[0]);
+      if (!store.isRead(tracked.alerts[0])) unreadPolls++;
+    }
+    assert.deepEqual([unreadPolls, toasts], [0, 0], `collector every ${every / 1000} s`);
+  }
+});
+
+test('M5: a journal source that fails one poll is no alert; after 30 s of failing polls it is critical; a good poll in between starts the count again', () => {
+  const bad = (at) => withSource(stateOf([]), false);
+  let memory = { open: {}, log: [], watch: {} };
+  const step = (state, at) => {
+    const t = poll(memory, state, at);
+    memory = t.memory;
+    return t.alerts.filter((a) => a.kind === 'journal-unreadable');
+  };
+  assert.deepEqual(step(bad(), NOW), []);
+  assert.deepEqual(Object.keys(memory.watch), ['journal:main']);
+  assert.deepEqual(step(bad(), NOW + 3000), []);
+  assert.deepEqual(step(stateOf([]), NOW + 6000), [], 'it reads again');
+  assert.deepEqual(memory.watch, {}, 'and the page forgets the failing poll');
+  assert.deepEqual(step(bad(), NOW + 9000), []);
+  assert.deepEqual(step(bad(), NOW + 38_999), [], 'less than 30 s from the first failing poll');
+  const [alert] = step(bad(), NOW + 40_000);
+  assert.deepEqual([alert.sev, alert.key, alert.sub], ['critical', 'journal:main', 'Main: timed out']);
+});
+
+test('the kinds job-hung and limit: a run that hit its time limit, or whose attempt says it hung, is "hit its limit", an error, and one alert per command', () => {
+  const limit = entry('l1', 20, { outcome: 'limit', attempts: [{ n: 1, machine: 'builder', started: NOW - 21 * MIN, ended: NOW - 20 * MIN, outcome: 'limit', link: [] }] });
+  const [one] = deriveAlerts(stateOf([limit]), NOW);
+  assert.deepEqual([one.kind, one.sev, one.title], ['job-hung', 'error', 'cargo test core hit its limit on Builder']);
+  const hung = entry('h1', 20, { command: 'cargo test -p net', label: 'cargo test -p net', attempts: [{ n: 1, machine: 'builder', started: NOW - 21 * MIN, ended: NOW - 20 * MIN, outcome: 'failed', reason: 'hung: no output for 10 min', link: [] }] });
+  const [two] = deriveAlerts(stateOf([hung]), NOW);
+  assert.deepEqual([two.kind, two.title], ['job-hung', 'cargo test net hit its limit on Builder']);
+  const twice = deriveAlerts(stateOf([limit, entry('l2', 10, { outcome: 'limit' })]), NOW);
+  assert.deepEqual([twice.length, twice[0].count, twice[0].title], [1, 2, 'cargo test core hit its limit 2× on Builder']);
+  assert.equal(deriveAlerts(stateOf([limit, passed('p', 5)]), NOW).length, 0, 'fixed since: none');
+  // a hung run toasts like any error
+  assert.deepEqual(trackAlerts(EMPTY, deriveAll(stateOf([limit]), NOW), NOW).fresh.map((a) => a.kind), ['job-hung']);
 });
 
 test('alerts of one branch are grouped under one heading, the fleet last; a long command gives an id that fits an address', () => {

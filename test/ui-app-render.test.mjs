@@ -43,10 +43,17 @@ function glStub() {
 
 // phone: the small-screen layout (max-width query matches); no reduced motion. gl: the page has a background canvas with a stub
 // WebGL context, and "reduce motion" is on for it, so a changed uniform is drawn at once (p.gl.uniforms).
-async function boot({ hash = '', state = raw(JOBS()), keys = {}, phone = false, gl = false, firstLoad = false } = {}) {
+// clock: Date.now is a clock the test moves (p.clock.at, ms; p.clock.advance(ms)), from the real time at boot, until the test ends
+async function boot({ hash = '', state = raw(JOBS()), keys = {}, phone = false, gl = false, firstLoad = false, clock = false } = {}) {
   for (const fn of restore.reverse()) fn(); // a test may boot more than once
   restore = [];
   mock.timers.reset();
+  const mocked = { at: Date.now(), advance(ms) { this.at += ms; } };
+  if (clock) {
+    const realNow = Date.now;
+    Date.now = () => mocked.at;
+    restore.push(() => { Date.now = realNow; });
+  }
   dom = installDom();
   if (firstLoad) dom.document.documentElement.dataset.boot = ''; // the page as index.html serves it: html[data-boot]
   restore.push(() => dom.restore());
@@ -120,6 +127,7 @@ async function boot({ hash = '', state = raw(JOBS()), keys = {}, phone = false, 
     store,
     calls,
     answer,
+    clock: mocked,
     gl: stubGl,
     // the window is resized across the small-screen breakpoint
     setPhone(value) {
@@ -1246,4 +1254,138 @@ test('the beams are not measured while the palette is open (the page is drawn at
   p.els.stage.dispatch('transitionend', { target: p.els.stage, propertyName: 'opacity' });
   flush();
   assert.equal(measures, 1, 'only the transform of the stage counts');
+});
+
+// --- the alert panel's keys, focus and sheet (docs/ux-redesign/alerts.md, "The bell panel")
+const failures = (n) => Array.from({ length: n }, (_, i) => job(`f${i}`, 'failed', { finishedAgoSec: 10 + i }));
+const panelRows = (p) => p.els.alerts.querySelectorAll('.al:not(.hist)');
+const focusedAlertId = () => dom.document.activeElement.closest('li')?.dataset.id;
+
+test('L1: an alert whose id holds a quote and a backslash is found, selected and focused from its address (the id never goes into a selector)', async () => {
+  const state = raw([job('f1', 'failed', { label: 'run "x\\y" now', finishedAgoSec: 10 })]);
+  const first = await boot({ state });
+  first.els.bell.click();
+  const id = panelRows(first)[0].dataset.id;
+  assert.match(id, /"/);
+  assert.match(id, /\\/);
+  const p = await boot({ hash: `#sel=alert%3A${encodeURIComponent(id)}`, state });
+  assert.equal(p.els.alerts.open, true);
+  assert.equal(focusedAlertId(), id, 'the Open button of that alert has the focus');
+  assert.equal(dom.document.activeElement.className, 'al-open');
+});
+
+test('r reads the alert the focus is on, only while the panel is open; Shift+R reads all; "R" with Caps Lock reads nothing', async () => {
+  const state = raw(failures(3));
+  const first = await boot({ state });
+  first.els.bell.click();
+  const ids = panelRows(first).map((r) => r.dataset.id);
+  const p = await boot({ hash: `#sel=alert%3A${encodeURIComponent(ids[1])}`, state });
+  assert.equal(p.els.bell.querySelector('.n').textContent, '3');
+  const e = p.press('r', { target: dom.document.activeElement });
+  assert.equal(e.defaultPrevented, true);
+  assert.equal(p.els.bell.querySelector('.n').textContent, '2');
+  assert.deepEqual(Object.keys(JSON.parse(p.store.get('mm.alerts.v1')).read), [ids[1]], 'that alert, and no other');
+  const inPanel = p.els.alerts.querySelector('.tab'); // the focus left the row that was read: the keys come from the panel
+  assert.equal(p.press('R', { target: inPanel }).defaultPrevented, false, 'Caps Lock "R" is not Shift+R');
+  assert.equal(p.els.bell.querySelector('.n').textContent, '2');
+  assert.equal(p.press('R', { shiftKey: true, target: inPanel }).defaultPrevented, true);
+  assert.equal(p.els.bell.querySelector('.n').hidden, true, 'Shift+R: all of them');
+  // with the panel closed r is a letter: it starts a search and reads nothing
+  const closed = await boot({ state });
+  const k = closed.press('r', { target: dom.document.body });
+  assert.equal(k.defaultPrevented, false);
+  assert.equal(closed.els.bell.querySelector('.n').textContent, '3');
+});
+
+test('n with the single-key shortcuts turned off is a letter: it starts a search and the panel stays shut; Ctrl K and the bell still work', async () => {
+  const p = await boot({ state: raw(failures(1)), keys: { 'mm.keys': 'off' } });
+  const e = p.press('n', { target: dom.document.body });
+  assert.equal(e.defaultPrevented, false);
+  assert.equal(p.els.alerts.open, false);
+  assert.equal(dom.document.activeElement, p.els.q, 'the first letter of a search');
+  p.els.bell.click();
+  assert.equal(p.els.alerts.open, true, 'the bell is no shortcut');
+});
+
+test('L5: Read moves the focus to the next alert (else the one before, else the tab), and the Read button of a row that stays keeps it', async () => {
+  const p = await boot({ state: raw(failures(3)) });
+  p.els.bell.click();
+  const ids = panelRows(p).map((r) => r.dataset.id);
+  panelRows(p)[0].querySelector('.al-read').click();
+  assert.equal(focusedAlertId(), ids[1], 'the next one');
+  assert.equal(dom.document.activeElement.className, 'al-main');
+  panelRows(p)[1].querySelector('.al-read').click(); // the last of the two left
+  assert.equal(focusedAlertId(), ids[1], 'the one before, as there is none after');
+  panelRows(p)[0].querySelector('.al-read').click();
+  assert.equal(dom.document.activeElement.className, 'tab', 'nothing left: the tab');
+  assert.equal(p.els.bell.querySelector('.n').hidden, true);
+  // in All a read row stays: the focus stays on it
+  p.els.alerts.querySelector('.tab[data-tab="all"]').click();
+  const all = panelRows(p);
+  assert.equal(all.length, 3);
+  assert.equal(all[0].querySelector('.al-read').hidden, true, 'a read alert has no Read button');
+});
+
+test('L5: on a small screen the panel is a modal sheet; the browser closing it (Esc) puts the page back in step', async () => {
+  const wide = await boot({ state: raw(failures(1)) });
+  let modal = 0;
+  let plain = 0;
+  const instrument = (p) => {
+    const dialog = p.els.alerts;
+    const showModal = dialog.showModal.bind(dialog);
+    const show = dialog.show.bind(dialog);
+    dialog.showModal = () => { modal++; showModal(); };
+    dialog.show = () => { plain++; show(); };
+  };
+  instrument(wide);
+  wide.els.bell.click();
+  assert.deepEqual([modal, plain], [0, 1], 'a wide window: a popover beside the page');
+  const p = await boot({ state: raw(failures(1)), phone: true });
+  instrument(p);
+  p.els.bell.focus();
+  p.els.bell.click();
+  assert.deepEqual([modal, plain], [1, 1], '900 px or less: a modal sheet');
+  assert.equal(p.els.bell.attrs['aria-expanded'], 'true');
+  assert.equal(p.hash(), '#sel=alerts');
+  p.els.alerts.close(); // the browser's own Esc on a modal dialog
+  await settle();
+  assert.equal(p.els.bell.attrs['aria-expanded'], 'false');
+  assert.equal(p.hash(), '', 'the address is restored');
+  assert.equal(dom.document.activeElement, p.els.bell, 'and the focus goes back to the bell');
+});
+
+test('L5: Esc in the search field closes the open panel first, and the query stays; the next Esc clears it', async () => {
+  const p = await boot({ state: raw(failures(1)) });
+  p.els.q.focus();
+  p.els.q.value = 'job';
+  p.els.q.dispatch('input');
+  p.els.bell.click();
+  assert.equal(p.els.alerts.open, true);
+  p.els.q.focus();
+  p.press('Escape', { target: p.els.q });
+  assert.equal(p.els.alerts.open, false, 'the panel first');
+  assert.equal(p.els.q.value, 'job', 'the query stays');
+  p.press('Escape', { target: p.els.q });
+  assert.equal(p.els.q.value, '');
+});
+
+test('the toast is announced at most once in 5 seconds: a second error 2 s later waits in the queue and is said at 5 s', async () => {
+  const p = await boot({ state: raw(JOBS()), clock: true });
+  const said = () => p.els.live.textContent;
+  p.answer.state = raw([...JOBS(), job('boom1', 'failed', { finishedAgoSec: 1 })], 1);
+  await p.poll();
+  assert.match(p.els.toast.textContent, /ERROR job boom1 failed on Alpha/);
+  assert.match(said(), /error: job boom1 failed on Alpha/);
+  p.clock.advance(2000);
+  p.answer.state = raw([...JOBS(), job('boom1', 'failed', { finishedAgoSec: 1 }), job('boom2', 'failed', { finishedAgoSec: 1 })], 2);
+  await p.poll();
+  assert.match(p.els.toast.textContent, /ERROR job boom2 failed on Alpha/, 'the toast itself shows the new one at once');
+  assert.match(said(), /boom1/, 'but the live region still holds the first sentence');
+  assert.doesNotMatch(said(), /boom2/);
+  p.clock.advance(2900); // 4.9 s after the first sentence
+  p.tick();
+  assert.doesNotMatch(said(), /boom2/, 'not yet');
+  p.clock.advance(100); // 5 s
+  p.tick();
+  assert.match(said(), /error: job boom2 failed on Alpha/, 'now');
 });

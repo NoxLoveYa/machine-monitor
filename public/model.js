@@ -148,7 +148,9 @@ export function runsOf(state) {
       if (Number.isFinite(since)) j.durationSec = Math.max(0, (ended - since) / 1000);
     }
     if (link?.progress) j.progress = link.progress;
-    return { e, m, j, link, originLive, fixedBy: fixed.get(e) ?? null };
+    // `gone`: a live entry whose dispatcher process is not running. Nothing updates it any more and the producer's sweep marks it stopped
+    // after 10 minutes: it is never a job that runs or waits (the lists and the counters leave it out; it has a small section of its own).
+    return { e, m, j, link, originLive, gone: live && (e.dispatcherGone === true || e.ownerAlive === false), fixedBy: fixed.get(e) ?? null };
   });
   runCache.set(state, out);
   return out;
@@ -271,7 +273,7 @@ export function fleetOf(state, now) {
       mem: hl.mem?.total ? (hl.mem.used / hl.mem.total) * 100 : null,
       gpu: gpuSummary(hl),
       reason: m.error || (noData.length ? `no data: ${noData.join(', ')}` : ''),
-      running: counted.filter((j) => j.state === 'running' || j.state === 'degraded').length + runs.filter((r) => r.e.state === 'running' && r.originLive).length, // an entry whose dispatcher is silent is unknown, as in the header
+      running: counted.filter((j) => j.state === 'running' || j.state === 'degraded').length + runs.filter((r) => r.e.state === 'running' && r.originLive && !r.gone).length, // an entry whose dispatcher is silent is unknown, one whose dispatcher is gone is not running, as in the header
       failed: jobs.filter((j) => j.state === 'failed' && finishedAge(m, j, now, extra) < TILE_FAILED_SEC).length + runFailures(state, now, TILE_FAILED_SEC).filter((r) => r.e.ranOn === m.id).length,
       policy: m.jobs.filter((j) => policyOf(m, j) === 'warn').length,
       queue: queue ? `queue ${queue}` : '',
@@ -319,7 +321,8 @@ export function groupJobs(state) {
   };
   for (const m of state.machines) m.jobs.forEach((job, index) => (isMerged(job) ? undefined : place(m, job, index, undefined)));
   // a gate (a group entry) is not a job of a project: the jobs it started are
-  runsOf(state).forEach(({ e, m, j, originLive }, index) => (isGroup(e) ? undefined : place(m, j, 1e6 + index, e, originLive)));
+  // an entry whose dispatcher is gone is not known to run: it counts as not seen, as the jobs of a machine that does not answer
+  runsOf(state).forEach(({ e, m, j, originLive, gone }, index) => (isGroup(e) ? undefined : place(m, j, 1e6 + index, e, originLive && !gone)));
   for (const g of groups.values()) {
     g.rows.sort((a, b) => a.order[0] - b.order[0] || a.order[1] - b.order[1] || a.order[2] - b.order[2]);
     for (const r of g.rows) delete r.order;

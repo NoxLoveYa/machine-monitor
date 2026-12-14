@@ -21,7 +21,7 @@ test('14: invalid JSON, another version or another shape: the store starts empty
       const storage = memoryStorage(bad);
       const store = createNotifyStore({ storage, now: () => NOW });
       assert.deepEqual(store.history(), [], JSON.stringify(bad));
-      assert.deepEqual(store.memory(), { open: {}, log: [] });
+      assert.deepEqual(store.memory(), { open: {}, log: [], watch: {} });
       assert.equal(store.isRead(alertOf()), false);
       assert.deepEqual(JSON.parse(storage.map.get(STORE_KEY)), { v: 1, read: {}, log: [], open: {} }, `reset: ${JSON.stringify(bad)}`);
       store.markRead(alertOf());
@@ -61,17 +61,20 @@ test('15: the History log never holds more than 300 records or one older than 7 
   assert.equal(JSON.parse(storage.map.get(STORE_KEY)).log.length, 300);
   assert.equal(store.history()[0].id, 'k0#1', 'the newest kept, newest first');
   assert.equal(store.history().at(-1).id, 'k299#1');
-  // none older than 7 days
-  store.commit({ open: {}, log: [record(1, { endedAt: NOW - 6 * DAY }), record(2, { endedAt: NOW - 7 * DAY - 1 }), record(3, { endedAt: NOW - 8 * DAY })] });
-  assert.deepEqual(store.history().map((r) => r.id), ['k1#1']);
+  // none older than 7 days (a commit adds to what the storage holds: a store of its own for this part)
+  const week = createNotifyStore({ storage: memoryStorage(), now: () => NOW });
+  week.commit({ open: {}, log: [record(1, { endedAt: NOW - 6 * DAY }), record(2, { endedAt: NOW - 7 * DAY - 1 }), record(3, { endedAt: NOW - 8 * DAY })] });
+  assert.deepEqual(week.history().map((r) => r.id), ['k1#1']);
   assert.deepEqual(pruneLog([record(1, { endedAt: NOW - 7 * DAY }), record(2, { endedAt: NOW - 7 * DAY - 1 })], NOW).map((r) => r.id), ['k1#1'], 'exactly 7 days is kept');
   // a value that would be over 100 KB loses its oldest records first
+  const fatStorage = memoryStorage();
+  const fatStore = createNotifyStore({ storage: fatStorage, now: () => NOW });
   const fat = Array.from({ length: 300 }, (_, i) => record(i, { title: 'x'.repeat(2000), endedAt: NOW - i * 1000 }));
-  store.commit({ open: {}, log: fat });
-  const text = storage.map.get(STORE_KEY);
+  fatStore.commit({ open: {}, log: fat });
+  const text = fatStorage.map.get(STORE_KEY);
   assert.ok(text.length <= STORE_MAX_BYTES, `${text.length} bytes`);
-  assert.equal(store.history()[0].id, 'k0#1', 'the newest survives');
-  assert.ok(store.history().length < 300 && store.history().length > 10);
+  assert.equal(fatStore.history()[0].id, 'k0#1', 'the newest survives');
+  assert.ok(fatStore.history().length < 300 && fatStore.history().length > 10);
   // read marks older than 7 days go too
   const oldStorage = memoryStorage(JSON.stringify({ v: 1, read: { old: { at: NOW - 8 * DAY, lastAt: 1, sev: 'info' }, fresh: { at: NOW - DAY, lastAt: 1, sev: 'info' } }, log: [], open: {} }));
   const old = createNotifyStore({ storage: oldStorage, now: () => NOW });
@@ -100,6 +103,76 @@ test('read stays read until it happens again or gets worse; a store writes only 
   assert.equal(sets, 0, 'the same memory twice: nothing written');
   store.commit({ open: { k: { id: 'k#1', firstAt: 1, lastAt: 2, sev: 'error', kind: 'job-failed', title: 't' } }, log: [] });
   assert.equal(sets, 1);
+});
+
+const episode = (over = {}) => ({ id: 'k#1', firstAt: 1, lastAt: 2, sev: 'error', kind: 'job-failed', title: 't', ...over });
+
+test('C1: a commit adds to what the storage holds: another tab\'s read marks, History records, episode ids and first times stay', () => {
+  const storage = memoryStorage();
+  const A = createNotifyStore({ storage, now: () => NOW });
+  const B = createNotifyStore({ storage, now: () => NOW });
+  A.commit({ open: { k: episode({ firstAt: 5 }) }, log: [record(1)] });
+  B.markRead(alertOf({ id: 'z#1' }));
+  // B's own memory is older than A's write: it commits another id for the same key, and its own History record
+  B.commit({ open: { k: episode({ id: 'k#9', firstAt: 9 }) }, log: [record(2)] });
+  const C = createNotifyStore({ storage, now: () => NOW });
+  assert.equal(C.memory().open.k.id, 'k#1', 'the stored episode id wins');
+  assert.equal(C.memory().open.k.firstAt, 5);
+  assert.deepEqual(C.history().map((r) => r.id).sort(), ['k1#1', 'k2#1'], 'both records');
+  assert.equal(C.isRead({ id: 'z#1', lastAt: NOW, sev: 'error' }), true, 'and the read mark');
+  // a record whose episode is open again is no longer History
+  A.commit({ open: { x: episode({ id: 'k1#1', firstAt: 1 }) }, log: [] });
+  assert.deepEqual(A.history().map((r) => r.id), ['k2#1']);
+});
+
+test('L2: a commit of the memory that was committed last, with nobody else having written, touches nothing: not the storage, not the listeners', () => {
+  const storage = memoryStorage();
+  let sets = 0;
+  const counted = { getItem: (k) => storage.getItem(k), setItem: (k, v) => { sets++; storage.setItem(k, v); } };
+  const store = createNotifyStore({ storage: counted, now: () => NOW });
+  let calls = 0;
+  store.subscribe(() => calls++);
+  const memory = { open: { k: episode() }, log: [record(1)], watch: { 'journal:main': NOW } };
+  store.commit(memory);
+  assert.deepEqual([sets, calls], [1, 1]);
+  store.commit(memory);
+  store.commit({ ...memory, open: { ...memory.open } });
+  assert.deepEqual([sets, calls], [1, 1], 'the same memory: nothing');
+  store.commit({ ...memory, watch: {} });
+  assert.deepEqual([sets, calls], [2, 2], 'the page forgot a flag: that is a change');
+  // another tab wrote in between: the next commit looks again, even for the same memory
+  const other = createNotifyStore({ storage, now: () => NOW });
+  other.markRead(alertOf({ id: 'z#1' }));
+  store.commit({ ...memory, watch: {} });
+  assert.equal(store.isRead({ id: 'z#1', lastAt: NOW, sev: 'error' }), true, 'it took what the other tab wrote');
+});
+
+test('L3: an alert that got milder keeps its read mark, which follows it down: a later rise is unread again', () => {
+  const store = createNotifyStore({ storage: memoryStorage(), now: () => NOW });
+  const error = { id: 'k#1', lastAt: 2, sev: 'error' };
+  store.commit({ open: { k: episode() }, log: [] });
+  store.markRead(error);
+  assert.equal(store.isRead(error), true);
+  store.commit({ open: { k: episode({ sev: 'warning' }) }, log: [] }); // a wait of 70 min drops to 40 min
+  assert.equal(store.isRead({ ...error, sev: 'warning' }), true, 'the milder one is read');
+  assert.equal(store.isRead(error), false, 'and the read mark is now a warning one: error again is unread');
+});
+
+test('L3: the read marks are capped at 500, the oldest go first', () => {
+  const storage = memoryStorage();
+  let t = NOW - DAY;
+  const store = createNotifyStore({ storage, now: () => t });
+  for (let i = 0; i < 600; i++) {
+    t += 1000;
+    store.markRead(alertOf({ id: `a${i}#1` }));
+  }
+  const read = JSON.parse(storage.map.get(STORE_KEY)).read;
+  assert.equal(Object.keys(read).length, 500);
+  assert.equal(read['a0#1'], undefined);
+  assert.equal(read['a99#1'], undefined);
+  assert.ok(read['a100#1'] && read['a599#1']);
+  assert.equal(store.isRead(alertOf({ id: 'a599#1' })), true);
+  assert.equal(store.isRead(alertOf({ id: 'a0#1' })), false);
 });
 
 test('subscribe: a change calls the listeners; another tab\'s change (the storage event) is read and announced; an unrelated key is ignored', () => {

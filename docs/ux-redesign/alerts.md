@@ -23,13 +23,13 @@ The severities are `critical`, `error`, `warning` and `info`. Only `warning` and
 |---|---|---|---|---|
 | Machine down | critical | Status `offline` for 2 polls or 30 s, whichever is later (not `paused`) | `machine:<id>` | It answers again |
 | Config error | critical | `config.error` | `config:error` | The error is gone |
-| Journal unreadable | critical | A source has `ok: false` | `journal:<machine>` | It reads again |
+| Journal unreadable | critical | A source has had `ok: false` for 30 s (one failing poll is a hiccup: the page counts it in `watch`) | `journal:<machine>` | It reads again |
 | Job failed | error | `isFailure(e)` (not expected, not fixed since); a process row `failed` | `fail:<project>/<worktree>/<commandKey(e)>` | **Fixed since** (a later `ok` of the same key) |
 | Gate failed | error | A group entry fails. Its failing jobs are **items of this alert**, not alerts of their own | `gate:<project>/<worktree>/<commandKey(gate)>` | The gate is fixed since |
 | Hang or limit | error | An attempt has outcome `limit` or a reason that matches `hung` | as Job failed | as Job failed |
 | Long wait | warning at ≥ 10 min (`WAIT_ALERT_MS`); **error** at ≥ the steering limit (`desktopWaitMs()`, 60 min by default, 60:00 itself included) | A live entry has waited that long | `wait:<machine of the first wait reason>:<reasonKind>`, or `wait:none` | No job in the group still waits that long |
 | Idle while waiting | warning | `idleSignals(…, IDLE_ALERT_MS)` | `idle:<machine>` | The machine is busy, or nothing waits |
-| Dispatcher gone | warning | A live entry has `dispatcherGone` and was last written ≥ 2 min ago (`updated`: a dispatcher that is alive keeps writing it) | `gone:<origin machine>/<origin pid>` (all of its entries) | The entries end or are marked stopped |
+| Dispatcher gone | warning | A live entry has `dispatcherGone` and the page has seen the flag for 2 min, or for one more poll (3 s) when the entry was last written ≥ 2 min ago. The producer does not rewrite `updated` while a job runs, so `updated` alone says little: the page counts the flag itself (`watch`) | `gone:<origin machine>/<origin pid>` (all of its entries: one alert per dispatcher, never one per row) | The entries end or are marked stopped |
 | Policy | warning | The job policy flags `warn` | `policy:<machine>` | No flagged job runs there |
 | Fail-first run passed | warning | `isFailPassed(e)` | `failpass:<project>/<worktree>/<commandKey>` | Expires (24 h) |
 | Desktop used on a short estimate | warning | `desktopUse` verdict `short` | `desk:<day>` | Expires (24 h) |
@@ -38,6 +38,21 @@ The severities are `critical`, `error`, `warning` and `info`. Only `warning` and
 | Config warnings | warning | `config.warnings.length` | `config:warnings` | They are gone |
 
 These are all the kinds. A failure that "failed as expected" never raises an alert.
+
+**Gaps in the data.** The journal is the newest 100 entries of a source, and a source can fail a poll. Neither ends an alert.
+- A failure, a gate or a hang (`job-failed`, `gate-failed`, `job-hung`) that the data no longer shows stays open, from the page's memory, until it
+  is fixed since or reaches its `expiresAt`. It then ends as `fixed` or `expired`, never as `resolved`.
+- While a journal source cannot be read (`ok: false`), what only the journal says is held as it was: failures, long waits, idle capacity,
+  dispatcher gone, notes and gate repeats. Machine, config and policy alerts do not depend on it.
+- A held alert, and a key that returns unchanged (same `lastAt` within 5 s), is not news: no toast, not unread again.
+
+**A long wait is as old as its oldest wait.** Its `firstAt` and `lastAt` are the oldest `since` of its jobs and never move later while the
+alert is open. A third job that crosses 10 minutes, or the oldest waiter leaving, does not make a read alert unread or toast. Only a
+higher severity (the wait crossing the steering limit) does.
+
+**What the page remembers (`watch`).** `{ [key]: ms }` of what the data does not date: when a failing journal source and a gone dispatcher were first
+seen (both wait before they are an alert), and when a process row's failure was first dated (a collector that runs less often than the poll
+moves "finished N s ago" in steps; the row's time is fixed at first sight, so a read alert stays read). Only what is still true is kept.
 
 **Grouping.**
 - One alert per group key. `count` is the number of occurrences, for example "failed 3×" or "5 jobs".
@@ -79,12 +94,24 @@ These are all the kinds. A failure that "failed as expected" never raises an ale
 
 **Recommended: per browser, in `localStorage`.**
 
-- The key is `mm.alerts.v1`, holding `{ v: 1, read: { [id]: { at, lastAt, sev } }, log: [...], open: { [key]: { id, firstAt, lastAt, sev, kind, title } } }`. `open` is the memory of the episodes (ids, and the first time of what the data does not date).
+- The key is `mm.alerts.v1`, holding `{ v: 1, read: { [id]: { at, lastAt, sev } }, log: [...], open: { [key]: { id, firstAt, lastAt, sev, kind, title, sub, group, groupTitle, target, items, count, expiresAt? } }, watch: { [key]: ms } }`.
+  - `open` is the memory of the episodes: their ids, the first time of what the data does not date, and what an alert needs to be shown again
+    from memory when the data has a gap (`items` at most 50).
+  - `watch` is described under [Rules](#rules); it is left out when empty.
+  - `read` keeps at most 500 marks and none older than 7 days; a mark follows its alert down when the severity drops (a wait of 70 min that falls
+    to 40 min stays read, and rising again is unread).
 - `log` holds the History records:
   `{ id, key, sev, kind, title, firstAt, lastAt, endedAt, end: 'fixed' | 'resolved' | 'expired' | 'read', ref }`.
   It keeps at most 300 records, none older than 7 days, and under 100 KB.
 - JSON that cannot be read, or a different `v`, resets the store. It never throws.
-- Two tabs stay in step through the `storage` event.
+- Two tabs stay in step through the `storage` event. The rules that keep them from fighting over the value (`notify-session.js`, `notify-store.js`):
+  - every draw starts from what the storage holds now (`store.memory()`), never from a copy the tab kept;
+  - a draw that only answers another tab's event shows what is stored and writes nothing (`follow`);
+  - `commit` merges and never replaces: the stored episode id and `firstAt` win, the History log is the union by id (the stored record wins),
+    a read mark is the union by id (the later `at` wins);
+  - a commit of the same memory as the last one, with nobody else having written, touches nothing.
+
+  Two tabs that draw the same data therefore settle in at most 2 writes, with the same ids, also for a record of something that ended.
 
 Why per browser:
 
@@ -121,6 +148,21 @@ History (7 days)
 - On a wide screen it is a popover under the bell, 440 px wide, at most 70 % of the window high, and it scrolls inside.
   At 900 px or less it is a full sheet with a Back button.
 - `#sel=alerts` opens it, and `#sel=alert:<id>` selects one alert.
-- Keys: `n` opens it, `Esc` closes it, `r` marks the focused alert read and `Shift+R` marks all read. The palette action
-  "Turn single-key shortcuts off" covers `n` and `r`.
+- Keys: `n` opens it, `Esc` closes it, `r` marks the focused alert read and `Shift+R` marks all read. `r` and `Shift+R` act only while the panel is
+  open (otherwise `r` is the first letter of a search), and `Shift+R` needs the Shift key (a Caps Lock "R" is not the chord). The palette action
+  "Turn single-key shortcuts off" covers `n` and `r`. After Read, the focus goes to the next alert, else the one before, else the tab. `Esc` in
+  the search field closes the open panel first.
+- At 900 px or less the panel opens with `showModal()`, so the page behind it is inert and `Esc` closes it (the page follows the dialog's `close` event).
+  A wide window uses `show()`.
+- An alert's id may hold any character (a label with a quote or a backslash): the panel finds a row by comparing ids, never through a selector.
+
+### The list sections that belong to alerts
+
+- **Not counted:** what is listed but is not a job of its own, so that Running and Waiting have as many rows as their counters: a gate (a group
+  entry), a process row that a counted entry already stands for (`inWorktreeOf`), and an entry of a machine that does not answer.
+- **Dispatcher gone (will be closed):** live entries whose dispatcher process is gone (`dispatcherGone`, or `ownerAlive` false). They are never in
+  Running or Waiting and in no counter (the header, the fleet tiles, the Overview, the project rows and the palette agree). The section is greyed
+  and collapsed by default; Show, a search, or a selection that is one of its rows opens it. One line per entry: its title and "written 4m ago"
+  (`updated`, the producer's last write), the longest silent first. An entry leaves it when the producer's sweep marks it `stopped` (10 minutes);
+  it is then in Recently finished as stopped. The bell has one alert per dispatcher (`gone:<machine>/<pid>`), not one per row.
 

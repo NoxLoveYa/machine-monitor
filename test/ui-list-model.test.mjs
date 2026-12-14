@@ -118,7 +118,8 @@ test('an annotated row (running in the worktree of a journal job) stays in every
     journal: { entries: [entry], sources: [{ machine: 'b', name: 'job-journal', ok: true, entries: 1, live: 1, skipped: {} }] },
   });
   const list = buildList(s, T);
-  assert.deepEqual(sels(list, 'running').sort(), ['job:a/own', 'job:a/tree', 'run:a/job-journal/e1'], 'listed: the row, the stray and the job');
+  assert.deepEqual(sels(list, 'running').sort(), ['job:a/own', 'run:a/job-journal/e1'], 'Running holds what the counter counts: the stray and the job');
+  assert.deepEqual(sels(list, 'uncounted'), ['job:a/tree'], 'the annotated row is listed, in "Not counted"');
   assert.equal(list.sections.some((s) => s.id === 'attention'), false);
   assert.equal(list.counts.running, 2, 'counted: the stray and the job; the annotated row is the job\'s');
   assert.equal(list.running.length, 2);
@@ -147,7 +148,7 @@ const treeState = ({ worktree = 'wt-x', rowTree = worktree, origin = {} } = {}) 
 test('an annotated row whose entry is not counted (its dispatcher stopped answering) is counted as a job: header, Overview cards and fleet tile agree', () => {
   const s = treeState({ origin: { status: 'offline', updatedAt: T - 600_000 } });
   const list = buildList(s, T);
-  assert.ok(sels(list, 'running').includes('job:a/tree'), 'the row is listed');
+  assert.ok(sels(list, 'running').includes('job:a/tree'), 'the row is listed, and counted: its entry is not');
   assert.equal(list.counts.running, 1, 'the process that runs on a machine that answers is counted, the entry (unknown) is not');
   assert.equal(list.running.length, 1);
   assert.equal(fleetOf(s, T).find((f) => f.id === 'a').running, 1, 'the fleet tile counts the same');

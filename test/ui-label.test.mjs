@@ -61,6 +61,38 @@ test('18: a producer label that is not the command is kept; a gate is "gate" wit
   assert.equal(jobTitle({ label: '' }), 'job');
 });
 
+test('M4: the audit table: a wrapper script is a chip, the test name after `--` shows, node\'s value flags are skipped, script blocks are stripped, a cut label is its command', () => {
+  const e = (command, over = {}) => ({ label: command, command, kind: 'test', class: 'win-run', attempts: [], ...over });
+  const table = [
+    ['powershell -NoProfile -File scripts\\tests\\queue.test.ps1', 'queue.test.ps1', []],
+    ['powershell -NoProfile -File scripts\\on-test-desktop.ps1 cargo test -p app-launcher --test m0 some_test -- --nocapture', 'cargo test app-launcher · m0 · some_test', ['test desktop']],
+    ['cargo test -p app-core --test resolver -- resolve_a resolve_b --exact', 'cargo test app-core · resolver · resolve_a +1', []],
+    ['cargo test -p app-core --test resolver -- --test-threads 1 resolve_a', 'cargo test app-core · resolver · resolve_a', []],
+    ['powershell -NoProfile -File scripts\\gate.ps1 -Full', 'gate.ps1 -Full', []],
+    ['node --test', 'node --test', []],
+    ['node --test test/a.test.mjs test/b.test.mjs', 'a.test.mjs +1', []],
+    ['node --test-timeout 60000 test/a.test.mjs', 'a.test.mjs', []],
+    ['powershell -NoProfile -File scripts\\job.ps1 -- cargo test -p x', 'cargo test x', []],
+    ['powershell -NoProfile -Command "& { cargo test -p x }"', 'cargo test x', []],
+    ['pwsh -NoProfile -File scripts/tests/x.test.ps1 -Name "a b"', 'x.test.ps1 -Name a b', []],
+    ['& "C:\\Program Files\\PowerShell\\7\\pwsh.exe" -File x.ps1', 'x.ps1', []],
+    ['   ', 'job', []],
+    ['\u0000\u0001', 'job', []],
+  ];
+  for (const [command, title, chips] of table) {
+    assert.equal(jobTitle(e(command)), title, JSON.stringify(command));
+    assert.deepEqual(jobChips(e(command, { outcome: 'ok', placement: { kind: 'fastest' }, attempts: [{ n: 1, outcome: 'ok' }] })).map((c) => c.text), chips, `chips of ${JSON.stringify(command)}`);
+  }
+  assert.equal(jobTitle({}), 'job');
+  assert.equal(jobTitle({ label: null, command: null }), 'job');
+  // the producer's label is the first words of the command: it is the command, so the jobs of one command have one kind of title
+  const long = 'powershell -NoProfile -File scripts\\on-test-desktop.ps1 cargo test -p app-launcher --test m0 some_test -- --nocapture';
+  assert.equal(jobTitle(e(long, { label: 'powershell -NoProfile -File scripts\\on-test-desktop.ps1 cargo test' })), 'cargo test app-launcher · m0 · some_test');
+  assert.equal(jobTitle(e('cargo test -p app-core --test resolver -- resolve_a resolve_b', { label: 'cargo test -p app-core --test resolver -- resolve_a' })), 'cargo test app-core · resolver · resolve_a +1');
+  assert.equal(jobTitle(e('cargo test -p app-core -p app-js --target-dir target\\dev', { label: 'cargo test -p app-core -p app-js' })), 'cargo test app-core, app-js');
+  assert.equal(jobTitle(e('cargo test -p a', { label: 'my own words' })), 'my own words', 'a label that is not the start of the command stays');
+});
+
 test('tokenize and startsWithLauncher', () => {
   assert.deepEqual(tokenize(`a 'b c' "d e" f\\g -x="y z"`), ['a', 'b c', 'd e', 'f\\g', '-x="y', 'z"']);
   assert.deepEqual(tokenize('  '), []);

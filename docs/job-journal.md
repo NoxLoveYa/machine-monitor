@@ -26,7 +26,9 @@ The names below (machines `main`, `builder` and `mac-mini`, project `app`) are i
 
 A job that has a dispatcher that dies leaves its entry `running`. The next writer should turn entries whose `owner` is gone
 and that were not updated for a while into `stopped` (outcome `stopped`, reason "dispatcher gone"). Until then the monitor
-shows the entry as "dispatcher gone".
+shows the entry as "dispatcher gone": in its own greyed section ("Dispatcher gone (will be closed)", collapsed, one line each with
+when it was last written), never under Running or Waiting and in no counter, with one alert per dispatcher. Once the sweep marks it
+`stopped` it is in Recently finished as stopped.
 
 ## Example
 
@@ -116,7 +118,7 @@ not listed means the id of the same name, and a name that is no machine of the m
 Unknown fields are dropped, text is cut at the lengths above, control characters are removed and a value of the wrong type
 is left out. An entry without a valid `id`, `state` or `origin.machine` is skipped as bad.
 
-**Fail-first runs.** An entry with `expect: "fail"` and `outcome: "failed"` did what it was made for: it is no failure. It is
+**Fail-first runs.** An entry with `expect: "fail"` and `outcome: "failed"` did what it was made for: it is no failure. It
 raises no alert, is not in the red "failed" counts (the header chip, the Overview, the fleet tiles, the Jobs pane's machine
 cards and class table) and its row and pane say "failed as expected" in grey. It still counts as a job that ran, shows in
 Recently finished and under the Jobs pane's `failed` outcome filter. The same entry that ended `ok` means the new test did not

@@ -24,7 +24,7 @@ export function keyAction(e, { keysOn = true, paletteOpen = false, typing = fals
   if (key === '?') return 'help';
   if (key === 'n') return 'alerts';
   if (key === 'r') return 'read';
-  if (key === 'R') return 'read-all';
+  if (key === 'R' && e.shiftKey) return 'read-all'; // Caps Lock makes an "R" without Shift: that is not the chord
   if (key in VIEW_KEYS) return `view:${VIEW_KEYS[key]}`;
   return null;
 }

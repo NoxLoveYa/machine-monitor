@@ -8,7 +8,7 @@ import { badgesOf, commandKey, isGroup } from './journal-model.js';
 
 const TITLE_MAX = 80;
 const cut = (text, n = TITLE_MAX) => (text.length > n ? `${text.slice(0, n - 1)}…` : text);
-const collapse = (text) => String(text ?? '').replace(/\s+/g, ' ').trim();
+const collapse = (text) => String(text ?? '').replace(/[\u0000-\u001f\u007f\s]+/g, ' ').trim();
 
 // A program name from a token: its file name, lower case, without ".exe".
 const programOf = (token) => String(token).split(/[\\/]/).pop().replace(/\.exe$/i, '').toLowerCase();
@@ -45,10 +45,24 @@ function firstCommandName(script) {
 
 const isSingleCommand = (script) => !/[;\n]|&&|\|\||\|/.test(String(script).trim());
 
+// PowerShell's call operator and a script block: "& { cargo test -p x }" -> ['cargo', 'test', '-p', 'x'].
+function unblock(tokens) {
+  let t = [...tokens];
+  if (t[0] === '&') t = t.slice(1);
+  if (t[0]?.startsWith('{')) {
+    t[0] = t[0].slice(1);
+    if (t.at(-1)?.endsWith('}')) t[t.length - 1] = t.at(-1).slice(0, -1);
+  }
+  return t.filter((x) => x !== '');
+}
+
+// The flags of `node` that take the next token as their value (written without "=").
+const NODE_VALUE_FLAGS = new Set(['--test-timeout', '--test-name-pattern', '--test-skip-pattern', '--test-reporter', '--test-reporter-destination', '--test-concurrency', '--test-shard', '--import', '--require', '-r', '--loader', '--experimental-loader', '--env-file', '--conditions', '-C', '--input-type', '--stack-size']);
+const baseName = (path) => String(path).replace(/[\\/]+$/, '').split(/[\\/]/).pop() || String(path);
+
 // The tokens of an invocation after its launchers: { rest: [token], inline?: 'bash' | 'node' }, or { title } when it is decided.
 function strip(tokens, depth = 0) {
-  let t = [...tokens];
-  if (t[0] === '&') t = t.slice(1); // PowerShell's call operator
+  const t = unblock(tokens);
   if (!t.length) return { rest: [] };
   const program = programOf(t[0]);
   if (POWERSHELL.has(program)) {
@@ -92,28 +106,43 @@ function strip(tokens, depth = 0) {
   }
   if ((program === 'node' || program === 'npx') && depth < 3) {
     let i = 1;
+    let testRun = false;
     while (i < t.length && t[i].startsWith('-')) {
       if (program === 'node' && (t[i] === '-e' || t[i] === '--eval' || t[i] === '-p' || t[i] === '--print')) return { title: 'inline node script' };
-      i++;
+      if (t[i] === '--test') testRun = true;
+      i += program === 'node' && NODE_VALUE_FLAGS.has(t[i]) ? 2 : 1;
+    }
+    if (testRun) {
+      // the test runner: what follows are the test files, the first one names the job and the others are counted
+      const files = t.slice(i).filter((x) => !x.startsWith('-'));
+      return { title: files.length ? `${baseName(files[0])}${files.length > 1 ? ` +${files.length - 1}` : ''}` : 'node --test' };
     }
     return strip(t.slice(i), depth + 1);
   }
   return { rest: t };
 }
 
-// cargo test -p core -p js --target-dir target\dev -> "cargo test core, js"; --test and a test filter follow, " · " apart.
+// cargo test -p core -p js --target-dir target\dev -> "cargo test core, js"; --test and a test name follow, " · " apart; several test
+// names are the first and a count ("resolve_a +1"). What follows `--` belongs to the test binary: its flags and their values are skipped.
 const CARGO_VALUE_FLAGS = new Set(['--target-dir', '--manifest-path', '--features', '-F', '-j', '--jobs', '--profile', '--target', '--bin', '--example', '--bench', '--color', '--message-format', '-Z', '--config']);
+const HARNESS_VALUE_FLAGS = new Set(['--test-threads', '--skip', '--format', '--color', '--logfile', '--shuffle-seed', '--report-time', '--ensure-time', '-Z']);
 function cargoTitle(tokens) {
   let i = 1;
   if (tokens[i]?.startsWith('+')) i++;
   const sub = tokens[i] && !tokens[i].startsWith('-') ? tokens[i++] : '';
   const packages = [];
+  const names = [];
   let target = '';
-  let filter = '';
   let release = false;
   for (; i < tokens.length; i++) {
     const t = tokens[i];
-    if (t === '--') break; // what follows belongs to the test binary
+    if (t === '--') {
+      for (i++; i < tokens.length; i++) {
+        if (!tokens[i].startsWith('-')) names.push(tokens[i]);
+        else if (HARNESS_VALUE_FLAGS.has(tokens[i])) i++;
+      }
+      break;
+    }
     if (t === '-p' || t === '--package') packages.push(tokens[++i] ?? '');
     else if (/^(?:-p|--package)=/.test(t)) packages.push(t.slice(t.indexOf('=') + 1));
     else if (t === '--test') target = tokens[++i] ?? '';
@@ -121,10 +150,11 @@ function cargoTitle(tokens) {
     else if (t === '--release' || t === '-r') release = true;
     else if (CARGO_VALUE_FLAGS.has(t)) i++;
     else if (t.startsWith('-')) continue; // --workspace, --all-targets, --target-dir=x ...
-    else if (!filter) filter = t;
+    else names.push(t); // a filter before `--` is a test name too (it comes first)
   }
   const head = ['cargo', sub, packages.filter(Boolean).join(', ')].filter(Boolean).join(' ');
-  return { title: [head, target, filter].filter(Boolean).join(' · '), release };
+  const name = names.length ? `${names[0]}${names.length > 1 ? ` +${names.length - 1}` : ''}` : '';
+  return { title: [head, target, name].filter(Boolean).join(' · '), release };
 }
 
 // The flags of a gate that are worth showing: -Full and -Fast.
@@ -139,14 +169,28 @@ export function jobTitle(e) {
   const label = collapse(e.label);
   const raw = collapse(e.command || e.label);
   if (isGate(e)) return ['gate', gateFlags(e)].filter(Boolean).join(' ');
-  if (label && label !== commandKey(e) && !startsWithLauncher(label)) return cut(label);
+  // A label that is the start of the command (the producer cut it to its first words) is the command: derived like it, so that the jobs of
+  // one command have one kind of title.
+  if (label && label !== commandKey(e) && !raw.startsWith(label) && !startsWithLauncher(label)) return cut(label);
   if (!raw) return cut(label || 'job');
-  const derived = derive(raw);
-  return cut(derived.title || label || 'job');
+  return cut(collapse(describe(raw).title) || 'job');
 }
 
-function derive(raw) {
-  const stripped = strip(tokenize(raw));
+// Scripts that wrap another command: when one starts a known program, the title is that command's and the script is a chip ("on-test-desktop.ps1"
+// -> "test desktop"); a script that only passes the command on (the job queue's) has no chip.
+const WRAPPED = new Set(['cargo', ...LAUNCHER]);
+const SILENT_WRAPPERS = new Set(['job', 'remote']);
+const wrapperChip = (name) => {
+  const base = name.replace(/\.[^.]+$/, '').replace(/^on-/i, '').replace(/[-_]+/g, ' ').trim().toLowerCase();
+  return SILENT_WRAPPERS.has(base) ? '' : base;
+};
+
+// -> { title, release?, wrapper? } of a command line: what a row says, and what a chip may say.
+function describe(raw, depth = 0) {
+  return describeTokens(strip(tokenize(raw)), raw, depth);
+}
+
+function describeTokens(stripped, raw, depth) {
   if (stripped.title) return { title: stripped.title };
   const t = stripped.rest;
   if (!t.length) return { title: startsWithLauncher(raw) ? 'shell command' : '' };
@@ -156,27 +200,29 @@ function derive(raw) {
   if (SCRIPT_FILE.test(t[0]) || PATH_LIKE.test(t[0])) {
     const name = String(t[0]).split(/[\\/]/).pop();
     const args = t.slice(1);
-    const own = args.includes('--') ? args.slice(0, args.indexOf('--')) : args; // what follows a bare `--` belongs to the program the script starts
+    const dash = args.indexOf('--');
+    // a script that starts a known program, or passes a command on after a bare `--`: the command is the job
+    const at = WRAPPED.has(programOf(args[0] ?? '')) ? 0 : dash >= 0 && args[dash + 1] && !args[dash + 1].startsWith('-') ? dash + 1 : -1;
+    if (at >= 0 && depth < 3) {
+      const inner = describe(args.slice(at).join(' '), depth + 1);
+      if (inner.title && inner.title !== 'shell command') return { ...inner, wrapper: wrapperChip(name) || inner.wrapper || '' };
+    }
+    const own = dash >= 0 ? args.slice(0, dash) : args; // what follows a bare `--` belongs to the program the script starts
     return { title: [name, ...own.filter((x) => !PATH_LIKE.test(x))].join(' ') };
   }
   // anything else is already readable (a label such as "Ghidra analysis"): left as it is
   return { title: t.join(' ') };
 }
 
-// "release" for a cargo --release run, else ''.
-const releaseOf = (e) => {
-  const stripped = strip(tokenize(collapse(e.command || e.label)));
-  return stripped.rest?.length && programOf(stripped.rest[0]) === 'cargo' && cargoTitle(stripped.rest).release ? 'release' : '';
-};
-
 // The chips of a row, one at most: [{ text, tone }]. The most telling first: infra, failed as expected, fail-first run passed,
-// fallback, -Local, retried; a cargo --release run has "release" when nothing else needs the place.
+// fallback, -Local, retried; then the script that wraps the command ("test desktop"), then a cargo --release run.
 export function jobChips(e) {
   if (!Array.isArray(e.attempts)) return [];
   const badges = badgesOf(e);
   const order = ['infra', 'fail-first run passed', 'failed as expected', 'fallback', '-Local', 'retried'];
   const pick = order.map((text) => badges.find((b) => b.text === text)).find(Boolean);
   if (pick) return [pick];
-  const release = releaseOf(e);
-  return release ? [{ text: release, tone: '' }] : [];
+  const d = describe(collapse(e.command || e.label));
+  if (d.wrapper) return [{ text: d.wrapper, tone: '' }];
+  return d.release ? [{ text: 'release', tone: '' }] : [];
 }

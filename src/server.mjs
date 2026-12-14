@@ -22,6 +22,7 @@ const FILES = {
   '/label.js': ['label.js', 'text/javascript; charset=utf-8'],
   '/notify-model.js': ['notify-model.js', 'text/javascript; charset=utf-8'],
   '/notify-store.js': ['notify-store.js', 'text/javascript; charset=utf-8'],
+  '/notify-session.js': ['notify-session.js', 'text/javascript; charset=utf-8'],
   '/view-notify.js': ['view-notify.js', 'text/javascript; charset=utf-8'],
   '/view-steer.js': ['view-steer.js', 'text/javascript; charset=utf-8'],
   '/view-jobs.js': ['view-jobs.js', 'text/javascript; charset=utf-8'],

@@ -1,7 +1,10 @@
 // The left list of the page, as data: sections and rows built from the normalized state. Pure: the time is an argument, no DOM.
 //   Fleet            one row, Overview (the fleet summary; the default selection)
-//   Running          running and degraded jobs of machines that answer
+//   Running          running and degraded jobs of machines that answer: as many rows as the Running counter says
 //   Waiting          jobs that wait for a free slot (the scheduler's "queued")
+//   Not counted      listed but not a job of its own (a gate, a process an entry stands for, a job of a machine that does not answer)
+//   Dispatcher gone  live entries whose dispatcher process is gone, never in Running, Waiting or a counter: greyed, collapsed until opened
+//                    (`open`), one line each with how long ago it was last written; the producer's sweep marks them stopped after 10 minutes
 //   Machines         every machine
 //   Projects         the job groups of groupJobs (projects by worktree, label groups, Unassigned)
 //   Recently finished  done jobs and failed ones
@@ -19,18 +22,20 @@ import { fuzzy } from './palette.js';
 import { jobKey } from './url.js';
 
 // `bare`: the section has no visible header (a section of one row is noise: Overview is the first row; the header only names the
-// group for a screen reader).
+// group for a screen reader). `collapsible`: the rows show only when the section is opened (or a search is on).
 export const SECTIONS = [
   { id: 'fleet', title: 'Fleet', bare: true },
   { id: 'running', title: 'Running' },
   { id: 'waiting', title: 'Waiting' },
+  { id: 'uncounted', title: 'Not counted' },
+  { id: 'gone', title: 'Dispatcher gone (will be closed)', collapsible: true },
   { id: 'machines', title: 'Machines' },
   { id: 'projects', title: 'Projects' },
   { id: 'recent', title: 'Recently finished' },
 ];
 // `#view=` and the palette's views name a section of the list.
 export const VIEW_SECTION = { overview: 'fleet', projects: 'projects', machines: 'machines', activity: 'recent' };
-export const FILTER_SECTION = { running: ['running', 'waiting'] };
+export const FILTER_SECTION = { running: ['running', 'waiting', 'uncounted'] };
 
 const RECENT_LIMIT = 6;
 const RUNNING_SORT = { running: 0, degraded: 1, queued: 2 };
@@ -114,9 +119,11 @@ export function runRow(section, state, r, now, text = '') {
   const live = isLiveEntry(e);
   // A live entry is the scheduler's own word that it runs: when the machine that dispatched it does not answer, nothing says so any more.
   const originDown = live && r.originLive === false;
+  // In its own section an entry whose dispatcher is gone is greyed like an unknown one: it does not run, and nothing updates it
+  const listedGone = section === 'gone' && live && r.gone;
   const shown = jobRow(section, state, m, j, now);
   const targetDown = shown.state === 'stale';
-  const base = originDown && !targetDown ? { ...shown, state: 'stale', dim: true, ratio: null, pct: null, etaSec: null, elapsedSec: null, iconTone: 'gray', st: jobDot(j.state, true) } : shown;
+  const base = (originDown || listedGone) && !targetDown ? { ...shown, state: 'stale', dim: true, ratio: null, pct: null, etaSec: null, elapsedSec: null, iconTone: 'gray', st: jobDot(j.state, true) } : shown;
   const on = machineOf(e);
   const ranName = on ? nameOf(on) : '';
   const stale = base.state === 'stale';
@@ -124,7 +131,12 @@ export function runRow(section, state, r, now, text = '') {
   const parts = [ranName || (live ? 'waiting' : ''), e.class, waiting ? waitShort(e, nameOf, now) : placementWords(e)].filter(Boolean);
   let accText = base.accText;
   let accTone = base.accTone;
-  if (stale) {
+  if (listedGone) {
+    // `updated` is when the producer last wrote the entry: it does not move while a job runs, so it is "last written", not "last seen alive"
+    const ago = Number.isFinite(e.updated) ? agoShort(Math.max(0, (now - e.updated) / 1000)) : '';
+    accText = ago ? `written ${ago}` : 'dispatcher gone';
+    accTone = '';
+  } else if (stale) {
     const origin = state.machines.find((x) => x.id === e.originMachine);
     if (targetDown && on && m.id === e.ranOn) accText = `${ranName} not answering`;
     else if (originDown && origin && m.id !== origin.id) accText = `${nameOf(origin.id)} not answering · ${lastSeen(origin, now)}`;
@@ -240,7 +252,7 @@ const isCounted = (state, item) => !item.stale && !(item.run && isGroup(item.run
 const runningJobs = (state) => {
   // the sort is stable: at the same state a journal job comes before the process nobody scheduled
   const jobs = [
-    ...runsOf(state).filter((r) => isLiveEntry(r.e) && r.j.state in RUNNING_SORT).map((r) => asItem(r, { stale: !isLive(r.m) || !r.originLive })),
+    ...runsOf(state).filter((r) => isLiveEntry(r.e) && !r.gone && r.j.state in RUNNING_SORT).map((r) => asItem(r, { stale: !isLive(r.m) || !r.originLive })),
     ...state.machines.flatMap((m) => (isLive(m) ? visibleJobs(state, m).filter((j) => j.state in RUNNING_SORT).map((j) => ({ m, j })) : [])),
   ];
   return jobs.sort((a, b) => RUNNING_SORT[a.j.state] - RUNNING_SORT[b.j.state]);
@@ -335,7 +347,7 @@ const troubledMachines = (state) => state.machines.filter((m) => !m.paused && (m
 const policyWarnings = (state) => state.machines.flatMap((m) => m.jobs.filter((j) => policyOf(m, j) === 'warn').map((j) => ({ m, j })));
 // The list for `state` at the page clock `now` (ms). `query` filters rows by fuzzy match (empty sections vanish); `filter` is
 // 'running' to show only that section. -> { sections: [{ id, title, rows }], rows (flat, in order), counts }.
-export function buildList(state, now, { query = '', filter = '' } = {}) {
+export function buildList(state, now, { query = '', filter = '', open = [], selected = '' } = {}) {
   const extra = sinceSec(state, now);
   const freshFailed = freshFailures(state, now);
   const troubled = troubledMachines(state);
@@ -351,8 +363,16 @@ export function buildList(state, now, { query = '', filter = '' } = {}) {
 
   const all = {
     fleet: state.machines.length ? [overviewRow(state, { running: running.filter(({ j }) => j.state !== 'queued').length, queued: running.filter(({ j }) => j.state === 'queued').length, failed: freshFailed.length }), ...(hasSource(state) ? [jobSplitRow(state)] : [])] : [],
-    running: listed.filter(({ j }) => j.state !== 'queued').map((item) => rowOf('running', state, item, now)),
-    waiting: listed.filter(({ j }) => j.state === 'queued').map((item) => rowOf('waiting', state, item, now)),
+    // Running and Waiting hold what the counters count, row for row; what is listed but not counted (a gate, a process row that an entry
+    // stands for, a job of a machine that does not answer) is its own small section, so that no row is a job that is not in the number.
+    running: running.filter(({ j }) => j.state !== 'queued').map((item) => rowOf('running', state, item, now)),
+    waiting: running.filter(({ j }) => j.state === 'queued').map((item) => rowOf('waiting', state, item, now)),
+    uncounted: listed.filter((item) => !isCounted(state, item)).map((item) => rowOf('uncounted', state, item, now)),
+    // a live entry whose dispatcher is gone: in none of the lists above and in no counter; the longest silent first
+    gone: runsOf(state)
+      .filter((r) => r.gone)
+      .sort((a, b) => (a.e.updated ?? 0) - (b.e.updated ?? 0) || (a.e.key < b.e.key ? -1 : 1))
+      .map((r) => runRow('gone', state, r, now)),
     machines: state.machines.map((m) => machineRow('machines', state, m)),
     projects: groupJobs(state).map((g) => groupRow(g, now)),
     recent: finished.slice(0, RECENT_LIMIT).map((item) => rowOf('recent', state, item, now)),
@@ -362,7 +382,9 @@ export function buildList(state, now, { query = '', filter = '' } = {}) {
   for (const s of SECTIONS) {
     if (filter && !(FILTER_SECTION[filter] ?? []).includes(s.id)) continue;
     const rows = q ? all[s.id].filter((r) => fuzzy(q, r.search)) : all[s.id];
-    if (rows.length) sections.push({ ...s, rows });
+    // a collapsed section keeps its rows (the header counts them) but they are not part of the flat list the keys step through; opening it,
+    // a search, or a selection that is one of its rows (a link from an alert) shows them
+    if (rows.length) sections.push({ ...s, rows, collapsed: Boolean(s.collapsible && !q && !open.includes(s.id) && !rows.some((r) => r.sel === selected)) });
   }
 
   const trouble = troubled[0];
@@ -383,7 +405,7 @@ export function buildList(state, now, { query = '', filter = '' } = {}) {
       fleet: trouble ? machineSel(trouble.id) : state.machines[0] ? machineSel(state.machines[0].id) : '',
     },
   };
-  return { sections, rows: sections.flatMap((s) => s.rows), counts, running };
+  return { sections, rows: sections.filter((s) => !s.collapsed).flatMap((s) => s.rows), counts, running };
 }
 
 // What the selection `sel` points at in `state`: { type: 'job', machine, job } | { type: 'machine', machine } |
