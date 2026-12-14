@@ -72,7 +72,8 @@ function browser({ stale = false } = {}) {
     });
     return tab;
   };
-  return { spawn, map, log };
+  const stop = () => tabs.forEach((t) => (t.listeners.length = 0)); // a tab that never settles must not keep the process alive
+  return { spawn, map, log, stop };
 }
 
 test('C1: two tabs that draw the same data settle at once: at most 2 writes, the same episode ids, no storm of draws', async () => {
@@ -229,4 +230,53 @@ test('R3: three tabs, 520 read marks of one `at`, and a flapping machine: the ta
   assert.equal(log.writes, after, 'no writes without draws');
   const stored = JSON.parse(map.get(STORE_KEY)).read;
   assert.deepEqual(Object.keys(stored).sort(), marks.map((m) => m.id).sort().slice(20), 'of marks with one `at`, the first 20 by id are the pruned ones, whichever tab prunes');
+});
+
+// L1: two tabs that merge each other's state must give the same text in either order, or each write makes the other tab write again, with
+// no draw at all. The ticks are capped: a loop would never end, and a test that waits for it would hang.
+const TICKS = 50;
+const ticks = async (n) => {
+  for (let i = 0; i < n; i++) await later();
+};
+const waitEpisode = (sev) => ({ 'wait:builder/busy': { id: 'wait:builder/busy#1', firstAt: NOW - 30 * MIN, lastAt: NOW - 30 * MIN, sev, kind: 'long-wait', title: 't' } });
+
+test('L1: a read mark that one tab makes milder (commit) and the other keeps, with the same `at`, ends in a few writes and one text in both tabs', async () => {
+  const { spawn, log, map, stop } = browser({ stale: true });
+  const A = spawn(() => NOW);
+  const B = spawn(() => NOW + 5);
+  A.store.commit({ open: waitEpisode('error'), log: [], watch: {} });
+  await ticks(10);
+  A.store.markRead({ id: 'wait:builder/busy#1', lastAt: NOW - 30 * MIN, sev: 'error' }); // read while it was an error
+  await ticks(10);
+  const before = log.writes;
+  B.store.commit({ open: waitEpisode('warning'), log: [], watch: {} }); // the longest waiter started: the wait got milder, the mark follows
+  await ticks(TICKS);
+  const settled = log.writes;
+  await ticks(TICKS);
+  stop();
+  assert.equal(log.writes, settled, `still writing after ${TICKS} ticks (${settled - before} writes in the first ${TICKS})`);
+  assert.ok(settled - before <= 4, `writes: ${settled - before}`);
+  assert.equal(A.view.get(STORE_KEY), map.get(STORE_KEY));
+  assert.equal(B.view.get(STORE_KEY), map.get(STORE_KEY));
+  assert.equal(JSON.parse(map.get(STORE_KEY)).read['wait:builder/busy#1'].sev, 'warning');
+});
+
+test('L1: two tabs that each hold another record for one id, and other read marks, converge on one text without a draw', async () => {
+  const { spawn, log, map, stop } = browser({ stale: true });
+  const A = spawn(() => NOW);
+  const B = spawn(() => NOW + 5);
+  const rec = (endedAt, end) => ({ id: 'k#1', key: 'k', sev: 'error', kind: 'job-failed', title: 'job failed', firstAt: NOW - MIN, lastAt: NOW - MIN, endedAt, end, ref: null });
+  A.store.commit({ open: {}, log: [rec(NOW - 1000, 'fixed')], watch: {} });
+  B.store.commit({ open: {}, log: [rec(NOW - 900, 'expired')], watch: {} }); // before A's write reaches B
+  A.store.markRead({ id: 'x#1', lastAt: NOW, sev: 'error' });
+  B.store.markRead({ id: 'x#1', lastAt: NOW, sev: 'warning' }); // the same `at` is not possible across clocks: B's `at` is later, still one winner
+  await ticks(TICKS);
+  const settled = log.writes;
+  await ticks(TICKS);
+  stop();
+  assert.equal(log.writes, settled, `still writing after ${TICKS} ticks`);
+  assert.equal(A.view.get(STORE_KEY), B.view.get(STORE_KEY));
+  assert.equal(A.view.get(STORE_KEY), map.get(STORE_KEY));
+  assert.deepEqual(A.store.history().map((r) => [r.id, r.end]), [['k#1', 'fixed']], 'the earlier end wins in both');
+  assert.deepEqual(B.store.history(), A.store.history());
 });

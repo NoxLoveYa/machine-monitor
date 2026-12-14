@@ -1,6 +1,6 @@
 import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
-import { LOG_MAX, LOG_MAX_AGE_MS, pruneLog, STORE_KEY, STORE_MAX_BYTES, createNotifyStore } from '../public/notify-store.js';
+import { LOG_MAX, LOG_MAX_AGE_MS, mergeLog, mergeRead, pruneLog, STORE_KEY, STORE_MAX_BYTES, createNotifyStore } from '../public/notify-store.js';
 
 // The alert state of this browser (public/notify-store.js): read marks, the History log, the open episodes, in one localStorage value.
 
@@ -214,4 +214,59 @@ test('R1/R3: an open episode keeps its origins and when it began to be held; the
   s1.markRead(marks);
   s2.markRead([...marks].reverse());
   assert.equal(one.map.get(STORE_KEY), two.map.get(STORE_KEY));
+});
+
+// L1: a merge of two tabs' state gives the same text whichever side is `a`: the tabs merge each other's writes in any order.
+const seeded = (seed) => () => {
+  seed = (seed * 1664525 + 1013904223) >>> 0;
+  return seed / 2 ** 32;
+};
+const pick = (rnd, list) => list[Math.floor(rnd() * list.length)];
+
+test('L1: mergeRead gives the same text in either order (table: same `at`, milder sev, later lastAt)', () => {
+  const m = (at, sev, lastAt) => ({ at, sev, lastAt });
+  const cases = [
+    [m(5, 'error', 1), m(5, 'warning', 1)], // commit lowered one tab's mark and kept its `at`
+    [m(5, 'warning', 1), m(5, 'info', 1)],
+    [m(5, 'error', 1), m(5, 'error', 2)],
+    [m(5, 'error', 2), m(6, 'critical', 1)],
+    [m(5, 'error', 1), m(5, 'error', 1)],
+  ];
+  for (const [x, y] of cases) {
+    const ab = JSON.stringify(mergeRead({ k: x }, { k: y }));
+    assert.equal(JSON.stringify(mergeRead({ k: y }, { k: x })), ab, JSON.stringify([x, y]));
+  }
+  assert.deepEqual(mergeRead({ k: m(5, 'error', 1) }, { k: m(5, 'warning', 1) }).k.sev, 'warning', 'the milder wins on one `at`');
+  assert.deepEqual(mergeRead({ k: m(5, 'error', 1) }, { k: m(6, 'error', 1) }).k.at, 6, 'the later `at` still wins');
+});
+
+test('L1: mergeRead is commutative, associative and idempotent on random maps', () => {
+  const rnd = seeded(7);
+  const mapOf = () => {
+    const out = {};
+    for (let i = 0; i < 6; i++) if (rnd() < 0.7) out[`id${i}`] = { at: pick(rnd, [1, 2, 3]), sev: pick(rnd, ['critical', 'error', 'warning', 'info']), lastAt: pick(rnd, [1, 2, 3]) };
+    return out;
+  };
+  const text = (x) => JSON.stringify(x);
+  for (let n = 0; n < 300; n++) {
+    const a = mapOf(), b = mapOf(), c = mapOf();
+    assert.equal(text(mergeRead(a, b)), text(mergeRead(b, a)));
+    assert.equal(text(mergeRead(mergeRead(a, b), c)), text(mergeRead(a, mergeRead(b, c))));
+    assert.equal(text(mergeRead(a, a)), text(mergeRead(mergeRead(a, a), a)));
+  }
+});
+
+test('L1: mergeLog and pruneLog give the same text in either order, records of one id included', () => {
+  const rnd = seeded(11);
+  const logOf = () => Array.from({ length: 6 }, (_, i) => record(i % 4, { endedAt: NOW - pick(rnd, [1, 2, 3]) * 1000, end: pick(rnd, ['fixed', 'resolved', 'expired']), title: pick(rnd, ['a', 'b']) })).filter(() => rnd() < 0.8);
+  for (let n = 0; n < 300; n++) {
+    const a = logOf(), b = logOf();
+    const ab = JSON.stringify(mergeLog(a, b));
+    assert.equal(JSON.stringify(mergeLog(b, a)), ab);
+    assert.equal(JSON.stringify(pruneLog(mergeLog(a, b), NOW)), JSON.stringify(pruneLog(mergeLog([...b].reverse(), [...a].reverse()), NOW)));
+    assert.equal(new Set(JSON.parse(ab).map((r) => r.id)).size, JSON.parse(ab).length, 'one record per id');
+  }
+  // the same record with its keys in another order is the same text
+  const r = record(1);
+  assert.equal(JSON.stringify(mergeLog([r], [])), JSON.stringify(mergeLog([Object.fromEntries(Object.entries(r).reverse())], [])));
 });

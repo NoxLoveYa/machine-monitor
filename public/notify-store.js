@@ -3,8 +3,9 @@
 // markAllRead, history, subscribe), so that a shared store on the server could replace it later without touching the views.
 // Storage that is blocked, full, or holds something that is not ours never throws: the state is then reset or kept in memory only.
 // Several tabs share the value. A write is never a replacement of what another tab wrote: it first takes what the storage holds now
-// (`latest`) and merges its own state into that: the stored episode id and `firstAt` win, the History log is the union by id (the stored
-// record wins), a read mark is the union by id (the later `at` wins). A tab that commits the same memory twice writes nothing.
+// (`latest`) and merges its own state into that: the stored episode id and `firstAt` win, the History log is the union by id, a read mark
+// is the union by id. Both unions give the same text in either argument order (see `mergeRead`, `mergeLog`), or two tabs would write each
+// other's merge back for ever. A tab that commits the same memory twice writes nothing.
 
 import { LAST_SLACK_MS, sevRank } from './notify-model.js';
 
@@ -55,19 +56,38 @@ export function pruneLog(log, now) {
   return [...log].filter((r) => now - r.endedAt <= LOG_MAX_AGE_MS).sort((a, b) => a.endedAt - b.endedAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)).slice(-LOG_MAX);
 }
 
-// The union of two read maps by id: the later `at` wins. Pure.
+// A read mark and a History record with their keys in one fixed order, so that equal records have equal text.
+const normRead = (r) => ({ at: r.at, lastAt: r.lastAt, sev: r.sev });
+const normLog = (r) => ({ id: r.id, key: r.key, sev: r.sev, kind: r.kind, title: r.title, firstAt: r.firstAt, lastAt: r.lastAt, endedAt: r.endedAt, end: r.end, ref: r.ref });
+const cmpText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+
+// The union of two read maps by id. Where both hold the id the winner does not depend on the argument order (two tabs that merge each
+// other's maps must end with the same text, or each write makes the other tab write again): the later `at`, then the milder `sev` (what
+// `commit` lowers a mark to, keeping its `at`), then the later `lastAt`, then the smaller text. Pure.
 export function mergeRead(a, b) {
-  const out = { ...a };
-  for (const [id, r] of Object.entries(b)) if (!out[id] || r.at > out[id].at) out[id] = r;
+  const out = {};
+  for (const id of [...new Set([...Object.keys(a), ...Object.keys(b)])].sort(cmpText)) {
+    const x = a[id] && normRead(a[id]);
+    const y = b[id] && normRead(b[id]);
+    if (!x || !y) {
+      out[id] = x ?? y;
+      continue;
+    }
+    const d = x.at - y.at || sevRank(x.sev) - sevRank(y.sev) || x.lastAt - y.lastAt || cmpText(JSON.stringify(y), JSON.stringify(x));
+    out[id] = d >= 0 ? x : y;
+  }
   return out;
 }
 
-// The union of two History logs by id: where both hold the id, `stored`'s record wins. Pure.
-export function mergeLog(mine, stored) {
+// The union of two History logs by id, in log order (oldest first). Where both hold the id the winner does not depend on the argument
+// order: the earlier `endedAt` (the tab that saw the end first), then the smaller text. Pure.
+export function mergeLog(a, b) {
   const byId = new Map();
-  for (const r of mine) byId.set(r.id, r);
-  for (const r of stored) byId.set(r.id, r);
-  return [...byId.values()];
+  for (const r of [...a, ...b].map(normLog)) {
+    const had = byId.get(r.id);
+    if (!had || r.endedAt - had.endedAt < 0 || (r.endedAt === had.endedAt && cmpText(JSON.stringify(r), JSON.stringify(had)) < 0)) byId.set(r.id, r);
+  }
+  return [...byId.values()].sort((x, y) => x.endedAt - y.endedAt || cmpText(x.id, y.id));
 }
 
 // A cheap signature of a memory: when it is the same as at the last commit (and nobody else wrote), there is nothing to merge or write.
@@ -238,7 +258,7 @@ export function createNotifyStore({ storage, target, now = Date.now } = {}) {
       const open = {};
       for (const [key, o] of Object.entries(memory.open)) {
         const s = data.open[key];
-        open[key] = s ? { ...o, id: s.id, firstAt: s.firstAt } : o;
+        open[key] = cleanOpen(s ? { ...o, id: s.id, firstAt: s.firstAt } : o); // the key order the storage gives back, or the text would differ after a reload
       }
       const ids = new Set(Object.values(open).map((o) => o.id));
       data.open = open;
