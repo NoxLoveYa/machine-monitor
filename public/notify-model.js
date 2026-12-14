@@ -7,7 +7,7 @@ import { clockShort, coarse } from './format.js';
 import { commandKey, desktopWaitMs, hasFailed, isFailPassed, isGroup, isInfra, isLiveEntry, longWait, machineOf, namer, parentKey, reasonKind, WAIT_ALERT_MS, waitSince } from './journal-model.js';
 import { jobTitle } from './label.js';
 import { groupJobs, groupSel, jobGroupSel, policyOf, POLICY_WARN, runsOf, visibleJobs } from './model.js';
-import { countedEntries, dailyOf, dayOf, desktopUse, failedStepOf, gateRepeats, idleOf, idleSignals, idleWords, IDLE_ALERT_MS } from './steer-model.js';
+import { countedEntries, dailyOf, dayOf, desktopUse, failedStepOf, gateRepeats, idleOf, idleSignals, idleWords, IDLE_ALERT_MS, isGate } from './steer-model.js';
 
 export const SEVERITIES = ['critical', 'error', 'warning', 'info'];
 export const sevRank = (sev) => SEVERITIES.indexOf(sev);
@@ -243,9 +243,10 @@ export function deriveAll(state, now, seen = {}, watch = {}) {
     const key = `repeat:${r.day}/${r.worktree}`;
     const at = undated(key);
     // the branch pane says "Gates today": the project of the newest gate of that worktree (the history.csv counts by worktree alone), else
-    // the only project there is; with none to name, or no such branch pane (a gate makes none: only a job does), the Jobs pane
+    // the newest entry of any kind there when no gate names one, else the only project there is; with none to name, or no such branch pane (a gate makes none: only a job does), the Jobs pane
     const worktree = r.worktree === '(none)' ? 'main' : r.worktree;
-    const newest = entries.filter((e) => e.projectId && (e.worktree || '(none)') === r.worktree).sort((a, b) => (b.updated ?? 0) - (a.updated ?? 0))[0];
+    const here = entries.filter((e) => e.projectId && (e.worktree || '(none)') === r.worktree).sort((a, b) => (b.updated ?? 0) - (a.updated ?? 0));
+    const newest = here.find(isGate) ?? here[0];
     const projectId = newest?.projectId ?? (state.projects.length === 1 ? state.projects[0].id : '');
     const branch = projectId ? `project:${projectId}/${worktree}` : '';
     branches ??= new Set(groupJobs(state).map(groupSel));
