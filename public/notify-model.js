@@ -235,7 +235,13 @@ export function deriveAll(state, now, seen = {}, watch = {}) {
     if (r.day !== today) continue;
     const key = `repeat:${r.day}/${r.worktree}`;
     const at = undated(key);
-    add({ key, sev: 'info', kind: 'gate-repeats', title: `${r.n} gates on ${r.worktree} today`, sub: 'more than 3 is a repeat to look at', group: r.worktree, groupTitle: r.worktree, target: 'jobs', items: ['jobs'], origins: originsOf(entries.filter((e) => e.worktree === r.worktree)), count: r.n, firstAt: at, lastAt: at });
+    // the branch pane says "Gates today": the project of the newest gate of that worktree (the history.csv counts by worktree alone), else
+    // the only project there is; with none to name, the Jobs pane
+    const worktree = r.worktree === '(none)' ? 'main' : r.worktree;
+    const newest = entries.filter((e) => e.projectId && (e.worktree || '(none)') === r.worktree).sort((a, b) => (b.updated ?? 0) - (a.updated ?? 0))[0];
+    const projectId = newest?.projectId ?? (state.projects.length === 1 ? state.projects[0].id : '');
+    const target = projectId ? `project:${projectId}/${worktree}` : 'jobs';
+    add({ key, sev: 'info', kind: 'gate-repeats', title: `${r.n} gates on ${r.worktree} today`, sub: 'more than 3 is a repeat to look at', group: r.worktree, groupTitle: r.worktree, target, items: [target], origins: originsOf(entries.filter((e) => e.worktree === r.worktree)), count: r.n, firstAt: at, lastAt: at });
   }
   const warnings = state.config?.warnings ?? [];
   if (warnings.length) {

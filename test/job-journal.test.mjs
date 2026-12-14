@@ -313,6 +313,17 @@ test('cleanEntry: the optional wave passes through (text, at most 40 characters)
   assert.equal('wave' in empty, false);
 });
 
+test('cleanEntry: a wave is one line the address can carry: no control character (tab and newline too), and no half of a surrogate pair at the cut', () => {
+  const entries = read([line(finished('w1', { wave: 'a\tb' })), line(finished('w2', { wave: 'a\nb\u007f' })), line(finished('w3', { wave: `${'x'.repeat(39)}\u{1F600}` })), line(finished('w4', { wave: '\t\n' }))]).journal.entries;
+  const wave = (id) => entries.find((e) => e.id === id);
+  assert.equal(wave('w1').wave, 'ab');
+  assert.equal(wave('w2').wave, 'ab');
+  assert.equal(wave('w3').wave, 'x'.repeat(39), 'the cut fell inside the emoji: its first half goes too');
+  assert.equal(wave('w3').wave.length, 39);
+  assert.equal(encodeURIComponent(wave('w3').wave).length, 39, 'encodeURIComponent throws on a lone surrogate');
+  assert.equal('wave' in wave('w4'), false, 'nothing is left of it: no key');
+});
+
 test('parse: a file that cannot be read for a moment keeps its last copy; a deleted one is gone', () => {
   const c = ctx();
   const first = read([line(live('a1')), line(live('a2'))], { dir: '/j' }, c);

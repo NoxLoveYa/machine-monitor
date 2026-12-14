@@ -328,7 +328,7 @@ function overviewRow(state, { running, queued, failed }) {
 export const splitText = (state) => splitSentence(statsOf(state.journal.entries), nameOfIn(state));
 
 function jobSplitRow(state) {
-  return { key: 'fleet:jobs', sel: 'jobs', type: 'jobs', title: 'Job split', sub: splitText(state), tone: 'cyan', icon: 'queue', iconTone: 'neutral', state: 'overview', accText: '', accTone: '', search: 'job split jobs history scheduler placement where jobs ran' };
+  return { key: 'fleet:jobs', sel: 'jobs', type: 'jobs', title: 'Jobs', sub: splitText(state), tone: 'cyan', icon: 'queue', iconTone: 'neutral', state: 'overview', accText: '', accTone: '', search: 'job split jobs history scheduler placement where jobs ran' };
 }
 
 // The failures of the last hour, newest first, as [{ m, j }]. Their age is counted from each machine's own report (finishedAge), so

@@ -20,7 +20,13 @@ import { mountSteer } from './view-steer.js';
 const CHART_COLOURS = 6; // data-c 1..6 in the stylesheet
 
 const TAB_LABEL = { queue: 'Queue', history: 'History', split: 'Split', steering: 'Steering' };
-const STATE_CHIPS = [{ value: '', label: 'All' }, { value: 'running', label: 'Running' }, { value: 'waiting', label: 'Waiting' }, { value: 'failed', label: 'Failed' }, { value: 'done', label: 'Done' }];
+// The states of each tab: the Queue holds live jobs and the History finished ones, so each shows only the chips that can match there, and
+// a state of the other tab (kept in the address) counts as none.
+const STATE_CHIPS = {
+  queue: [{ value: '', label: 'All' }, { value: 'running', label: 'Running' }, { value: 'waiting', label: 'Waiting' }],
+  history: [{ value: '', label: 'All' }, { value: 'failed', label: 'Failed' }, { value: 'done', label: 'Done' }],
+};
+const stateOf = (f, tab) => (STATE_CHIPS[tab].some((c) => c.value && c.value === f.st) ? f.st : '');
 const SORT_OPTIONS = [{ value: 'default', label: 'Default' }, { value: 'newest', label: 'Newest' }, { value: 'wait', label: 'Longest wait' }, { value: 'duration', label: 'Longest run' }, { value: 'machine', label: 'Machine' }, { value: 'branch', label: 'Branch' }, { value: 'class', label: 'Class' }];
 const GROUP_OPTIONS = [{ value: 'none', label: 'None' }, { value: 'machine', label: 'Machine' }, { value: 'branch', label: 'Branch' }, { value: 'class', label: 'Class' }, { value: 'state', label: 'State' }];
 
@@ -53,7 +59,7 @@ function segmented(label, onPick) {
   };
 }
 
-// A labelled <select>: the options are rebuilt only when they change.
+// A labelled <select>: its options follow the values by key, so an open list keeps its elements (and the choice) across a poll.
 function selector(label, onPick) {
   const select = h('select', { class: 'jsel', 'aria-label': label });
   select.addEventListener('change', () => onPick(select.value));
@@ -62,11 +68,7 @@ function selector(label, onPick) {
     el,
     set(allLabel, values, value) {
       const list = value && !values.includes(value) ? [...values, value] : values;
-      const sig = JSON.stringify([allLabel, list]);
-      if (select.sig !== sig) {
-        select.sig = sig;
-        select.replaceChildren(h('option', { value: '', text: allLabel }), ...list.map((v) => h('option', { value: v, text: v })));
-      }
+      syncList(select, [{ value: '', text: allLabel }, ...list.map((v) => ({ value: v, text: v }))], (o) => `o:${o.value}`, (o) => h('option', { value: o.value }), (option, o) => setText(option, o.text));
       if (select.value !== value) select.value = value;
     },
   };
@@ -84,15 +86,30 @@ function choice(label, options, onPick) {
   };
 }
 
-// The tabs of the pane: buttons with aria-selected, one selected. `labels` are text, set on each update.
+const tabId = (t) => `jtab-${t}`;
+const panelId = (t) => `jpanel-${t}`;
+
+// The tabs of the pane: buttons with aria-selected, one selected (roving tabindex). `labels` are text, set on each update. The arrow keys
+// move to the previous or next tab (and wrap), Home and End to the first and last; the new tab gets the focus.
 function tabs(onPick) {
   const buttons = JOBS_TABS.map((t) => {
-    const b = h('button', { class: 'jtab', type: 'button', role: 'tab' });
+    const b = h('button', { class: 'jtab', type: 'button', role: 'tab', id: tabId(t), 'aria-controls': panelId(t) });
     b.addEventListener('click', () => onPick(t));
     return b;
   });
+  const el = h('div', { class: 'jtabs', role: 'tablist', 'aria-label': 'Jobs' }, ...buttons);
+  el.addEventListener('keydown', (e) => {
+    const from = buttons.indexOf(e.target);
+    if (from < 0 || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
+    const n = buttons.length;
+    const to = { ArrowRight: (from + 1) % n, ArrowLeft: (from + n - 1) % n, Home: 0, End: n - 1 }[e.key];
+    if (to === undefined) return;
+    e.preventDefault();
+    onPick(JOBS_TABS[to]); // the pane draws at once; the button stays in the tab bar, so the focus can go to it
+    buttons[to].focus();
+  });
   return {
-    el: h('div', { class: 'jtabs', role: 'tablist', 'aria-label': 'Jobs' }, ...buttons),
+    el,
     set(current, labels) {
       JOBS_TABS.forEach((t, i) => {
         setText(buttons[i], labels[t]);
@@ -188,7 +205,8 @@ export function mountJobs(host) {
   const tableBody = h('div', { class: 'jbody', role: 'rowgroup' });
   const table = h('div', { class: 'jt', role: 'table', 'aria-label': 'Jobs by class' }, tableHead, tableBody);
   const classBlock = block('By class', table);
-  const splitPanel = h('div', { class: 'jpanel', role: 'tabpanel', 'aria-label': 'Split' }, splitBlock.el, classBlock.el);
+  const panel = (t, ...kids) => h('div', { class: 'jpanel', role: 'tabpanel', id: panelId(t), 'aria-label': TAB_LABEL[t], 'aria-labelledby': tabId(t) }, ...kids);
+  const splitPanel = panel('split', splitBlock.el, classBlock.el);
 
   // the queue: the live jobs; apart from them (greyed) the ones whose dispatcher is gone
   const queueList = groupedList(host, 'Live jobs');
@@ -197,16 +215,16 @@ export function mountJobs(host) {
   const goneList = h('div', { class: 'jl', role: 'list', 'aria-label': 'Dispatcher gone' });
   const goneBlock = block('Dispatcher gone (will be closed)', goneList);
   setData(goneBlock.el, 'gone', '');
-  const queuePanel = h('div', { class: 'jpanel', role: 'tabpanel', 'aria-label': 'Queue' }, queueFigures, queueList.el, queueEmpty.el, goneBlock.el);
+  const queuePanel = panel('queue', queueFigures, queueList.el, queueEmpty.el, goneBlock.el);
 
   // the history
   const historyList = groupedList(host, 'Job history');
   const historyEmpty = emptyBox(host);
-  const historyPanel = h('div', { class: 'jpanel', role: 'tabpanel', 'aria-label': 'History' }, historyList.el, historyEmpty.el);
+  const historyPanel = panel('history', historyList.el, historyEmpty.el);
 
   // steering
   const steer = mountSteer();
-  const steerPanel = h('div', { class: 'jpanel', role: 'tabpanel', 'aria-label': 'Steering' }, steer.el);
+  const steerPanel = panel('steering', steer.el);
 
   const panels = { queue: queuePanel, history: historyPanel, split: splitPanel, steering: steerPanel };
   const el = h('div', { class: 'dv jobs' }, h('div', { class: 'd-head' }, head.el, h('div', { class: 'hx' }, title, crumbs), actions, pill), howto.el, tabBar.el, filters, sourceNote, queuePanel, historyPanel, splitPanel, steerPanel);
@@ -319,7 +337,9 @@ export function mountJobs(host) {
     setHidden(tabBar.el, !source);
     setHidden(actions, !source);
     setText(crumbs, source ? splitSentence(stats, nameOf) : 'Where each job ran, and why.');
-    setText(pill, source ? `${win.finished.length} finished + ${win.live.length} live` : 'no journal');
+    const liveNow = win.live.filter((e) => !isGone(e)).length; // a job whose dispatcher is gone is not live: it is counted apart
+    const lost = win.live.length - liveNow;
+    setText(pill, source ? `${win.finished.length} finished + ${liveNow} live${lost ? ` · ${lost} dispatcher gone` : ''}` : 'no journal');
     const notes = sourceNotes(state.journal.sources, state.machines);
     setText(sourceNote, notes.join(' '));
     setHidden(sourceNote, !source || notes.length === 0);
@@ -331,10 +351,13 @@ export function mountJobs(host) {
 
     // what each tab holds, under the filters: the live jobs (the outcome chips are the History's), and the finished ones
     const fixed = fixedSinceOf(entries);
-    const live = filterEntries(win.all, { ...f, o: '' }, nameOf, fixed);
+    // the filters of each tab: the outcome chips are the History's, and a state is the tab's own (stateOf)
+    const queueFilter = { ...f, o: '', st: stateOf(f, 'queue') };
+    const historyFilter = { ...f, st: stateOf(f, 'history') };
+    const live = filterEntries(win.all, queueFilter, nameOf, fixed);
     const gone = live.filter(isGone);
     const queued = live.filter((e) => isLiveEntry(e) && !isGone(e));
-    const past = filterEntries(win.all, f, nameOf, fixed).filter((e) => !isLiveEntry(e));
+    const past = filterEntries(win.all, historyFilter, nameOf, fixed).filter((e) => !isLiveEntry(e));
     const labels = { queue: `Queue ${queued.length}`, history: `History ${past.length}`, split: 'Split', steering: 'Steering' };
     tabBar.set(tab, labels);
 
@@ -342,7 +365,8 @@ export function mountJobs(host) {
     const toolbar = tab === 'queue' || tab === 'history';
     setHidden(filters, !toolbar);
     const facets = facetsOf(win.all);
-    stateChips.set(STATE_CHIPS, f.st);
+    const stateTab = tab === 'history' ? 'history' : 'queue';
+    stateChips.set(STATE_CHIPS[stateTab], stateOf(f, stateTab));
     machineChips.set([{ value: '', label: 'All' }, ...(f.m && !facets.machines.includes(f.m) ? [f.m, ...facets.machines] : facets.machines).map((m) => ({ value: m, label: nameOf(m) }))], f.m);
     outcomeChips.set([{ value: '', label: 'Any outcome' }, ...OUTCOME_FILTERS.map((o) => ({ value: o, label: OUTCOME_LABEL[o] }))], f.o);
     setHidden(outcomeChips.el, tab !== 'history');
@@ -355,10 +379,13 @@ export function mountJobs(host) {
     groupSelect.set(f.g || 'none');
     if (search.value !== f.q) search.value = f.q;
 
-    // Save view says whether this view is the saved one; Reset is always there
-    const same = Boolean(ctx.jobsSaved) && savedViewText(ctx.jobsSaved) === savedViewText(f);
+    // Save view says whether this view is the saved one, and has nothing to save while nothing is set (the default sort and no group
+    // are "nothing", as in savedViewText); Reset is always there
+    const unset = savedViewText(f) === '{}';
+    const same = !unset && Boolean(ctx.jobsSaved) && savedViewText(ctx.jobsSaved) === savedViewText(f);
     setText(saveView, same ? 'View saved' : 'Save view');
     setAttr(saveView, 'aria-disabled', same ? 'true' : null);
+    setAttr(saveView, 'disabled', unset ? true : null);
 
     if (tab === 'split') {
       const waits = waitFigures(countedEntries(state), now);
@@ -377,13 +404,13 @@ export function mountJobs(host) {
     // a list in the sort's order, cut into groups; a group header says how many jobs it holds and its wait p90
     const groupsOf = (list, rowOf) =>
       groupEntries(sortEntries(list, sort, { now, nameOf }), f.g, nameOf, fixed).map((g) => ({ id: g.id, label: g.label, figures: groupFigures(g.entries, now), rows: g.entries.map((e) => rowOf(e)) }));
-    const active = filterActive(tab === 'queue' ? { ...f, o: '' } : f); // the outcome chips are the History's
+    const active = filterActive(tab === 'queue' ? queueFilter : historyFilter);
 
     if (tab === 'queue') {
       // the whole wait in a row: "2 of 3 · Laptop busy flag · Mac slot taken"
       const row = (e) => (e.state === 'running' ? runRow('jobs', state, byEntry.get(e), now) : runRow('queue', state, byEntry.get(e), now, [isGroup(e) ? 'gate' : '', e.class, waitWords(e, nameOf, now)].filter(Boolean).join(' · ')));
       queueList.set(groupsOf(queued, row), grouped);
-      queueEmpty.set(queued.length || gone.length ? '' : win.all.length === 0 ? 'No jobs recorded yet.' : active ? `No live job matches ${describe(f, nameOf)}.` : 'No job is running or waiting.', active);
+      queueEmpty.set(queued.length || gone.length ? '' : win.all.length === 0 ? 'No jobs recorded yet.' : active ? `No live job matches ${describe(queueFilter, nameOf)}.` : 'No job is running or waiting.', active);
       const waitingNow = waitLine(waitFigures(queued.filter((e) => e.state !== 'running'), now).all);
       setText(queueFigures, waitingNow ? `Waiting: ${waitingNow}` : '');
       setHidden(queueFigures, !waitingNow);
@@ -394,7 +421,7 @@ export function mountJobs(host) {
     } else {
       historyList.set(groupsOf(past, (e) => runRow('jobs', state, byEntry.get(e), now)), grouped);
       const total = win.finished.length;
-      historyEmpty.set(past.length ? '' : total === 0 ? 'No jobs recorded yet.' : active ? `No job matches ${describe(f, nameOf)}.` : 'No finished job yet.', active && total > 0);
+      historyEmpty.set(past.length ? '' : total === 0 ? 'No jobs recorded yet.' : active ? `No job matches ${describe(historyFilter, nameOf)}.` : 'No finished job yet.', active && total > 0);
     }
   }
   return { el, update };

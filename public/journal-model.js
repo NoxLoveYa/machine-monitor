@@ -183,7 +183,8 @@ export function splitStats(entries, keep = KEEP, fixed = new Map()) {
     }
     c.medianWaitMs = medianOf(waits[name] || []);
   }
-  return { window: { finished: w.finished.length, live: w.live.length, groups: w.all.filter(isGroup).length, waiting, nowhere }, machines, classes };
+  // `gone`: the live entries whose dispatcher is gone (they are in `window.live` and in the machines' counts, but nothing runs them)
+  return { window: { finished: w.finished.length, live: w.live.length, groups: w.all.filter(isGroup).length, waiting, nowhere }, gone: w.live.filter(isGone).length, machines, classes };
 }
 
 // splitStats of one list of entries, worked out once per list (a new poll is a new list). The page's figures leave out the failures that
@@ -201,8 +202,11 @@ export function splitSentence(stats, nameOf) {
   const w = stats.window;
   const rows = Object.entries(stats.machines).filter(([, m]) => m.jobs > 0).sort((a, b) => b[1].jobs - a[1].jobs || (a[0] < b[0] ? -1 : 1));
   if (!(w.finished + w.live)) return 'No jobs recorded yet.';
-  const head = `last ${w.finished} finished${w.live ? ` + ${w.live} live` : ''}`;
-  if (!rows.length) return `${head} · no job has run yet`;
+  const gone = stats.gone ?? 0; // a live entry whose dispatcher is gone is no live job: it is counted apart
+  const live = w.live - gone;
+  const head = `last ${w.finished} finished${live ? ` + ${live} live` : ''}`;
+  const lost = gone ? `${gone} dispatcher gone` : '';
+  if (!rows.length) return [`${head} · no job has run yet`, lost].filter(Boolean).join(' · ');
   const words = (m) => [m.fallbacks ? `${m.fallbacks} fallback` : '', m.owner ? `${m.owner} -Local` : ''].filter(Boolean).join(', ');
   return [
     head,
@@ -210,6 +214,7 @@ export function splitSentence(stats, nameOf) {
     w.nowhere.jobs ? `${w.nowhere.jobs} ran nowhere` : '',
     w.waiting ? `${w.waiting} waiting` : '',
     w.groups ? `${w.groups} ${w.groups === 1 ? 'gate' : 'gates'}` : '',
+    lost,
   ].filter(Boolean).join(' · ');
 }
 
@@ -354,7 +359,7 @@ export function sortEntries(entries, sort, { now = 0, nameOf = (x) => x } = {}) 
 }
 
 const GROUP_KEY = {
-  machine: (e, nameOf) => ({ id: machineOf(e) || '', label: machineOf(e) ? nameOf(machineOf(e)) : 'no machine yet' }),
+  machine: (e, nameOf) => ({ id: machineOf(e) || '', label: machineOf(e) ? nameOf(machineOf(e)) : isLiveEntry(e) ? 'no machine yet' : 'ran nowhere' }),
   branch: (e) => ({ id: branchOf(e), label: branchOf(e) || 'no branch' }),
   class: (e) => ({ id: e.class || '', label: e.class || 'no class' }),
 };

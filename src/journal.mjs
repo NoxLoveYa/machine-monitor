@@ -6,7 +6,7 @@
 //   chains           per job object: the command lines and process ids the join needs (the policy removes them from the job)
 //   joinJournal      entries <-> process rows: links, folds, the job policy's verdict (D10 of the plan), the machine a job ran on
 
-import { str, num } from './clean.mjs';
+import { line, str, num } from './clean.mjs';
 import { compile, test, fill } from './template.mjs';
 import { journalVerdict } from './policy.mjs';
 
@@ -131,7 +131,7 @@ export function cleanEntry(raw, opts = { time: same, machine: same }) {
     updated: time(opts.time, raw.updated),
     adopted: raw.adopted === true ? true : undefined,
     expect: raw.expect === 'fail' ? 'fail' : undefined,
-    ...(str(raw.wave, 40) ? { wave: str(raw.wave, 40) } : {}), // optional: the producer's wave (at most 40 characters)
+    ...(line(raw.wave, 40) ? { wave: line(raw.wave, 40) } : {}), // optional: the producer's wave (at most 40 characters)
   };
 }
 

@@ -42,6 +42,24 @@ const storeAt = (now = () => NOW) => createNotifyStore({ storage: memoryStorage(
 const kinds = (alerts) => alerts.map((a) => a.kind);
 const EMPTY = { open: {}, log: [] };
 
+test('the gate-repeats alert opens the branch pane (it says "Gates today"), not the Jobs pane at its Queue; with no project to name, the Jobs pane', () => {
+  const gate = (id, over = {}) => entry(id, 0, { kind: 'group', class: 'gate', state: 'done', outcome: 'ok', exit: 0, attempts: [], ranOn: null, times: { requested: NOW, ended: NOW }, updated: NOW, projectId: 'app', ...over });
+  const gates = (over) => ['g1', 'g2', 'g3', 'g4'].map((id) => gate(id, over));
+  const repeat = (entries, extra) => deriveAll(stateOf(entries, MACHINES(), extra), NOW).open.find((a) => a.kind === 'gate-repeats');
+  const named = repeat(gates());
+  assert.equal(named.title, '4 gates on docs today');
+  assert.equal(named.target, 'project:app/docs');
+  assert.deepEqual(named.items, ['project:app/docs']);
+  // the project of the newest gate of that worktree (the history counts by worktree alone)
+  assert.equal(repeat([...gates(), gate('g5', { projectId: 'web', updated: NOW + 1000 })]).target, 'project:web/docs');
+  // a gate without a worktree is the branch "main"
+  assert.equal(repeat(gates({ worktree: undefined })).target, 'project:app/main');
+  // no project on the entries: the only project of the config; none at all: the Jobs pane
+  const orphans = gates({ projectId: undefined });
+  assert.equal(repeat(orphans, { projects: [{ id: 'lone', name: 'Lone', patterns: [], worktrees: [] }] }).target, 'project:lone/docs');
+  assert.equal(repeat(orphans).target, 'jobs');
+});
+
 test('1: a failure alert that was read is not in the bell and not in "Needs you"', () => {
   const store = storeAt();
   const [alert] = deriveAlerts(stateOf([entry('bad', 10)]), NOW);

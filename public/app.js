@@ -244,8 +244,7 @@ function start() {
     // Save view / Reset in the Jobs pane: this browser keeps the current settings, or forgets them and the pane returns to its defaults
     saveJobsView() {
       try {
-        if (hasJobsSettings(app.jobsFilter)) localStorage.setItem(VIEW_KEY, savedViewText(app.jobsFilter));
-        else localStorage.removeItem(VIEW_KEY);
+        if (savedViewText(app.jobsFilter) !== '{}') localStorage.setItem(VIEW_KEY, savedViewText(app.jobsFilter)); // nothing set: nothing to save (the button is off)
       } catch {
         /* storage blocked or full: the view is not kept */
       }
@@ -468,12 +467,12 @@ function start() {
   }
 
   // The command palette and its choices.
-  function jump(sel) {
+  function jump(sel, options = {}) {
     app.query = '';
     app.filter = '';
     search.value = '';
     writeAddress({ f: '' });
-    select(sel);
+    select(sel, options);
   }
 
   function choose(item) {
@@ -497,7 +496,7 @@ function start() {
       saveKeysOn(app.keysOn);
       render();
     } else if (t.name === 'shader') toggleShader();
-    else if (t.name === 'jobs') jump('jobs');
+    else if (t.name === 'jobs') jump('jobs', { filter: t.filter });
     else if (t.name === 'alerts') openAlerts();
     else if (t.name === 'read-all') markRead(unreadOf(alerts, readOf));
   }

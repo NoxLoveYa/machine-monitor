@@ -11,9 +11,12 @@ import { dailyOf, dayOf, GATE_REPEAT_LIMIT, gateRepeats } from './steer-model.js
 // null: not a project branch, or no gate today.
 function gatesToday(state, g, now) {
   if (g.type !== 'project') return null;
-  const entries = (state.journal?.entries ?? []).filter((e) => e.projectId === g.projectId);
+  const all = state.journal?.entries ?? [];
+  const entries = all.filter((e) => e.projectId === g.projectId);
+  // history.csv counts gates by worktree alone: with two projects the day's rows may be another project's, so only the journal counts
+  const projects = new Set([...state.projects.map((p) => p.id), ...all.map((e) => e.projectId).filter(Boolean)]);
   const day = dayOf(now);
-  const rows = gateRepeats(entries, dailyOf(state.machines)?.days ?? []).rows.filter((r) => r.day === day && (r.worktree === g.worktree || (g.worktree === 'main' && r.worktree === '(none)')));
+  const rows = gateRepeats(entries, projects.size > 1 ? [] : dailyOf(state.machines)?.days ?? []).rows.filter((r) => r.day === day && (r.worktree === g.worktree || (g.worktree === 'main' && r.worktree === '(none)')));
   const n = rows.reduce((sum, r) => sum + r.n, 0);
   return n ? `Gates today: ${n}${n > GATE_REPEAT_LIMIT ? ` (more than ${GATE_REPEAT_LIMIT}: a repeat)` : ''}` : null;
 }

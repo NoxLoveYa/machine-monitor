@@ -4,6 +4,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { installDom } from './support/fake-dom.mjs';
 import { coarse, duration } from '../public/format.js';
 import { jobTitle } from '../public/label.js';
+import { dayOf } from '../public/steer-model.js';
 
 // The Jobs pane, a journal job's pane, the Overview line and the machine line: public/app.js run against the fake DOM on the shared
 // 100-entry fixture (invented names), at the width of a desktop window (1440 px) and of a phone (360 px: the small-screen layout).
@@ -103,6 +104,7 @@ async function boot({ hash = '', state = raw(), phone = false, storage = new Map
     els,
     win,
     tick: () => intervals.find((i) => i.ms === 1000).fn(),
+    poll: () => intervals.find((i) => i.ms === 2000).fn(), // the page asks /api/state again: it gets `state` as it is by then
     hash: () => globalThis.location.hash,
     title: () => els.detail.querySelector('h2')?.textContent,
     pane,
@@ -126,7 +128,7 @@ test('the Job split row is in the list with the split in a line; it opens the Jo
   const p = await boot();
   const row = p.row('jobs');
   assert.ok(row, 'a Job split row under Overview');
-  assert.equal(row.querySelector('.t').textContent, 'Job split');
+  assert.equal(row.querySelector('.t').textContent, 'Jobs', 'the pane is called Jobs everywhere');
   assert.equal(p.sub(row), 'last 100 finished + 3 live · Mini 46 · Builder 44 · Main 5 (4 fallback, 1 -Local) · 3 ran nowhere · 1 waiting · 4 gates');
   row.click();
   assert.equal(p.title(), 'Jobs');
@@ -245,17 +247,19 @@ test('the filters come back from the address on load, and a link to the pane fro
   const link = q.els.detail.querySelector('.jline .link');
   assert.equal(link.textContent, 'All jobs on Builder');
   link.click();
-  assert.equal(q.hash(), '#sel=jobs&m=builder');
+  assert.equal(q.hash(), '#sel=jobs&m=builder&t=history', 'a machine\'s jobs are its finished ones: the History, not the Queue');
   assert.equal(q.title(), 'Jobs');
+  assert.match(q.pane().querySelector('.jtab[aria-selected="true"]').textContent, /^History \d+$/);
   assert.deepEqual(pressed(q.chips('Machine')), ['Builder']);
   // the Overview: one muted line with the split and a link
   const o = await boot({ hash: '#sel=overview' });
   const overview = o.els.detail.querySelector('.jline');
   assert.equal(overview.hidden, false);
-  assert.equal(overview.textContent, 'Job split: last 100 finished + 3 live · Mini 46 · Builder 44 · Main 5 (4 fallback, 1 -Local) · 3 ran nowhere · 1 waiting · 4 gates. Open the job split');
+  assert.equal(overview.textContent, 'Jobs: last 100 finished + 3 live · Mini 46 · Builder 44 · Main 5 (4 fallback, 1 -Local) · 3 ran nowhere · 1 waiting · 4 gates. Open Jobs');
   overview.querySelector('.link').click();
   assert.equal(o.title(), 'Jobs');
-  assert.equal(o.hash(), '#sel=jobs');
+  assert.equal(o.hash(), '#sel=jobs&t=split', 'the link is to the split of the jobs');
+  assert.equal(o.pane().querySelector('.jtab[aria-selected="true"]').textContent, 'Split');
 });
 
 test('at 360 px: the same pane, the table\'s cells carry their labels so a row is a two-line card, the chips scroll sideways, the touch targets are 44 px', async () => {
@@ -570,7 +574,7 @@ test('state filter and groups: the state chips name Running, Waiting, Failed and
   const template = served(now).find((e) => e.state === 'done' && e.kind !== 'group');
   const failure = { ...template, id: 'unfixed', key: K('unfixed'), label: 'cargo test unfixed', command: 'cargo test unfixed', state: 'failed', outcome: 'failed', exit: 1, updated: now - 5000, times: { ...template.times, ended: now - 5000 } }; // the newest finished: the window (100) drops the oldest
   const p = await boot({ hash: '#sel=jobs&t=history', state: raw(now, { entries: [...served(now), failure] }) });
-  assert.deepEqual(p.chips('State').map(label), ['All', 'Running', 'Waiting', 'Failed', 'Done']);
+  assert.deepEqual(p.chips('State').map(label), ['All', 'Failed', 'Done'], 'the History shows the states a finished job can have');
   p.chips('State').find((b) => label(b) === 'Failed').click();
   assert.equal(p.hash(), '#sel=jobs&t=history&st=failed');
   assert.deepEqual(p.rows(p.lists()[0]).map(idOf), ['unfixed'], 'not the 11 failures that a later run fixed');
@@ -582,7 +586,7 @@ test('state filter and groups: the state chips name Running, Waiting, Failed and
   p.select('Group').dispatch('change');
   assert.equal(p.hash(), '#sel=jobs&t=history&g=machine');
   const names = p.pane().querySelectorAll('.jgn').map((n) => n.textContent);
-  assert.deepEqual(names, ['Builder', 'Main', 'Mini', 'no machine yet'], 'the groups are in the order of their names, the jobs that ran nowhere last');
+  assert.deepEqual(names, ['Builder', 'Main', 'Mini', 'ran nowhere'], 'the groups are in the order of their names, the jobs that ran nowhere last (a finished job is not "yet" anywhere)');
   const figures = p.pane().querySelectorAll('.jgf').map((n) => n.textContent);
   assert.match(figures[0], /^(\d+) jobs · 4 gates · wait p90 \S+$/, 'Builder: its jobs and gates, and the p90 of their waits');
   assert.equal(p.lists().length, 4, 'one list per group');
@@ -597,6 +601,10 @@ test('state filter and groups: the state chips name Running, Waiting, Failed and
   const q = await boot({ hash: '#sel=jobs&g=state' });
   assert.deepEqual(q.pane().querySelectorAll('.jgn').map((n) => n.textContent), ['Running', 'Waiting']);
   assert.equal(q.pane().querySelectorAll('.jgf')[0].textContent, '2 jobs');
+  assert.deepEqual(q.chips('State').map(label), ['All', 'Running', 'Waiting'], 'the Queue shows the states a live job can have');
+  // a live job that waits has no machine yet: it is placed later
+  const byMachine = await boot({ hash: '#sel=jobs&g=machine' });
+  assert.ok(byMachine.pane().querySelectorAll('.jgn').map((n) => n.textContent).includes('no machine yet'));
 });
 
 test('"dispatcher gone": its own greyed section in the Queue; no filter, group or count takes it for a running or waiting job', async () => {
@@ -608,6 +616,9 @@ test('"dispatcher gone": its own greyed section in the Queue; no filter, group o
   const state = raw(now, { entries });
   const p = await boot({ hash: '#sel=jobs', state });
   assert.deepEqual(p.tabs()[0], 'Queue 1', 'one live job is left');
+  // the pill and the line under the title count the same: a job whose dispatcher is gone is not live
+  assert.equal(p.pane().querySelector('.d-head .pill').textContent, '100 finished + 1 live · 2 dispatcher gone');
+  assert.match(p.pane().querySelector('.crumbs').textContent, /^last 100 finished \+ 1 live · .* · 2 dispatcher gone$/);
   assert.equal(p.rows(p.lists()[0]).length, 1);
   const section = p.pane().querySelector('.dsec[data-gone]');
   assert.equal(section.hidden, false);
@@ -652,13 +663,16 @@ test('28: Save view keeps the tab, filters, sort and group in this browser (mm.j
   const d = await boot({ hash: '#sel=jobs&m=builder', storage });
   assert.equal(d.select('Sort').value, 'default');
   assert.deepEqual(pressed(d.chips('State')), ['All']);
-  // Reset: the saved view is gone, the pane is at its defaults
-  b.pane().querySelector('.jreset').click();
+  // Reset: the saved view is gone, the pane is at its defaults (a fresh instance: the ones above were replaced by the later boots)
+  const r = await boot({ hash: '#sel=jobs', storage });
+  assert.equal(r.select('Sort').value, 'duration', 'it opens with the saved view');
+  r.pane().querySelector('.jreset').click();
   assert.equal(storage.has('mm.jobs.view'), false);
-  assert.equal(b.hash(), '#sel=jobs');
-  assert.equal(b.select('Sort').value, 'default');
-  assert.deepEqual(pressed(b.chips('State')), ['All']);
-  assert.equal(b.pane().querySelector('.jtab[aria-selected="true"]').textContent, 'Queue 3');
+  assert.equal(r.hash(), '#sel=jobs');
+  assert.equal(r.select('Sort').value, 'default');
+  assert.deepEqual(pressed(r.chips('State')), ['All']);
+  assert.equal(r.pane().querySelector('.jtab[aria-selected="true"]').textContent, 'Queue 3');
+  assert.equal(r.pane().querySelector('.jsave').attrs.disabled, '', 'nothing is set: nothing to save');
   const e = await boot({ hash: '#sel=jobs', storage });
   assert.equal(e.select('Sort').value, 'default', 'after the reload: nothing saved');
   // a saved value that is no setting (a hand-edited store) is dropped
@@ -700,7 +714,8 @@ test('a branch pane says "Gates today: N" (more than 3 is a repeat); other days 
   const template = served(now).find((e) => e.kind === 'group');
   const gate = (id, worktree, requested) => ({ ...template, id, key: K(id), projectId: 'app', worktree, times: { ...template.times, requested }, updated: requested });
   const leaf = (id, worktree) => ({ ...served(now).find((e) => e.state === 'done' && e.kind !== 'group'), id, key: K(id), projectId: 'app', worktree });
-  const entries = [...served(now), leaf('l1', 'docs'), leaf('l2', 'core'), ...['g1', 'g2', 'g3'].map((id) => gate(id, 'docs', now - 60_000)), gate('old', 'docs', now - 3 * 86_400_000), gate('other', 'core', now - 60_000)];
+  const today = Math.max(new Date(now).setHours(0, 0, 0, 0), now - 60_000); // a minute ago, but never before this midnight: the first minute of the day is still today
+  const entries = [...served(now), leaf('l1', 'docs'), leaf('l2', 'core'), ...['g1', 'g2', 'g3'].map((id) => gate(id, 'docs', today)), gate('old', 'docs', now - 3 * 86_400_000), gate('other', 'core', today)];
   const state = raw(now, { entries });
   state.projects = [{ id: 'app', name: 'App', patterns: [], worktrees: [] }];
   const pane = async (sel, entriesOf = entries) => (await boot({ hash: `#sel=${encodeURIComponent(sel)}`, state: { ...state, journal: { ...state.journal, entries: entriesOf } } })).els.detail.querySelector('.jgates');
@@ -709,4 +724,187 @@ test('a branch pane says "Gates today: N" (more than 3 is a repeat); other days 
   assert.equal(docs.textContent, 'Gates today: 3');
   assert.equal((await pane('project:app/docs', [...entries, gate('g4', 'docs', now - 1000)])).textContent, 'Gates today: 4 (more than 3: a repeat)');
   assert.equal((await pane('project:app/core')).textContent, 'Gates today: 1');
+});
+// --- the audit of UX brief 3: keyboard tabs, link targets, state per tab, branch length, ...
+
+const shapeOf = (el) => JSON.stringify([el.attrs, el.hidden, el.children.length ? el.children.map(shapeOf) : el.textContent]); // what is on screen of a subtree
+
+test('H1: the tabs answer ← → (wrapping), Home and End, move the focus with the choice, and name their panels', async () => {
+  const p = await boot({ hash: '#sel=jobs' });
+  const key = (tab, k, extra = {}) => p.tab(tab).dispatch('keydown', { key: k, ...extra });
+  const focused = () => dom.document.activeElement;
+  assert.deepEqual(p.pane().querySelectorAll('.jtab').map((b) => b.attrs.tabindex), ['0', '-1', '-1', '-1'], 'one tab stop: the selected tab');
+  const e = key('Queue', 'ArrowRight');
+  assert.equal(e.defaultPrevented, true);
+  assert.equal(p.hash(), '#sel=jobs&t=history');
+  assert.equal(focused(), p.tab('History'), 'the focus is on the tab that was chosen');
+  assert.equal(p.tab('History').attrs.tabindex, '0');
+  assert.equal(p.tab('Queue').attrs.tabindex, '-1');
+  key('History', 'ArrowRight');
+  assert.equal(p.hash(), '#sel=jobs&t=split');
+  key('Split', 'End');
+  assert.equal(p.hash(), '#sel=jobs&t=steering');
+  assert.equal(focused(), p.tab('Steering'));
+  key('Steering', 'ArrowRight');
+  assert.equal(p.hash(), '#sel=jobs&t=queue', 'after the last, the first');
+  assert.equal(focused(), p.tab('Queue'));
+  key('Queue', 'ArrowLeft');
+  assert.equal(p.hash(), '#sel=jobs&t=steering', 'before the first, the last');
+  assert.equal(focused(), p.tab('Steering'));
+  key('Steering', 'Home');
+  assert.equal(p.hash(), '#sel=jobs&t=queue');
+  // a key that is no tab key, or a chord, leaves the tab as it is
+  const before = p.hash();
+  assert.equal(key('Queue', 'a').defaultPrevented, false);
+  assert.equal(key('Queue', 'ArrowRight', { ctrlKey: true }).defaultPrevented, false);
+  assert.equal(key('Queue', 'ArrowRight', { altKey: true }).defaultPrevented, false);
+  assert.equal(p.hash(), before);
+  // the tab names its panel, and the panel its tab
+  for (const tab of p.pane().querySelectorAll('.jtab')) {
+    const panel = p.pane().querySelectorAll('.jpanel').find((x) => x.attrs.id === tab.attrs['aria-controls']);
+    assert.ok(panel, `${tab.attrs.id} controls a panel`);
+    assert.equal(panel.attrs['aria-labelledby'], tab.attrs.id);
+    assert.equal(panel.attrs.role, 'tabpanel');
+  }
+});
+
+test('H2: a link into Jobs lands on the tab it is about (Overview: Split, a machine\'s jobs: History); the palette\'s "Show Jobs" opens the Split', async () => {
+  const o = await boot({ hash: '#sel=overview' });
+  o.els.detail.querySelector('.jline .link').click();
+  assert.equal(o.hash(), '#sel=jobs&t=split');
+  const m = await boot({ hash: '#sel=machine%3Abuilder' });
+  m.els.detail.querySelector('.jline .link').click();
+  assert.equal(m.hash(), '#sel=jobs&m=builder&t=history');
+  // the list row is the pane's own door: the saved view or the Queue
+  const row = await boot({ hash: '' });
+  row.row('jobs').click();
+  assert.equal(row.hash(), '#sel=jobs');
+});
+
+test('M2: the pill and the line under the title leave a job whose dispatcher is gone out of "live", and say how many there are', async () => {
+  const now = Date.now();
+  const entries = served(now);
+  const lost = entries.filter((e) => e.state === 'running' || e.state === 'waiting').slice(0, 1);
+  for (const e of lost) Object.assign(e, { dispatcherGone: true, ownerAlive: false, originAlive: false });
+  const p = await boot({ hash: '#sel=jobs', state: raw(now, { entries }) });
+  assert.equal(p.pane().querySelector('.d-head .pill').textContent, '100 finished + 2 live · 1 dispatcher gone');
+  assert.equal(p.row('jobs').querySelector('.s').textContent.startsWith('last 100 finished + 2 live · '), true);
+  const clean = await boot({ hash: '#sel=jobs' });
+  assert.equal(clean.pane().querySelector('.d-head .pill').textContent, '100 finished + 3 live', 'none gone: no words about it');
+});
+
+test('M3: a state of the other tab is none: the Queue and the History each show only their own states, and never come up empty from the other\'s', async () => {
+  const p = await boot({ hash: '#sel=jobs&st=waiting&t=history' });
+  assert.equal(p.rows(p.lists()[0]).length, 100, 'the History ignores "waiting"');
+  assert.deepEqual(pressed(p.chips('State')), ['All']);
+  assert.deepEqual(p.tabs().slice(0, 2), ['Queue 1', 'History 100'], 'the Queue counts the waiting one: the state is its own');
+  assert.equal(p.hash(), '#sel=jobs&st=waiting&t=history', 'the choice stays in the address');
+  p.tab('Queue').click();
+  assert.deepEqual(pressed(p.chips('State')), ['Waiting'], 'back in the Queue, it applies again');
+  assert.equal(p.rows(p.lists()[0]).length, 1);
+  const q = await boot({ hash: '#sel=jobs&st=done' });
+  assert.equal(q.rows(q.lists()[0]).length, 3, 'the Queue ignores "done"');
+  assert.deepEqual(pressed(q.chips('State')), ['All']);
+  assert.equal(q.pane().querySelector('.jpanel[aria-label="Queue"] .jempty-box').hidden, true);
+  const f = await boot({ hash: '#sel=jobs&st=failed&t=history' });
+  assert.equal(f.rows(f.lists()[0]).length, 0, 'the History: the fixture\'s failures are all fixed since');
+  assert.equal(f.pane().querySelector('.jpanel[aria-label="History"] .jempty').textContent, 'No job matches state failed.');
+  const r = await boot({ hash: '#sel=jobs&st=running&t=history' });
+  assert.equal(r.rows(r.lists()[0]).length, 100);
+  assert.equal(r.pane().querySelector('.jpanel[aria-label="History"] .jempty-box').hidden, true);
+});
+
+test('L1: the Queue\'s empty text names what the Queue filters on, not an outcome it ignores', async () => {
+  const p = await boot({ hash: '#sel=jobs&o=failed&m=nomachine' });
+  assert.equal(p.pane().querySelector('.jpanel[aria-label="Queue"] .jempty').textContent, 'No live job matches machine nomachine.');
+  const h = await boot({ hash: '#sel=jobs&t=history&o=failed&m=nomachine' });
+  assert.equal(h.pane().querySelector('.jpanel[aria-label="History"] .jempty').textContent, 'No job matches machine nomachine, outcome failed.');
+});
+
+test('M1: a branch of 161 characters (80 + "/" + 80) is a filter: the address and the saved view keep it', async () => {
+  const now = Date.now();
+  const P = 'p'.repeat(80);
+  const W = 'w'.repeat(80);
+  const state = raw(now, { entries: served(now, (e) => ({ ...e, project: P, worktree: W })) });
+  const storage = new Map();
+  const p = await boot({ hash: '#sel=jobs&t=history', state, storage });
+  p.select('Branch').value = `${P}/${W}`;
+  p.select('Branch').dispatch('change');
+  assert.match(p.hash(), /&b=p{80}%2Fw{80}$/);
+  p.pane().querySelector('.jsave').click();
+  assert.equal(JSON.parse(storage.get('mm.jobs.view')).b, `${P}/${W}`);
+  const q = await boot({ hash: p.hash(), state, storage });
+  assert.equal(q.select('Branch').value, `${P}/${W}`);
+  assert.equal(q.rows(q.lists()[0]).length, 100);
+  const s = await boot({ hash: '#sel=jobs', state, storage });
+  assert.equal(s.select('Branch').value, `${P}/${W}`, 'the saved view opens with it');
+});
+
+test('L4: "Gates today" counts the gates of this project only when two projects have a branch of the same name', async () => {
+  const now = Date.now();
+  const template = served(now).find((e) => e.kind === 'group');
+  const today = Math.max(new Date(now).setHours(0, 0, 0, 0), now - 60_000);
+  const gate = (id, projectId, worktree) => ({ ...template, id, key: K(id), projectId, worktree, times: { ...template.times, requested: today }, updated: today });
+  const leaf = (id, projectId) => ({ ...served(now).find((e) => e.state === 'done' && e.kind !== 'group'), id, key: K(id), projectId, worktree: 'docs' }); // a job is what makes the branch exist in the list
+  const entries = [...served(now), leaf('la', 'app'), leaf('lw', 'web'), gate('a1', 'app', 'docs'), gate('a2', 'app', 'docs'), gate('w1', 'web', 'docs')];
+  const state = raw(now, { entries });
+  state.projects = [{ id: 'app', name: 'App', patterns: [], worktrees: [] }, { id: 'web', name: 'Web', patterns: [], worktrees: [] }];
+  // the history.csv of the machine says 9 gates on "docs" today: whose? its rows are by worktree alone
+  state.machines[0].history = { days: [{ day: dayOf(now), jobs: 9, busySec: 0, failed: 0, abandoned: 0, byClass: {}, byMachine: {}, gates: { docs: 9 } }], rows: 9, bad: 0, missing: false };
+  const gates = async (sel, s = state) => (await boot({ hash: `#sel=${encodeURIComponent(sel)}`, state: s })).els.detail.querySelector('.jgates').textContent;
+  assert.equal(await gates('project:app/docs'), 'Gates today: 2', 'the journal\'s own gates of the project');
+  assert.equal(await gates('project:web/docs'), 'Gates today: 1');
+  // with one project the history's rows are that project's
+  const one = { ...state, projects: [state.projects[0]], journal: { ...state.journal, entries: entries.filter((e) => e.projectId !== 'web') } };
+  assert.equal(await gates('project:app/docs', one), 'Gates today: 9 (more than 3: a repeat)');
+});
+
+test('N3: a tick on the Queue leaves the Steering panel as it was', async () => {
+  const p = await boot({ hash: '#sel=jobs&t=steering' });
+  const steering = p.pane().querySelector('.jsteer');
+  p.tab('Queue').click();
+  const before = shapeOf(steering);
+  const realNow = Date.now;
+  Date.now = () => realNow() + 4000; // the clock moves on: what is waiting has waited longer
+  restore.push(() => { Date.now = realNow; });
+  p.tick();
+  assert.equal(shapeOf(steering), before, 'not redrawn while it is not the tab in view');
+});
+
+test('N4: Save view is off while nothing is set (the default sort and "no group" are nothing), and says "View saved" when the view is the saved one', async () => {
+  const storage = new Map();
+  const none = await boot({ hash: '#sel=jobs', storage });
+  assert.equal(none.pane().querySelector('.jsave').attrs.disabled, '');
+  assert.equal(none.pane().querySelector('.jsave').textContent, 'Save view');
+  const said = await boot({ hash: '#sel=jobs&s=default&g=none', storage });
+  assert.equal(said.pane().querySelector('.jsave').attrs.disabled, '', 'the defaults said out loud are nothing');
+  said.pane().querySelector('.jsave').click();
+  assert.equal(storage.has('mm.jobs.view'), false, 'nothing was saved');
+  const set = await boot({ hash: '#sel=jobs&m=mini&s=default', storage });
+  assert.equal(set.pane().querySelector('.jsave').attrs.disabled, undefined);
+  set.pane().querySelector('.jsave').click();
+  assert.deepEqual(JSON.parse(storage.get('mm.jobs.view')), { m: 'mini' }, 'the default sort is not written');
+  assert.equal(set.pane().querySelector('.jsave').textContent, 'View saved');
+  const again = await boot({ hash: '#sel=jobs&m=mini&g=none', storage });
+  assert.equal(again.pane().querySelector('.jsave').textContent, 'View saved', '"none" is as if it were not there');
+});
+
+test('N5: a poll that adds a branch adds its option: the open select keeps its elements and its choice', async () => {
+  const now = Date.now();
+  const state = raw(now);
+  const p = await boot({ hash: '#sel=jobs&t=history', state });
+  const select = p.select('Branch');
+  select.value = 'app/app-wt-b';
+  select.dispatch('change');
+  const options = [...select.children];
+  assert.deepEqual(options.map((o) => o.textContent), ['All branches', 'app/app-wt-a', 'app/app-wt-b']);
+  const done = state.journal.entries.find((e) => e.state === 'done' && e.kind !== 'group');
+  const extra = { ...done, id: 'new-branch', key: K('new-branch'), project: 'app', worktree: 'app-wt-0', updated: now, times: { ...done.times, ended: now } }; // the newest finished: inside the window
+  state.journal = { ...state.journal, entries: [...state.journal.entries, extra] };
+  await p.poll();
+  assert.equal(p.select('Branch'), select, 'the same element');
+  assert.deepEqual(select.children.map((o) => o.textContent), ['All branches', 'app/app-wt-0', 'app/app-wt-a', 'app/app-wt-b'], 'the new one is in its place');
+  assert.deepEqual(options.map((o) => select.children.includes(o)), [true, true, true], 'the old options are the same elements');
+  assert.equal(select.value, 'app/app-wt-b', 'the choice is kept');
+  assert.equal(p.hash().includes('b=app%2Fapp-wt-b'), true);
 });

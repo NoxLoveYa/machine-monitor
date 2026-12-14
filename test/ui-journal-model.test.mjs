@@ -210,6 +210,33 @@ test('the address: the Jobs pane\'s state, branch, wave, tab, sort and group tra
   assert.equal(hashWith('#sel=jobs&s=a', { s: 'wait' }), '#sel=jobs&s=wait', '`s` is the sort, not part of `sel`');
 });
 
+test('the address and the saved view carry a branch of the longest text branchOf makes: 80 + "/" + 80 characters', () => {
+  const branch = `${'p'.repeat(80)}/${'w'.repeat(80)}`;
+  assert.equal(branch.length, 161);
+  assert.equal(readJobsFilter(hashWith('#sel=jobs', { b: branch })).b, branch);
+  assert.equal(readSavedView(savedViewText({ ...NO_JOBS, b: branch })).b, branch);
+  assert.equal(readJobsFilter(hashWith('#sel=jobs', { b: `${branch}x` })).b, '', 'one more is too long');
+});
+
+test('the saved view leaves out the default sort and "no group": a view of them alone is nothing set', () => {
+  assert.equal(savedViewText({ ...NO_JOBS, s: 'default', g: 'none' }), '{}');
+  assert.equal(savedViewText({ ...NO_JOBS, s: 'default', m: 'mini' }), savedViewText({ ...NO_JOBS, m: 'mini' }));
+  assert.equal(savedViewText({ ...NO_JOBS, s: 'wait' }), '{"s":"wait"}');
+});
+
+test('splitSentence: a live entry whose dispatcher is gone is no live job; it is said apart', () => {
+  const names = (k) => ({ builder: 'Builder', mini: 'Mini', main: 'Main' })[k];
+  const entries = fixtureState().journal.entries;
+  const live = entries.filter((e) => e.state === 'running' || e.state === 'waiting');
+  assert.equal(live.length, 3);
+  const gone = entries.map((e) => (e === live[0] || e === live[1] ? { ...e, dispatcherGone: true, ownerAlive: false } : e));
+  const sentence = splitSentence(splitStats(gone), names);
+  assert.match(sentence, /^last 100 finished \+ 1 live · /);
+  assert.match(sentence, / · 2 dispatcher gone$/);
+  assert.equal(splitStats(gone).gone, 2);
+  assert.equal(splitStats(gone).window.live, 3, 'the window itself still holds them: the counts add up as before');
+});
+
 test('the saved view: the settings as JSON; what is read back is only what the address would take', () => {
   const view = { ...NO_JOBS, t: 'history', st: 'failed', m: 'mini', s: 'duration', g: 'class' };
   assert.deepEqual(JSON.parse(savedViewText(view)), { m: 'mini', st: 'failed', t: 'history', s: 'duration', g: 'class' }, 'only the settings that are set');
@@ -321,7 +348,7 @@ test('one row per job: a process row linked to an entry and the dispatcher folde
   assert.match(project.sub, /testing on Builder/);
   assert.doesNotMatch(project.sub, /Main/, 'the dispatcher is no part of the sentence');
   const split = list.sections.find((s) => s.id === 'fleet').rows.find((r) => r.sel === 'jobs');
-  assert.equal(split.title, 'Job split');
+  assert.equal(split.title, 'Jobs');
   assert.deepEqual(resolveSelection(state, 'run:main/job-journal/e1', NOW).entry.id, 'e1');
   assert.equal(resolveSelection(state, 'run:main/job-journal/nope', NOW), null);
   assert.deepEqual(resolveSelection(state, 'jobs', NOW), { type: 'jobs' });

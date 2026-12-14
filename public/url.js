@@ -12,7 +12,7 @@ const partsOf = (current) => String(current).replace(/^#/, '').split('&').filter
 // with an empty value removes it.
 const SETTINGS = ['view', 'f', 'm', 'sel'];
 // The Jobs pane's settings ride in the address too: m is its machine (the same setting as the old #m= link), c class, p project,
-// o outcome, q text, st state,  branch (project/worktree), w wave, 	 tab, s sort and g group. readHash does not return
+// o outcome, q text, st state, b branch (project/worktree), w wave, t tab, s sort and g group. readHash does not return
 // them; readJobsFilter does.
 const FILTER_SETTINGS = ['c', 'p', 'o', 'q', 'st', 'b', 'w', 't', 's', 'g'];
 export function hashWith(current = '', settings = {}) {
@@ -45,6 +45,8 @@ const MACHINE_ID = /^[a-z0-9][a-z0-9_-]{0,31}$/; // the rule of config.mjs for a
 const SELECTION = /^(?:(?:job|run|machine|project|label|notice|alert):[^\u0000-\u001f\u007f]{1,200}|unassigned|overview|jobs|alerts)$/;
 const FREE_TEXT = /^[^\u0000-\u001f\u007f]{1,80}$/;
 const FREE_TEXT_SHORT = /^[^\u0000-\u001f\u007f]{1,40}$/;
+// A branch is "project/worktree" (journal-model.js branchOf): a project text of 80 characters, a slash and a worktree of 80.
+const BRANCH = /^[^\u0000-\u001f\u007f]{1,161}$/;
 // The Jobs pane's machine filter is a scheduler-side key as well as a machine id (a scheduler name the collector's `machines` option
 // does not map shows up as it is), so it takes any short text; readHash's `m` stays a machine id.
 export const JOBS_ALLOWED = {
@@ -54,7 +56,7 @@ export const JOBS_ALLOWED = {
   o: (v) => OUTCOME_FILTERS.includes(v),
   q: (v) => FREE_TEXT.test(v),
   st: (v) => STATE_FILTERS.includes(v),
-  b: (v) => FREE_TEXT.test(v),
+  b: (v) => BRANCH.test(v),
   w: (v) => FREE_TEXT_SHORT.test(v), // a wave is at most 40 characters (docs/job-journal.md)
   t: (v) => JOBS_TABS.includes(v),
   s: (v) => SORTS.includes(v),
@@ -106,8 +108,10 @@ export function readJobsFilter(hash) {
 export const hasJobsSettings = (s) => Object.keys(NO_JOBS).some((k) => Boolean(s[k]));
 
 // The saved view (localStorage `mm.jobs.view`, see "Save view"): the Jobs settings as JSON text. Read back the same way as an address:
-// a value that is not valid is dropped, and text that is no JSON object, or holds no valid setting, is no saved view (null).
-export const savedViewText = (s) => JSON.stringify(Object.fromEntries(Object.keys(NO_JOBS).filter((k) => s[k]).map((k) => [k, s[k]])));
+// a value that is not valid is dropped, and text that is no JSON object, or holds no valid setting, is no saved view (null). The
+// default sort and "no group" say "as it is": they are left out, so a view of them alone is '{}' (nothing set).
+const AS_IT_IS = { s: 'default', g: 'none' };
+export const savedViewText = (s) => JSON.stringify(Object.fromEntries(Object.keys(NO_JOBS).filter((k) => s[k] && s[k] !== AS_IT_IS[k]).map((k) => [k, s[k]])));
 export function readSavedView(text) {
   let parsed;
   try {
