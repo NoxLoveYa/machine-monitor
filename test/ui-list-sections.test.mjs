@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { buildList } from '../public/list-model.js';
 import { fleetOf, groupJobs, normalizeState } from '../public/model.js';
-import { bellOf } from '../public/notify-model.js';
+import { bellOf, deriveAlerts } from '../public/notify-model.js';
 import { createAlertSession } from '../public/notify-session.js';
 import { createNotifyStore } from '../public/notify-store.js';
 
@@ -80,17 +80,53 @@ test('a live entry whose dispatcher is gone is in neither Running nor Waiting no
 
 test('the project row of entries whose dispatcher is gone says "dispatcher gone", not "not answering" or "not seen"; its pane counts them apart', () => {
   const state = stateOf(goneFixture().filter((e) => e.dispatcherGone));
-  const branches = (st) => new Set(groupJobs(st).map((g) => (g.type === 'project' ? `${g.projectId}/${g.worktree}` : `${g.name}/`))); // Branches lists a branch with an open alert
-  const row = buildList(state, NOW, { alertBranches: branches(state) }).sections.find((s) => s.id === 'projects').rows[0];
+  // Branches lists a branch with an open alert: the alerts are the real ones (dispatcher-gone, after a second look), not derived from the groups
+  const openItems = (st) => {
+    const session = createAlertSession(createNotifyStore({ storage: { getItem: () => null, setItem() {} }, now: () => NOW }));
+    session.refresh(st, NOW);
+    return new Set(session.refresh(st, NOW + 3000).alerts.flatMap((a) => a.items));
+  };
+  const row = buildList(state, NOW, { alertItems: openItems(state) }).sections.find((s) => s.id === 'projects').rows[0];
   assert.equal(row.sub, 'dispatcher gone');
   assert.equal(row.accText, '8 gone');
   const group = groupJobs(state)[0];
   assert.deepEqual([group.counts.gone, group.counts.stale, group.counts.running, group.counts.queued], [8, 0, 0, 0]);
   // a machine that does not answer keeps its own words, next to the gone ones
   const mixed = stateOf([...goneFixture().filter((e) => e.dispatcherGone), entry('far', { ranOn: 'mini', attempts: [{ n: 1, machine: 'mini', started: NOW - 5 * MIN, outcome: 'running', link: [] }] })], MACHINES().map((m) => (m.id === 'mini' ? { ...m, status: 'offline', updatedAt: NOW - 5 * MIN } : m)));
-  const both = buildList(mixed, NOW, { alertBranches: branches(mixed) }).sections.find((s) => s.id === 'projects').rows[0];
+  const both = buildList(mixed, NOW, { alertItems: openItems(mixed) }).sections.find((s) => s.id === 'projects').rows[0];
   assert.equal(both.sub, 'not answering: Mini · dispatcher gone');
   assert.equal(both.accText, '1 not seen');
+});
+
+// Branches lists a branch whose row an open alert names, whatever text the producer put in `project` and `worktree` (the alert's group is
+// that text; the list's group is the configured project id): derived with deriveAlerts, not from the groups.
+const failedEntry = (id, over = {}) => entry(id, { state: 'failed', outcome: 'failed', exit: 101, times: { requested: NOW - 6 * MIN, started: NOW - 6 * MIN, ended: NOW - 5 * MIN }, attempts: [{ n: 1, machine: 'builder', started: NOW - 6 * MIN, ended: NOW - 5 * MIN, outcome: 'failed', link: [] }], updated: NOW - 5 * MIN, ...over });
+const branchRows = (state) => {
+  const alerts = deriveAlerts(state, NOW);
+  const alertItems = new Set(alerts.flatMap((a) => a.items));
+  return { alerts, rows: buildList(state, NOW, { alertItems }).sections.find((s) => s.id === 'projects')?.rows ?? [], none: buildList(state, NOW).sections.find((s) => s.id === 'projects')?.rows ?? [] };
+};
+const withProjects = (entries, projects, machines = MACHINES()) => normalizeState({ generatedAt: NOW, config: { version: 2 }, projects, machines, journal: { entries, sources: sourcesOf(entries) } });
+
+test('an open failure lists its branch though nothing runs in it: a label group, a configured project whose entry text is not its id, and a failed process row', () => {
+  // a label group (no configured project)
+  const label = branchRows(stateOf([failedEntry('bad')]));
+  assert.ok(label.alerts.some((a) => a.kind === 'job-failed'), 'a failure alert is open');
+  assert.deepEqual(label.none, [], 'without the alert the idle branch is not listed');
+  assert.equal(label.rows.length, 1);
+  // a configured project: the producer wrote "Gadgets", the config says "rc"
+  const configured = branchRows(withProjects([failedEntry('bad2', { projectId: 'rc', project: 'Gadgets' })], [{ id: 'rc', name: 'Gadgets', machines: ['builder'] }]));
+  assert.ok(configured.alerts.some((a) => a.kind === 'job-failed'));
+  assert.equal(configured.rows.length, 1);
+  assert.equal(configured.rows[0].sel, 'project:rc/docs');
+  // a failed process row: its alert's group is "<projectId>/<worktree>", its item `job:<machine>/<id>`
+  const machines = MACHINES().map((m) => (m.id === 'builder' ? { ...m, jobs: [{ id: 'pf', kind: 'test', label: 'cargo test', state: 'failed', projectId: 'rc', worktree: 'docs', finishedAgoSec: 60 }] } : m));
+  const row = branchRows(withProjects([], [{ id: 'rc', name: 'Gadgets', machines: ['builder'] }], machines));
+  assert.ok(row.alerts.some((a) => a.kind === 'job-failed' && a.items.includes('job:builder/pf')));
+  assert.deepEqual(row.rows.map((r) => r.sel), ['project:rc/docs']);
+  // a failure in one branch lists that branch and no other
+  const two = branchRows(stateOf([failedEntry('bad'), entry('ok1', { state: 'done', outcome: 'ok', exit: 0, project: 'other', times: { requested: NOW - 6 * MIN, started: NOW - 6 * MIN, ended: NOW - 5 * MIN }, attempts: [{ n: 1, machine: 'builder', started: NOW - 6 * MIN, ended: NOW - 5 * MIN, outcome: 'ok', link: [] }] })]));
+  assert.deepEqual(two.rows.map((r) => r.sel), ['label:app']);
 });
 
 test('a gone entry leaves its section when the producer\'s sweep marks it stopped, and is in Recently finished as stopped', () => {

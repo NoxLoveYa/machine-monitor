@@ -53,11 +53,10 @@ test('a machine with warned jobs (not fallbacks) is one alert that opens the fir
   ]);
   assert.equal(list.sections.find((x) => x.id === 'attention'), undefined, 'no list section: the alerts are behind the bell');
   assert.equal(resolveSelection(s, 'notice:policy'), null, 'the old pane is gone');
-  assert.equal(list.counts.policy, 2);
   // no warning: nothing about it
-  const calm = buildList(state([machine('main', [job('plain'), job('fell-back', FALLBACK)])]), T);
-  assert.equal(calm.counts.policy, 0);
-  assert.equal(calm.sections.find((x) => x.id === 'attention'), undefined);
+  const calmState = state([machine('main', [job('plain'), job('fell-back', FALLBACK)])]);
+  assert.deepEqual(deriveAlerts(calmState, T), []);
+  assert.equal(buildList(calmState, T).sections.find((x) => x.id === 'attention'), undefined);
 });
 
 test('many warnings are one alert: an offline machine and the config error (critical) come first', () => {
@@ -82,8 +81,7 @@ test('a warned job turns the page mood to warn; a fallback does not', () => {
 
 test('a warning of a machine that does not answer is not shown: its jobs are stale', () => {
   const s = state([machine('main', [job('warned', WARN)], { status: 'offline' })]);
-  const list = buildList(s, T);
-  assert.equal(list.counts.policy, 0);
+  assert.deepEqual(deriveAlerts(s, T).filter((a) => a.kind === 'policy'), [], 'no policy alert either');
   assert.doesNotMatch(machineJobRows(s, s.machines[0], T)[0].sub, /another machine/);
 });
 

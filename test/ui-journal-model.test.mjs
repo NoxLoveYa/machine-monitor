@@ -253,7 +253,7 @@ test('Recently finished holds the journal jobs, failures too; a finished process
   assert.equal(rows[0].accText, 'failed · exit 101');
   assert.equal(rows[0].accTone, 'red');
   assert.equal(list.sections.some((s) => s.id === 'attention'), false, 'what needs a look is an alert: see ui-notify-model.test.mjs');
-  assert.equal(list.counts.failed, 1);
+  assert.deepEqual(deriveAlerts(state, NOW).map((a) => a.items), [['run:main/job-journal/bad1']], 'the one failure is one alert');
 });
 
 test('22: no job is in two sections of the list; a failed job is in Recently finished and in its alert (an alert is no section)', () => {

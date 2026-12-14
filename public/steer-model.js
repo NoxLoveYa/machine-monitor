@@ -86,7 +86,19 @@ export function waitLine(f) {
 
 const answers = (m) => !m.paused && (m.status === 'online' || m.status === 'degraded');
 
-// For each machine that answers: is it idle (no job running, or at most half of its threads in use, and its CPU not busy now), how long
+// The number of jobs a machine takes at once, from the newest placement that names it (`placement.room.cap`); null when no entry says.
+export function slotCap(entries, id) {
+  let best = null;
+  for (const e of entries) {
+    const cap = e.placement?.room?.cap;
+    if (machineOf(e) !== id || !Number.isFinite(cap) || cap <= 0) continue;
+    const at = e.times?.started ?? e.times?.requested ?? 0;
+    if (!best || at >= best.at) best = { at, cap };
+  }
+  return best ? best.cap : null;
+}
+
+// For each machine that answers: is it idle (no job running, or at most half of its threads in use and a free job slot, and its CPU not busy now), how long
 // has it been idle with a job waiting that it could have taken, how many wait now and what the scheduler says about it, and the time the
 // window lost that way. A job "could be taken" by a machine that has run its class in the window, is its class's preferred one, or is named
 // in its wait. The machine that dispatched the entry (`originMachine`, the "desktop") does not become one of those by running a class once
@@ -152,7 +164,9 @@ export function idleCapacity(entries, machines, now, keep = KEEP) {
       if (w.to <= now) events.push([w.to, 0, 0, 0, -1]);
     }
     events.sort((a, b) => a[0] - b[0]);
-    const idleAt = (u) => u.jobs === 0 || (cap !== undefined && u.unknown === 0 && u.threads <= cap / 2);
+    // a machine at its job-slot cap takes no job, whatever its threads say: it is full, not idle
+    const slots = slotCap(entries, key);
+    const idleAt = (u) => u.jobs === 0 || ((slots === null || u.jobs < slots) && cap !== undefined && u.unknown === 0 && u.threads <= cap / 2);
     const u = { jobs: 0, threads: 0, unknown: 0, waiters: 0 };
     const segments = []; // [length, idle with a waiter] of every stretch between two change points, oldest first
     let at = events.length ? events[0][0] : now;

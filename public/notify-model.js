@@ -58,6 +58,14 @@ const byUrgency = (a, b) => sevRank(a.sev) - sevRank(b.sev) || b.lastAt - a.last
 
 const groupOf = (e) => ({ group: branchOf(e) === '/' ? EMPTY_GROUP : branchOf(e), groupTitle: e.worktree || e.project || EMPTY_GROUP });
 
+// A machine is "down" (the machine-down alert, the Overview's "not answering") when it is offline, not paused, and has not answered for
+// MACHINE_DOWN_MS or two of its polls. One missed poll, or a machine still connecting, is not down.
+export function machineDown(m, now) {
+  if (m.paused || m.status !== 'offline') return false;
+  const downFor = Number.isFinite(m.updatedAt) ? now - m.updatedAt : Infinity;
+  return downFor >= Math.max(MACHINE_DOWN_MS, 2 * (Number.isFinite(m.intervalMs) ? m.intervalMs : 0));
+}
+
 // -> { open: [alert], expired: [alert], fixed: Map(key -> { sel, at }), watch, down }. `seen`: { [key]: { firstAt } } of the alerts open
 // now in the page's memory, for the conditions the data does not date (a config warning, a policy flag). `watch`: { [key]: ms } what the
 // last look at the data noticed and the data does not date either: when a flag was first seen (a journal that cannot be read, a dispatcher
@@ -80,9 +88,7 @@ export function deriveAll(state, now, seen = {}, watch = {}) {
 
   // --- machines, config, journal sources
   for (const m of state.machines) {
-    if (m.paused || m.status !== 'offline') continue;
-    const downFor = Number.isFinite(m.updatedAt) ? now - m.updatedAt : Infinity;
-    if (downFor < Math.max(MACHINE_DOWN_MS, 2 * (Number.isFinite(m.intervalMs) ? m.intervalMs : 0))) continue;
+    if (!machineDown(m, now)) continue;
     const at = Number.isFinite(m.updatedAt) ? m.updatedAt : undated(`machine:${m.id}`);
     add({ key: `machine:${m.id}`, sev: 'critical', kind: 'machine-down', title: `${m.name || m.id} is not answering`, sub: m.error || (Number.isFinite(m.updatedAt) ? `last seen ${clockShort(m.updatedAt)}` : 'never answered'), target: `machine:${m.id}`, items: [`machine:${m.id}`], firstAt: at, lastAt: at });
   }

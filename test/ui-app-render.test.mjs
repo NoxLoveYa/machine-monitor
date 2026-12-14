@@ -16,17 +16,36 @@ afterEach(() => {
 
 const GB = 1024 ** 3;
 const job = (id, state, extra = {}) => ({ id, kind: 'build', label: `job ${id}`, state, projectId: 'app', worktree: 'main', elapsedSec: 5, ...(state === 'done' || state === 'failed' ? { finishedAgoSec: 30, durationSec: 20 } : {}), ...extra });
-const raw = (jobs, n = 0, machines = {}) => {
+// The state as /api/state serves it (src/poller.mjs snapshot(): every machine has `persistent`, true or false). `journal`: entries (jobEntry).
+const raw = (jobs, n = 0, machines = {}, journal = null) => {
   const now = Date.now();
   return {
     generatedAt: now,
     config: { version: 2, generation: 1 },
     projects: [{ id: 'app', name: 'App', machines: ['a'] }],
     machines: [
-      { id: 'a', name: 'Alpha', os: 'linux', transport: 'local', status: 'online', updatedAt: now - 1000 + n, intervalMs: 3000, health: { cpu: { pct: 10, cores: 4 }, mem: { used: GB, total: 4 * GB } }, jobs, ...machines.a },
-      { id: 'b', name: 'Beta', os: 'macos', transport: 'ssh', status: 'online', updatedAt: now - 1000 + n, intervalMs: 3000, health: { cpu: { pct: 20, cores: 8 } }, jobs: [], ...machines.b },
+      { id: 'a', name: 'Alpha', os: 'linux', transport: 'local', persistent: false, status: 'online', updatedAt: now - 1000 + n, intervalMs: 3000, health: { cpu: { pct: 10, cores: 4 }, mem: { used: GB, total: 4 * GB } }, jobs, ...machines.a },
+      { id: 'b', name: 'Beta', os: 'macos', transport: 'ssh', persistent: false, status: 'online', updatedAt: now - 1000 + n, intervalMs: 3000, health: { cpu: { pct: 20, cores: 8 } }, jobs: [], ...machines.b },
     ],
+    ...(journal ? { journal: { entries: journal, sources: [{ machine: 'a', name: 'job-journal', ok: true, entries: journal.length, live: journal.filter((e) => ['waiting', 'running'].includes(e.state)).length, skipped: {} }] } } : {}),
   };
+};
+// A running job-journal entry as the server serves it, dispatched by machine "a" and running on it, started 19 minutes ago.
+const jobEntry = (id, over = {}) => {
+  const now = Date.now();
+  const MIN = 60_000;
+  return {
+    schema: 'job-journal/1', id, key: `a/job-journal/${id}`, parent: null, kind: 'test', label: `entry ${id}`, command: `entry ${id}`, class: 'win-run', project: 'app', projectId: 'app', worktree: 'main',
+    origin: { machine: 'a', pid: 4242, pidStart: now - 90 * MIN }, owner: { pid: 4242, pidStart: now - 90 * MIN }, originMachine: 'a', originStatus: 'online',
+    state: 'running', wait: null, placement: { kind: 'fastest', machine: 'a', preferred: 'a', reason: 'fastest free', skipped: [] },
+    times: { requested: now - 20 * MIN, started: now - 19 * MIN }, attempts: [{ n: 1, machine: 'a', started: now - 19 * MIN, outcome: 'running', link: [] }],
+    exit: null, outcome: null, updated: now - 2000, ranOn: 'a', ranOnStatus: 'online', links: [], folded: [], dispatcherGone: false, ownerAlive: true, originAlive: true, ...over,
+  };
+};
+// A waiting entry: it asked for a slot `min` minutes ago and names machine "a".
+const waitingEntry = (id, min, over = {}) => {
+  const since = Date.now() - min * 60_000;
+  return jobEntry(id, { state: 'waiting', ranOn: null, placement: null, attempts: [], times: { requested: since }, wait: { since, position: 1, of: 3, machines: [{ machine: 'a', why: 'busy flag' }] }, ...over });
 };
 const JOBS = () => [job('j1', 'running', { elapsedSec: 90, progress: { done: 40, total: 100, label: '40 of 100' }, log: ['one', 'two', 'three'] }), job('j2', 'failed', { finishedAgoSec: 60 }), job('j3', 'done'), job('j4', 'queued')];
 
@@ -1397,14 +1416,29 @@ const ancestorsHidden = (el, stop) => {
   return false;
 };
 
-test('19: no list section "attention"; Running and Waiting are two sections whose row counts are the Running and Waiting counters', async () => {
+test('19: no list section "attention"; Running and Waiting are two sections whose row counts are the Running and Waiting counters, with process rows and journal entries (running, waiting, origin not answering, dispatcher gone)', async () => {
   const jobs = [...Array.from({ length: 3 }, (_, i) => job(`r${i}`, 'running', { label: `run ${i}` })), ...Array.from({ length: 2 }, (_, i) => job(`q${i}`, 'queued', { label: `wait ${i}` })), job('bad', 'failed', { finishedAgoSec: 30 })];
-  const p = await boot({ state: raw(jobs) });
-  assert.equal(p.rows().some((r) => r.dataset.key.startsWith('attention:')), false);
-  const [running, waiting] = p.els.glance.querySelectorAll('.chip');
-  assert.equal(p.rows().filter((r) => r.dataset.key.startsWith('running:')).length, Number(countOf(running)));
-  assert.equal(p.rows().filter((r) => r.dataset.key.startsWith('waiting:')).length, Number(countOf(waiting)));
-  assert.deepEqual([countOf(running), countOf(waiting)], ['3', '2']);
+  const journal = [
+    jobEntry('run'),
+    waitingEntry('wait', 15),
+    jobEntry('silent', { originMachine: 'b', originStatus: 'offline', origin: { machine: 'b', pid: 9, pidStart: 1 }, owner: { pid: 9, pidStart: 1 } }), // its dispatcher's machine does not answer: unknown, not counted
+    jobEntry('gone', { dispatcherGone: true, ownerAlive: false, originAlive: false, updated: Date.now() - 5 * 60_000 }), // its dispatcher process is gone: in no counter
+  ];
+  for (const [name, state] of [['process rows only', raw(jobs)], ['and journal entries', raw(jobs, 0, { b: { status: 'offline', updatedAt: Date.now() - 600_000 } }, journal)]]) {
+    const p = await boot({ state });
+    assert.equal(p.rows().some((r) => r.dataset.key.startsWith('attention:')), false);
+    const [running, waiting] = p.els.glance.querySelectorAll('.chip');
+    assert.equal(p.rows().filter((r) => r.dataset.key.startsWith('running:')).length, Number(countOf(running)), `${name}: running rows`);
+    assert.equal(p.rows().filter((r) => r.dataset.key.startsWith('waiting:')).length, Number(countOf(waiting)), `${name}: waiting rows`);
+    if (name === 'process rows only') assert.deepEqual([countOf(running), countOf(waiting)], ['3', '2']);
+    else {
+      assert.deepEqual([countOf(running), countOf(waiting)], ['4', '3'], 'three processes and the running entry; two waiting processes and the waiting entry');
+      const keys = p.keys();
+      assert.ok(keys.includes('running:run:a/job-journal/run') && keys.includes('waiting:run:a/job-journal/wait'));
+      assert.ok(keys.includes('uncounted:run:a/job-journal/silent'), 'the entry of a dispatcher that does not answer is listed, not counted');
+      assert.equal(keys.some((k) => /^(?:running|waiting|uncounted):.*job-journal\/gone$/.test(k)), false, 'the entry whose dispatcher is gone is in none of the sections the counters count (its own collapsed one)');
+    }
+  }
 });
 
 test('20: no rendered text says "queued": the list, the counters, the Overview, a machine, a waiting job and the palette say "waiting"', async () => {
@@ -1452,6 +1486,7 @@ test('24: the digit strips of a counter are inside aria-hidden elements, and the
   const chips = p.els.glance.querySelectorAll('.chip');
   assert.equal(chips.length, 4);
   assert.deepEqual(chips.map((c) => c.attrs['aria-label']), ['6 running', '0 waiting', '0 idle while waiting', '0 alerts']);
+  assert.deepEqual(chips.map((c) => c.attrs.title), ['Alpha 6', 'none waiting', 'none idle', 'none unread'], 'the tooltip is the line under the number, not the name said again');
   for (const chip of chips) {
     const strips = chip.querySelectorAll('.s');
     assert.ok(strips.length > 0);
@@ -1461,7 +1496,9 @@ test('24: the digit strips of a counter are inside aria-hidden elements, and the
   assert.equal(p.els.detail.querySelectorAll('.tk').length, 0, 'no other rolling digit on the Overview');
 });
 
-test('25: at 390 x 844 the four counters are a 2 x 2 grid (no sideways scroll) and the bell stays', async () => {
+// A check of the CSS TEXT only: no browser lays the page out here, so the widths (the four counters in two columns at 390 px, no scroller)
+// are what the rules say, not what was measured. Whether four counters fit in 390 px is a look in a browser at that width.
+test('25: at 390 x 844 the four counters are a 2 x 2 grid (no sideways scroll) and the bell stays (CSS text only)', async () => {
   const { readFile } = await import('node:fs/promises');
   const css = await readFile(new URL('../public/style.css', import.meta.url), 'utf8');
   const narrow = [...css.matchAll(/@media \(max-width: 900px\) \{\n([\s\S]*?)\n\}\n/g)].map((m) => m[1]).join('\n');
@@ -1499,21 +1536,113 @@ test('Overview: "Needs you" shows at most three unread alerts, Read takes one aw
   assert.equal(calm.els.detail.querySelector('.nys-none').textContent, 'Nothing needs you.');
 });
 
-test('Overview: Waiting lists the longest wait first; a lane says what runs and waits for it', async () => {
+const nameOfFocus = (a) => (a === dom.document.body ? '<body>' : `${a.tag}.${[...a.classes].join('.')}`);
+
+test('Overview "Needs you": Read leaves the keyboard focus in the block: the next card\'s Read, else the previous one\'s, else "All alerts →", never <body>', async () => {
+  const failures = Array.from({ length: 5 }, (_, i) => job(`f${i}`, 'failed', { finishedAgoSec: 10 + i, label: `check ${i}` }));
+  const p = await boot({ state: raw(failures) });
+  const cards = () => p.els.detail.querySelectorAll('.ny');
+  const titleOf = (card) => card.querySelector('.t').textContent;
+  const [first, second] = cards();
+  const secondTitle = titleOf(second);
+  // the first card: the focus goes to the Read of the card that follows it
+  first.querySelector('.ny-read').focus();
+  first.querySelector('.ny-read').click();
+  let at = dom.document.activeElement;
+  assert.ok(at !== dom.document.body, `focus after Read on the first card: ${nameOfFocus(at)}`);
+  assert.equal(at.className, 'ny-read');
+  assert.equal(titleOf(at.parent), secondTitle, 'the card that was next');
+  // the last card of the block: nothing follows it, so the card before it
+  const last = cards().at(-1);
+  const beforeLast = titleOf(cards().at(-2));
+  last.querySelector('.ny-read').focus();
+  last.querySelector('.ny-read').click();
+  at = dom.document.activeElement;
+  assert.equal(at.className, 'ny-read');
+  assert.equal(titleOf(at.parent), beforeLast, 'the card before it');
+  // the block runs out: the focus goes to "All alerts →", still there
+  for (let i = 0; i < 6 && cards().length; i++) {
+    const card = cards()[0];
+    card.querySelector('.ny-read').focus();
+    card.querySelector('.ny-read').click();
+    assert.ok(dom.document.activeElement !== dom.document.body, `read ${i + 1}: ${nameOfFocus(dom.document.activeElement)}`);
+  }
+  assert.equal(cards().length, 0, 'everything is read');
+  assert.equal(dom.document.activeElement.textContent, 'All alerts →');
+});
+
+test('Overview "Needs you": Open puts the focus on the title of the pane it opens, as a job row of a pane does', async () => {
+  const failures = Array.from({ length: 2 }, (_, i) => job(`f${i}`, 'failed', { finishedAgoSec: 10 + i, label: `check ${i}` }));
+  const p = await boot({ state: raw(failures) });
+  const open = p.els.detail.querySelector('.ny-open');
+  open.focus();
+  open.click();
+  // ok(a === b), never equal(a, b): a failed equal() on two nodes of the fake DOM spends minutes inspecting the whole document
+  assert.ok(dom.document.activeElement === p.els.detail.querySelector('h2'), `the focus is on the new title, not ${nameOfFocus(dom.document.activeElement)}`);
+  assert.match(p.hash(), /^#sel=job/);
+});
+
+test('Overview "Needs you": the buttons of a card have the names of their action and alert, and the keyboard has one stop per action', async () => {
+  const failures = Array.from({ length: 3 }, (_, i) => job(`f${i}`, 'failed', { finishedAgoSec: 10 + i, label: `check ${i}` }));
+  const p = await boot({ state: raw(failures) });
+  const cards = p.els.detail.querySelectorAll('.ny');
+  assert.equal(cards.length, 3);
+  const names = (cls) => cards.map((c) => c.querySelector(cls).attrs['aria-label']);
+  for (const cls of ['.ny-open', '.ny-read']) assert.equal(new Set(names(cls)).size, 3, `${cls}: three different names`);
+  for (const c of cards) {
+    const title = c.querySelector('.t').textContent;
+    assert.equal(c.querySelector('.ny-open').attrs['aria-label'], `Open: ${title}`);
+    assert.equal(c.querySelector('.ny-read').attrs['aria-label'], `Read: ${title}`);
+    assert.equal(c.querySelector('.ny-main').attrs.tabindex, '-1', 'the wide button is for the mouse: Open does the same for the keyboard');
+    assert.equal(c.querySelector('.ny-open').attrs.tabindex, undefined);
+    assert.equal(c.querySelector('.ny-read').attrs.tabindex, undefined);
+  }
+  cards[0].querySelector('.ny-main').click();
+  assert.match(p.hash(), /^#sel=job/, 'a click on the card still opens it');
+});
+
+test('Overview: Waiting lists the longest wait first (real waits, in the opposite order in the data); a lane says what runs and waits for it', async () => {
   const p = await boot({ state: raw([job('j1', 'running'), job('w1', 'queued', { label: 'first' }), job('w2', 'queued', { label: 'second' })]) });
   const wait = p.els.detail.querySelector('.crows.wt');
   assert.deepEqual(wait.querySelectorAll('.ct').map((c) => c.textContent), ['first', 'second'], 'a stable order where no wait is known');
   assert.equal(p.els.detail.querySelector('.lane .ln').textContent, 'Alpha');
   assert.equal(p.els.detail.querySelector('.lane .ls').textContent, '1 running');
+  // entries with waits of 5, 40 and 20 minutes, newest first in the data: the pane puts the longest first
+  const waits = [waitingEntry('newest', 5, { label: 'newest' }), waitingEntry('oldest', 40, { label: 'oldest' }), waitingEntry('middle', 20, { label: 'middle' })];
+  const real = await boot({ state: raw([], 0, {}, waits) });
+  assert.deepEqual(real.els.detail.querySelector('.crows.wt').querySelectorAll('.ct').map((c) => c.textContent), ['oldest', 'middle', 'newest']);
+  assert.match(real.els.detail.querySelector('.lane .lw').textContent, /3 waiting for it|idle/, 'the lane says what waits for it');
+});
+
+test('Overview: the machine lanes are list items, and a degraded machine says "degraded" in its line, not only by the colour of its dot', async () => {
+  const p = await boot({ state: raw(JOBS(), 0, { a: { status: 'degraded', error: 'slow reply' } }) });
+  const lanes = p.els.detail.querySelector('.lanes');
+  assert.equal(lanes.attrs.role, 'list');
+  assert.ok(lanes.children.length === 2 && lanes.children.every((c) => c.attrs.role === 'listitem' && c.querySelector('button.lane')), 'a listitem around every lane, as around every compact row');
+  const alpha = lanes.children[0];
+  assert.match(alpha.querySelector('.ls').textContent, /^degraded · 1 running/);
+  assert.doesNotMatch(lanes.children[1].querySelector('.ls').textContent, /degraded/);
+});
+
+test('Overview: a machine still connecting says "connecting", and one that missed a poll says nothing yet; "not answering" is the alert\'s word, after the alert\'s wait', async () => {
+  const now = Date.now();
+  const lede = async (b) => {
+    const p = await boot({ state: raw([], 0, { b }) });
+    return [p.els.detail.querySelector('.lede .lo').textContent, p.els.detail.querySelectorAll('.lane')[1].querySelector('.la').textContent];
+  };
+  assert.deepEqual(await lede({ status: 'connecting', updatedAt: undefined, health: {} }), ['Beta is connecting.', 'connecting']);
+  assert.deepEqual(await lede({ status: 'offline', updatedAt: now - 3000 }), ['', 'no answer yet · last seen just now']);
+  assert.deepEqual(await lede({ status: 'offline', updatedAt: now - 120_000 }), ['Beta is not answering.', 'not answering · last seen 2m ago']);
 });
 
 test('a machine pane says how the monitor reaches it, and what waits for it', async () => {
   const p = await boot({ hash: '#sel=machine%3Ab' });
   const kv = p.els.detail.querySelectorAll('.kv').find((k) => /Connection/.test(k.textContent));
   assert.ok(kv, 'a Connection fact');
-  assert.match(kv.textContent, /ssh · every 3s · last poll [\d.]+ s/);
+  assert.match(kv.textContent, /ssh · every 3s · last answer [\d.]+ s ago/);
+  assert.doesNotMatch(kv.textContent, /one session/, 'the state says persistent: false');
   const persistent = await boot({ hash: '#sel=machine%3Ab', state: raw(JOBS(), 0, { b: { persistent: true } }) });
-  assert.match(persistent.els.detail.textContent, /ssh · one session · every 3s/);
+  assert.match(persistent.els.detail.textContent, /ssh · one session · every 3s · last answer [\d.]+ s ago/);
   const local = await boot({ hash: '#sel=machine%3Aa' });
   assert.match(local.els.detail.textContent, /this machine · every 3s/);
 });

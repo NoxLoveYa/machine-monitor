@@ -391,6 +391,8 @@ test('ssh logins in 30 minutes: 360 at the old 5 s, 120 at the new 15 s default,
   assert.equal(byDefault.logins, 120, 'the default for ssh machines is 15 s now');
   assert.equal(persistent.logins, 1, 'one login for the whole half hour');
   for (const r of [before, byDefault, persistent]) assert.equal(r.snapshot.health.cpu.pct, 10, 'the data arrives the same way');
+  // the machine pane says "one session" from this field of /api/state (the snapshot is what the server serves)
+  assert.deepEqual([before, byDefault, persistent].map((r) => r.snapshot.persistent), [false, false, true]);
 });
 
 test('a persistent session that drops is reopened: two logins for one drop, and the machine shows the loss meanwhile', async () => {

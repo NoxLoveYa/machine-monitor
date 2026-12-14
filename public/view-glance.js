@@ -29,23 +29,22 @@ export function mount(root, host) {
       const small = h('small');
       const led = h('i', { class: 'led', 'data-tone': 'gray', 'aria-hidden': 'true' });
       const el = h('button', { class: 'chip', type: 'button', 'data-chip': c.id }, led, h('span', { class: 'top' }, value, word), small);
-      const chip = { el, led, small, word: c.word, value: ticker(value), count: 0, target: '' };
+      const chip = { el, led, small, word: c.word, value: ticker(value), target: '' };
       el.addEventListener('click', () => chip.target && host.select(chip.target));
       root.append(el);
       return [c.id, chip];
     }),
   );
   // One counter: its number, its quiet look at zero, the line under it, its target. The name of the button is the number and its word
-  // only; the line under it is the tooltip.
+  // only; the line under it is the tooltip (the line alone: the name is not repeated in it).
   function set(chip, count, sub, target) {
-    chip.count = count;
     setData(chip.el, 'zero', count === 0 ? '' : null);
     chip.value.set(count);
     setText(chip.small, sub);
     chip.target = target;
     setAttr(chip.el, 'aria-label', `${count} ${chip.word}`);
     setAttr(chip.el, 'aria-disabled', target ? null : 'true');
-    setAttr(chip.el, 'title', sub ? `${count} ${chip.word} · ${sub}` : `${count} ${chip.word}`);
+    setAttr(chip.el, 'title', sub || null);
   }
   return {
     // counts: from buildList, with `alerts: { count, error, errors }` (notify-model.js bellOf) added by the page.

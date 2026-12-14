@@ -205,10 +205,11 @@ function start() {
 
   const host = {
     markRead,
-    // an alert of the Overview's "Needs you": opening it reads it, as in the panel
+    // an alert of the Overview's "Needs you": opening it reads it, as in the panel. It is chosen inside the pane, whose view is replaced:
+    // the focus goes to the new title (as for a job of a machine's list), not to <body>.
     openAlert(alert) {
       readQuietly([alert]);
-      select(alert.target);
+      select(alert.target, { fromPane: true });
     },
     openAlerts: () => openAlerts(),
     // a collapsible section of the list (Dispatcher gone) opens and closes; it stays as the user left it
@@ -306,8 +307,8 @@ function start() {
     const animate = app.drawn && !app.returning && !silent && !reduced() && !app.stale;
     const fx = animate ? rowFxFor(started, (el) => (el.parts && el.parts.row ? el.parts.row.sel.slice(4) : '')) : null;
     refreshAlerts(state, now); // before the list: a branch with an open alert is listed though nothing runs in it
-    const alertBranches = new Set(alerts.map((a) => a.group));
-    let built = buildList(state, now, { query: app.query, filter: app.filter, open: app.open, alertBranches });
+    const alertItems = new Set(alerts.flatMap((a) => a.items));
+    let built = buildList(state, now, { query: app.query, filter: app.filter, open: app.open, alertItems });
     // A link that selects a row of a collapsed section (an alert's "Open") opens that section, once: the open list is the user's from then
     // on, so Hide closes it and it stays closed while the selection stays.
     if (app.sel !== app.revealed) {
@@ -315,7 +316,7 @@ function start() {
       const hidden = built.sections.find((s) => s.collapsed && s.rows.some((r) => r.sel === app.sel));
       if (hidden) {
         app.open = [...app.open, hidden.id];
-        built = buildList(state, now, { query: app.query, filter: app.filter, open: app.open, alertBranches });
+        built = buildList(state, now, { query: app.query, filter: app.filter, open: app.open, alertItems });
       }
     }
     const before = lastList;

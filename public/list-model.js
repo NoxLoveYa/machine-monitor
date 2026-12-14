@@ -6,7 +6,7 @@
 //   Not counted      listed but not a job of its own (a gate, a process an entry stands for, a job of a machine that does not answer)
 //   Dispatcher gone  live entries whose dispatcher process is gone, never in Running, Waiting or a counter: greyed, collapsed until opened
 //                    (`open`), one line each with how long ago it was last written; the producer's sweep marks them stopped after 10 minutes
-//   Branches         the job groups of groupJobs that have a running or waiting job, or an open alert (idle ones: palette and Jobs filter)
+//   Branches         the job groups of groupJobs that have a running or waiting job, or a row an open alert names (idle ones: palette and Jobs filter)
 //   Recently finished  done jobs and failed ones
 // What needs a look is not a section: it is an alert (notify-model.js), behind the bell.
 // A row is `{ key, sel, type, title, sub, tone, icon, … }`; `sel` is what the address stores (#sel=…), `key` is unique in the list.
@@ -19,7 +19,7 @@ import { fixedWords, hasSource, isExpectedFail, isFailPassed, isFailure, isGroup
 import { jobChips, jobTitle, shortWhy } from './label.js';
 import { lanesOf, waitingForOf } from './overview-model.js';
 import { countedEntries, idleOf, idleSignals, waitFigures } from './steer-model.js';
-import { FAILED_FRESH_SEC, finishedAge, groupJobs, groupOfJob, groupSentence, isCoveredRow, isLive, jobSince, jobState, lastSeen, policyOf, policyWords, progressOf, runFailures, runsOf, runsOn, sinceSec, visibleJobs } from './model.js';
+import { FAILED_FRESH_SEC, finishedAge, groupJobs, groupOfJob, groupSentence, isCoveredRow, isLive, jobSince, jobState, lastSeen, policyOf, policyWords, progressOf, runsOf, runsOn, sinceSec, visibleJobs } from './model.js';
 import { fuzzy } from './palette.js';
 import { jobKey } from './url.js';
 
@@ -345,28 +345,12 @@ const p90Of = (state, now) => {
   return p90 === null ? null : p90 / 1000;
 };
 
-// The failures of the last hour, newest first, as [{ m, j }]. Their age is counted from each machine's own report (finishedAge), so
-// the old failure of a machine that went offline long ago is not "new", and failures of different machines sort by when they happened.
-function freshFailures(state, now) {
-  const extra = sinceSec(state, now);
-  return [
-    ...state.machines.flatMap((m) => visibleJobs(state, m).filter((j) => j.state === 'failed').map((j) => ({ m, j, age: finishedAge(m, j, now, extra) }))),
-    ...runFailures(state, now, FAILED_FRESH_SEC).map((r) => asItem(r, { age: r.age })),
-  ]
-    .filter(({ age }) => age < FAILED_FRESH_SEC)
-    .sort((a, b) => a.age - b.age);
-}
-
-const troubledMachines = (state) => state.machines.filter((m) => !m.paused && (m.status === 'offline' || m.status === 'degraded'));
-// The running jobs the job policy flags (a kind that should not run on that machine), as [{ m, j }].
-const policyWarnings = (state) => state.machines.flatMap((m) => m.jobs.filter((j) => policyOf(m, j) === 'warn').map((j) => ({ m, j })));
 // The list for `state` at the page clock `now` (ms). `query` filters rows by fuzzy match (empty sections vanish); `filter` is
 // 'running' to show only that section. -> { sections: [{ id, title, rows }], rows (flat, in order), counts }.
-// `alertBranches`: the groups (`project/worktree`) of the open alerts: a branch with an alert is listed though it is idle.
-export function buildList(state, now, { query = '', filter = '', open = [], alertBranches = new Set() } = {}) {
+// `alertItems`: the `items` of the open alerts (`run:<key>`, `job:<machine>/<id>`): a branch with a row that an alert names is listed though
+// it is idle. Matching the rows, not the alert's group text, keeps it right whatever the producer wrote in `project` and `worktree`.
+export function buildList(state, now, { query = '', filter = '', open = [], alertItems = new Set() } = {}) {
   const extra = sinceSec(state, now);
-  const freshFailed = freshFailures(state, now);
-  const troubled = troubledMachines(state);
   const listed = runningJobs(state); // everything running, waiting or degraded (what the Running and Waiting sections list)
   const counted = listed.filter((item) => isCounted(state, item)); // what the counters and the Overview count: a job once
   const isWaiting = ({ j }) => j.state === 'queued';
@@ -375,7 +359,7 @@ export function buildList(state, now, { query = '', filter = '', open = [], aler
   const idle = idleSignals(idleOf(state, now));
   const lanes = lanesOf(state, now, { waitingFor: waitingForOf(state), idle });
   const laneOf = new Map(lanes.map((l) => [l.id, l]));
-  const branchKey = (g) => (g.type === 'project' ? `${g.projectId}/${g.worktree}` : `${g.name}/`);
+  const hasAlert = (g) => g.rows.some((r) => alertItems.has(r.run ? `run:${r.run.key}` : `job:${r.machineId}/${r.job.id}`));
   const finished = [
     ...state.machines.flatMap((m) => visibleJobs(state, m).map((j) => ({ m, j }))),
     ...runsOf(state).filter((r) => !isLiveEntry(r.e)).map((r) => asItem(r)),
@@ -397,9 +381,9 @@ export function buildList(state, now, { query = '', filter = '', open = [], aler
       .sort((a, b) => (a.e.updated ?? 0) - (b.e.updated ?? 0) || (a.e.key < b.e.key ? -1 : 1))
       .map((r) => runRow('gone', state, r, now)),
     machines: state.machines.map((m) => machineRow('machines', state, m, laneOf.get(m.id))),
-    // only the branches something is going on in, or with an open alert; the idle ones are one search (or the Jobs branch filter) away
+    // only the branches something is going on in, or with a row an open alert names; the idle ones are one search (or the Jobs branch filter) away
     projects: groupJobs(state)
-      .filter((g) => g.active || alertBranches.has(branchKey(g)))
+      .filter((g) => g.active || hasAlert(g))
       .map((g) => groupRow(g, now)),
     recent: finished.slice(0, RECENT_LIMIT).map((item) => rowOf('recent', state, item, now)),
   };
@@ -413,13 +397,11 @@ export function buildList(state, now, { query = '', filter = '', open = [], aler
     if (rows.length) sections.push({ ...s, rows, collapsed: Boolean(s.collapsible && !q && !open.includes(s.id)) });
   }
 
-  const trouble = troubled[0];
   // Running per machine, most first ("builder 4 · mac 1"); the waits: the longest now (seconds) and the window's p90 (null under 5 waits)
   const runningBy = [...running.reduce((by, { m }) => by.set(m.id, { id: m.id, name: m.name || m.id, n: (by.get(m.id)?.n ?? 0) + 1 }), new Map()).values()].sort((a, b) => b.n - a.n);
   const waits = waiting.map((item) => waitedSec(item, now)).filter((s) => s !== null);
   const counts = {
     running: running.length,
-    runningOn: runningBy.length,
     runningBy,
     waiting: waiting.length,
     waitLongestSec: waits.length ? Math.max(...waits) : null,
@@ -427,17 +409,10 @@ export function buildList(state, now, { query = '', filter = '', open = [], aler
     // the machines idle while jobs wait, longest first: [{ id, name, idleMs, waiting }]
     idle: idle.map((c) => ({ id: c.id, name: laneOf.get(c.id)?.name || c.id, idleMs: c.idleWaitingMs, waiting: c.waitingNow })),
     lanes,
-    failed: freshFailed.length,
-    policy: policyWarnings(state).length,
-    failedAgoSec: freshFailed[0] ? freshFailed[0].age : null,
-    healthy: state.machines.filter((m) => m.status === 'online' && !m.paused).length,
-    total: state.machines.length,
-    trouble: trouble ? { name: trouble.name || trouble.id, status: trouble.status, reason: trouble.error || '', sel: machineSel(trouble.id) } : null,
     targets: {
       running: running[0] ? itemSel(running[0]) : '',
       waiting: waiting[0] ? itemSel(waiting[0]) : '',
       idle: idle[0] ? machineSel(idle[0].id) : '',
-      failed: freshFailed[0] ? itemSel(freshFailed[0]) : '',
     },
   };
   return { sections, rows: sections.filter((s) => !s.collapsed).flatMap((s) => s.rows), counts, running: counted, jobs: { running, waiting } };

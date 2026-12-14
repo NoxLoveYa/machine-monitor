@@ -714,7 +714,7 @@ html:has(.palette[open]) .bell { opacity: 0; transition: opacity .12s; }
 }
 @media (forced-colors: active) {
   .spot::before, .spot::after, .fx, #bg, .stage::before, .stage::after { display: none; }
-  .bar, .bar > i, .ico, .pill, .dot, .led { forced-color-adjust: none; }
+  .bar, .bar > i, .ico, .pill, .dot, .led, .ld { forced-color-adjust: none; }
   .ico[data-st]::after { forced-color-adjust: none; } /* the state dot keeps its colour: it is the only thing that says the state */
   /* the sparkline is a line in the text colour; the faded area under it (a gradient) has no meaning without colour */
   .spark .ar { display: none; }

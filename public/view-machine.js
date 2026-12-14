@@ -153,7 +153,7 @@ export function mountMachine(host) {
     setHidden(hardwareBlock.el, shown.length === 0);
     syncKv(hardware, shown);
     // how the monitor reaches it: ssh (one session when the machine keeps one) or this machine, how often it asks, how old the last answer is
-    const poll = ageSec === null ? '' : `last poll ${ageSec < 60 ? `${ageSec.toFixed(1)} s` : duration(ageSec)}`;
+    const poll = ageSec === null ? '' : `last answer ${ageSec < 60 ? `${ageSec.toFixed(1)} s` : duration(ageSec)} ago`;
     const reach = [m.transport === 'ssh' ? (m.persistent ? 'ssh · one session' : 'ssh') : 'this machine', Number.isFinite(m.intervalMs) ? `every ${duration(m.intervalMs / 1000)}` : '', m.paused ? 'paused in the config' : poll].filter(Boolean).join(' · ');
     syncKv(connection, factRows([['Connection', reach]]));
     updateNotes(m);

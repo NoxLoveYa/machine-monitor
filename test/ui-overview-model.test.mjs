@@ -5,7 +5,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { normalizeState } from '../public/model.js';
 import { buildList } from '../public/list-model.js';
-import { fleetLede, lanesOf, slotCap, todayOf, waitingForOf } from '../public/overview-model.js';
+import { fleetLede, lanesOf, todayOf, waitingForOf } from '../public/overview-model.js';
+import { deriveAlerts } from '../public/notify-model.js';
+import { slotCap } from '../public/steer-model.js';
 
 const NOW = 1_800_000_000_000;
 const MIN = 60_000;
@@ -32,9 +34,68 @@ const world = (min = 15) => stateWith([full(), waiting(min, { id: 'w1' })], [mac
 
 test('slotCap: the cap of the newest placement that names the machine; none when no entry says', () => {
   const state = stateWith([entry({ id: 'old', times: { requested: NOW - 90 * MIN, started: NOW - 90 * MIN }, placement: { kind: 'fastest', machine: 'laptop', room: { jobs: 1, cap: 2 }, skipped: [] } }), full()], [machine('laptop'), machine('mac')]);
-  assert.equal(slotCap(state, 'laptop'), 4, 'the newest one');
-  assert.equal(slotCap(state, 'mac'), null);
-  assert.equal(slotCap(stateWith([], [machine('laptop')]), 'laptop'), null, 'no journal');
+  assert.equal(slotCap(state.journal.entries, 'laptop'), 4, 'the newest one');
+  assert.equal(slotCap(state.journal.entries, 'mac'), null);
+  assert.equal(slotCap([], 'laptop'), null, 'no journal');
+});
+
+// A machine that runs `n` one-thread jobs under a slot cap of `cap`, with `waiters` jobs waiting for it only.
+const packed = (id, n, cap, waiters, over = {}) => [
+  ...Array.from({ length: n }, (_, i) => running({ id: `${id}${i}`, ranOn: id, times: { requested: NOW - 20 * MIN, started: NOW - 20 * MIN }, attempts: [{ n: 1, machine: id, started: NOW - 20 * MIN, outcome: 'running', threads: 1, link: [] }], placement: { kind: 'fastest', machine: id, preferred: id, need: { threads: 1 }, room: { jobs: n - 1, cap }, skipped: [] }, updated: NOW - 2000, ...over })),
+  ...Array.from({ length: waiters }, (_, i) => waiting(15 + i, { id: `w-${id}${i}`, wait: { since: NOW - (15 + i) * MIN, position: 1, of: waiters, machines: [{ machine: id, why: 'slot cap reached' }] } })),
+];
+
+test('a machine at its job-slot cap is full, not "idle while waiting": the lane, the Idle counter, the lede and the alert agree (12 of 12 on 32 threads, 8 of 8 on 24)', () => {
+  for (const [id, cap, cores] of [['laptop', 12, 32], ['mac', 8, 24]]) {
+    const at = (n) => stateWith(packed(id, n, cap, 3), [machine('desk'), machine(id, { health: { cpu: { pct: 30, cores } } })]);
+    const state = at(cap);
+    const list = buildList(state, NOW);
+    const lane = list.counts.lanes.find((l) => l.id === id);
+    assert.deepEqual([lane.running, lane.cap, lane.free], [cap, cap, 0], `${id}: no free slot`);
+    assert.equal(lane.idleMs, 0, `${id}: not idle while it has no free slot`);
+    assert.deepEqual(list.counts.idle, [], `${id}: the Idle counter is empty`);
+    const lede = fleetLede({ running: list.counts.running, waiting: list.counts.waiting, lanes: list.counts.lanes });
+    assert.match(lede.lo, new RegExp(`${nameOf(id)} is full`));
+    assert.doesNotMatch(lede.lo, /idle/);
+    assert.ok(!deriveAlerts(state, NOW).some((a) => a.key === `idle:${id}`), `${id}: no idle-capacity alert`);
+    // one slot short of the cap and the same threads: it has room, so it is idle while the three wait
+    const roomy = buildList(at(cap - 1), NOW);
+    assert.ok(roomy.counts.lanes.find((l) => l.id === id).idleMs > 10 * MIN, `${id}: with a slot free it is idle while jobs wait`);
+    assert.deepEqual(roomy.counts.idle.map((i) => i.id), [id]);
+    assert.ok(deriveAlerts(at(cap - 1), NOW).some((a) => a.key === `idle:${id}`));
+  }
+});
+
+test('"is full" names only a machine that jobs wait for', () => {
+  const entries = [...packed('mac', 8, 8, 0), waiting(3, { id: 'w9', wait: { since: NOW - 3 * MIN, position: 1, of: 1, machines: [{ machine: 'laptop', why: 'slot cap reached' }] } })];
+  const state = stateWith(entries, [machine('desk'), machine('laptop', { health: { cpu: { pct: 80, cores: 32 } } }), machine('mac', { health: { cpu: { pct: 80, cores: 10 } } })]);
+  const list = buildList(state, NOW);
+  assert.equal(list.counts.lanes.find((l) => l.id === 'mac').waitingFor, 0);
+  assert.doesNotMatch(fleetLede({ running: list.counts.running, waiting: list.counts.waiting, lanes: list.counts.lanes }).lo, /Mac is full/);
+  const forMac = stateWith([...packed('mac', 8, 8, 1)], [machine('desk'), machine('mac', { health: { cpu: { pct: 80, cores: 10 } } })]);
+  const l2 = buildList(forMac, NOW);
+  assert.match(fleetLede({ running: l2.counts.running, waiting: l2.counts.waiting, lanes: l2.counts.lanes }).lo, /Mac is full/, 'a job that waits for it: it is a steering fact');
+});
+
+test('the lede says "not answering" when the machine-down alert does, "connecting" before the first answer, nothing for one missed poll', () => {
+  const lede = (machines) => {
+    const state = stateWith([], machines);
+    const { counts } = buildList(state, NOW);
+    return fleetLede({ running: counts.running, waiting: counts.waiting, lanes: counts.lanes }).lo;
+  };
+  const answers = machine('desk');
+  assert.equal(lede([answers, machine('laptop', { status: 'connecting', updatedAt: undefined, health: {} })]), 'Laptop is connecting.');
+  // offline for exactly one poll (3 s): the alert waits for 30 s, so the lede does too
+  assert.equal(lede([answers, machine('laptop', { status: 'offline', updatedAt: NOW - 3000, error: 'timeout' })]), '', 'one missed poll');
+  assert.equal(lede([answers, machine('laptop', { status: 'offline', updatedAt: NOW - 29_000 })]), '', 'just under the alert\'s wait');
+  assert.equal(lede([answers, machine('laptop', { status: 'offline', updatedAt: NOW - 30_000 })]), 'Laptop is not answering.');
+  assert.equal(lede([answers, machine('laptop', { status: 'offline', updatedAt: NOW - 30_000, intervalMs: 20_000 })]), '', 'the alert waits for two polls of a slow machine too');
+  assert.equal(lede([answers, machine('laptop', { status: 'offline', updatedAt: NOW - 40_000, paused: true })]), '', 'a paused machine is not "not answering"');
+  for (const m of [machine('laptop', { status: 'connecting', updatedAt: undefined, health: {} }), machine('laptop', { status: 'offline', updatedAt: NOW - 3000 }), machine('laptop', { status: 'offline', updatedAt: NOW - 30_000 })]) {
+    const state = stateWith([], [answers, m]);
+    const lane = lanesOf(state, NOW).find((l) => l.id === 'laptop');
+    assert.equal(lane.down, deriveAlerts(state, NOW).some((a) => a.kind === 'machine-down'), `${m.status} ${NOW - m.updatedAt}: the lane's down is the alert's rule`);
+  }
 });
 
 test('lanesOf: CPU, memory, running and free slots, what waits for it, the idle flag; a machine that does not answer has its last-seen words', () => {
@@ -55,14 +116,14 @@ test('waitingForOf: a waiter whose dispatcher is gone waits for nobody', () => {
 });
 
 test('fleetLede: the counters in words, then the steering facts in order (a machine down, idle capacity while jobs wait, a full machine), two at most, no red', () => {
-  const lane = (over) => ({ id: 'x', name: 'Laptop', live: true, paused: false, running: 0, free: null, idleMs: 0, idleWaiting: 0, ...over });
+  const lane = (over) => ({ id: 'x', name: 'Laptop', live: true, paused: false, down: false, connecting: false, running: 0, free: null, waitingFor: 0, idleMs: 0, idleWaiting: 0, ...over });
   assert.deepEqual(fleetLede({ running: 0, waiting: 0 }), { hi: 'All quiet.', lo: '' });
   assert.deepEqual(fleetLede({ running: 6, waiting: 14 }), { hi: '6 running, 14 waiting.', lo: '' }, 'busy but nothing to name: no "All quiet."');
   assert.deepEqual(fleetLede({ running: 3, waiting: 0 }), { hi: '3 running, none waiting.', lo: '' });
   assert.deepEqual(fleetLede({ running: 0, waiting: 2 }), { hi: 'nothing running, 2 waiting.', lo: '' });
-  const down = lane({ id: 'b', name: 'Builder', live: false });
+  const down = lane({ id: 'b', name: 'Builder', live: false, down: true });
   const idle = lane({ id: 'm', name: 'Mac', idleMs: 12 * MIN, idleWaiting: 3 });
-  const fullLane = lane({ id: 'l', name: 'Laptop', running: 4, free: 0 });
+  const fullLane = lane({ id: 'l', name: 'Laptop', running: 4, free: 0, waitingFor: 3 });
   assert.equal(fleetLede({ running: 4, waiting: 3, lanes: [fullLane, idle, down] }).lo, 'Builder is not answering; Mac has been idle 12m while 3 jobs wait.', 'down first, then idle; the full machine is third and cut');
   assert.equal(fleetLede({ running: 4, waiting: 3, lanes: [fullLane, idle] }).lo, 'Mac has been idle 12m while 3 jobs wait; Laptop is full.');
   assert.equal(fleetLede({ running: 4, waiting: 3, lanes: [fullLane] }).lo, 'Laptop is full.');
@@ -82,6 +143,23 @@ test('todayOf: hidden without a job journal; else the day\'s jobs and busy time,
   assert.equal(todayOf(state, NOW), '212 jobs · 6h 40m busy · wait p90 6m · 10m lost to failures and hangs');
   const noHistory = stateWith([...waits, failed], [machine('desk'), machine('laptop')]);
   assert.equal(todayOf(noHistory, NOW), 'wait p90 6m · 10m lost to failures and hangs', 'no history.csv: the figures the journal has');
+});
+
+test('todayOf counts today\'s jobs only: the journal window reaches back days, the wait p90 and the lost time do not', () => {
+  const NOON = new Date(2027, 0, 15, 12, 0, 0).getTime(); // local noon: "today" is the same day for any time zone the tests run in
+  const DAY = 24 * 60 * MIN;
+  const at = (ago) => NOON - ago;
+  const done = (id, ago, waitMin) => entry({ id, times: { requested: at(ago), started: at(ago) + waitMin * MIN, ended: at(ago) + (waitMin + 5) * MIN }, attempts: [{ n: 1, machine: 'laptop', started: at(ago) + waitMin * MIN, ended: at(ago) + (waitMin + 5) * MIN, outcome: 'ok', link: [] }] });
+  const failed = (id, ago) => entry({ id, state: 'failed', outcome: 'failed', exit: 1, times: { requested: at(ago), started: at(ago), ended: at(ago) + 30 * MIN }, attempts: [{ n: 1, machine: 'laptop', started: at(ago), ended: at(ago) + 30 * MIN, outcome: 'failed', link: [] }] });
+  const world = (entries) => normalizeState({ generatedAt: NOON, config: { version: 2 }, projects: [], machines: [machine('desk'), machine('laptop')], journal: { entries, sources: [{ machine: 'desk', name: 'job-journal', ok: true, entries: entries.length, live: 0, skipped: {} }] } });
+  // nothing ran today: failures three days ago are not "lost today"
+  const old = Array.from({ length: 6 }, (_, i) => failed(`old${i}`, 3 * DAY + i * MIN));
+  assert.equal(todayOf(world(old), NOON), '');
+  // a mix: six jobs today that waited 1 to 6 minutes (p90 6m), one failure today (30m lost), and old ones that waited an hour and failed
+  const todays = [...Array.from({ length: 6 }, (_, i) => done(`t${i}`, 60 * MIN + i * MIN, i + 1)), failed('today-bad', 3 * 60 * MIN)];
+  const older = [...Array.from({ length: 6 }, (_, i) => done(`o${i}`, 2 * DAY + i * MIN, 60)), ...old];
+  assert.equal(todayOf(world([...todays, ...older]), NOON), 'wait p90 6m · 30m lost to failures and hangs', 'only today\'s entries are in the figures');
+  assert.equal(todayOf(world(todays), NOON), todayOf(world([...todays, ...older]), NOON), 'the old ones change nothing');
 });
 
 test('buildList counts for the counters: running per machine, the longest wait and the p90, the machines idle while jobs wait', () => {

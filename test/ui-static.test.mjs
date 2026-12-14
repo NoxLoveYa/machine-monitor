@@ -386,6 +386,7 @@ test('style.css: round 2 in forced colors, reduced motion and the stage: the spa
   assert.match(forced, /\.lede \.hi \{[^}]*background: none;[^}]*color: CanvasText/, 'the lede is plain text, like .big');
   assert.match(forced, /\.stage::before, \.stage::after/, 'the horizon and the guides are hidden');
   assert.match(forced, /\.ico\[data-st\]::after \{[^}]*forced-color-adjust: none/, 'the state dot keeps its colour');
+  assert.match(forced, /\.bar, [^{]*\.ld \{ forced-color-adjust: none; \}/, 'the dot of a machine lane keeps its colour (its word is in the lane too)');
   assert.match(forced, /\.tile, \.ny, \.log, \.code, \.cmdline, \.messages li, \.banner \{ border: 1px solid CanvasText; \}/, 'the cards are boxes with a border');
   assert.match(forced, /\.quiet \{ border-top: 1px solid CanvasText; border-bottom: 1px solid CanvasText; \} \.quiet\[data-long\] \{ border: 1px solid CanvasText; \}/, 'the quiet line is two borders, a sentence in a box');
   assert.match(forced, /\.log \.ts, \.log \.lv \{ color: GrayText; \}/, 'the time and level of a log line are GrayText');

@@ -265,6 +265,6 @@ Examples:
 | Gates per branch (`gateRepeats`) | Branch pane "Gates today"; the `repeat:` info alert; Steering |
 | Daily total (`dailyOf`, `dayLine`) | Overview "Today" line; Steering |
 | Desktop decision (`desktopUse`, `estimateWords`) | Job pane "Where and why" (one line: "on main: builder wait estimate ~70 min"); the `desk:` alert for `short`; Steering |
-| Persistent ssh session per machine | Machine pane, "Connection" fact: "one session · last poll 1.2 s". No list or counter change. |
+| Persistent ssh session per machine | Machine pane, "Connection" fact: "one session · last answer 1.2 s ago". No list or counter change. |
 | Producer gaps (`producerGaps`) | Steering, last block (as built) |
 

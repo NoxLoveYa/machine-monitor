@@ -2,7 +2,7 @@
 // one lane per machine (CPU, MEM, running and free slots, what waits for it), what waits and what runs as compact rows, and one line
 // for today. Built once, then updated in place every second: a poll with nothing new writes nothing.
 
-import { h, setData, setHidden, setText, setVar, syncList } from './dom.js';
+import { h, setAttr, setData, setHidden, setText, setVar, syncList } from './dom.js';
 import { block } from './detail-parts.js';
 import { agoShort, pctTone, ratioOf } from './format.js';
 import { icon } from './icons.js';
@@ -33,9 +33,10 @@ function createLane(host) {
   const slots = h('span', { class: 'ls' });
   const wait = h('span', { class: 'lw' });
   const away = h('span', { class: 'la' });
-  const el = h('button', { class: 'lane', type: 'button' }, dot, name, cpu.el, mem.el, slots, wait, away);
-  el.parts = { dot, name, cpu, mem, slots, wait, away, sel: '' };
-  el.addEventListener('click', (e) => host.select({ sel: el.parts.sel, key: '' }, e));
+  const button = h('button', { class: 'lane', type: 'button' }, dot, name, cpu.el, mem.el, slots, wait, away);
+  const el = h('div', { class: 'li', role: 'listitem' }, button);
+  el.parts = { button, dot, name, cpu, mem, slots, wait, away, sel: '' };
+  button.addEventListener('click', (e) => host.select({ sel: el.parts.sel, key: '' }, e));
   return el;
 }
 
@@ -53,15 +54,18 @@ function updateLane(el, l) {
     setText(m.value, shown ? `${Math.round(v)}%` : '-');
   }
   setHidden(p.slots, !live);
-  setText(p.slots, live ? `${l.running} running${l.free !== null ? ` · ${l.free} of ${l.cap} slots free` : ''}` : '');
+  // the dot's orange is not the only sign of a degraded machine: the word is in the line
+  setText(p.slots, live ? `${l.status === 'degraded' ? 'degraded · ' : ''}${l.running} running${l.free !== null ? ` · ${l.free} of ${l.cap} slots free` : ''}` : '');
   const idle = l.idleMs > 0;
   const waitText = idle ? `▲ idle ${agoShort(l.idleMs / 1000).replace(' ago', '')} · ${l.idleWaiting} wait` : l.waitingFor ? `${l.waitingFor} waiting for it` : '';
   setHidden(p.wait, !live || !waitText);
   setText(p.wait, live ? waitText : '');
   setData(p.wait, 'tone', idle ? 'orange' : null);
   setHidden(p.away, live);
-  setText(p.away, live ? '' : l.paused ? 'paused' : ['not answering', l.away].filter(Boolean).join(' · ')); // "builder not answering · last seen 7m ago"
-  setData(el, 'dim', live ? null : '');
+  // "not answering · last seen 7m ago" once the machine counts as down (as the alert and the lede say), "connecting" before its first answer
+  const awayWord = l.paused ? 'paused' : l.connecting ? 'connecting' : l.down ? 'not answering' : 'no answer yet';
+  setText(p.away, live ? '' : [awayWord, l.paused || l.connecting ? '' : l.away].filter(Boolean).join(' · '));
+  setData(p.button, 'dim', live ? null : '');
 }
 
 // One compact row (a waiting or a running job): title, the three-part sub-line, and one state word with its time (a bar when a total is known).
@@ -96,21 +100,28 @@ function updateCrow(el, r) {
   setData(p.right, 'tone', r.accTone || null);
 }
 
-// One alert under "Needs you": severity, title, one line, Open and Read.
-function createNeed(host) {
+// One alert under "Needs you": severity, title, one line, Open and Read. The wide button over the card is for the mouse (it does what Open
+// does) and is out of the tab order: the keyboard has one stop per action, and each is named with the alert's title.
+// `keepFocus(el)`: before Read, says where the focus goes once the card is gone (a function to call after the page has redrawn).
+function createNeed(host, keepFocus) {
   const glyph = h('i', { 'aria-hidden': 'true' });
   const word = h('b');
   const t = h('span', { class: 't' });
   const sub = h('span', { class: 'sub' });
-  const main = h('button', { class: 'ny-main', type: 'button' }, h('span', { class: 'sev' }, glyph, word), h('span', { class: 'tx' }, t, sub));
+  const main = h('button', { class: 'ny-main', type: 'button', tabindex: '-1' }, h('span', { class: 'sev' }, glyph, word), h('span', { class: 'tx' }, t, sub));
   const open = h('button', { class: 'ny-open', type: 'button', text: 'Open' });
   const read = h('button', { class: 'ny-read', type: 'button', text: 'Read' });
   const el = h('div', { class: 'ny', role: 'listitem' }, main, open, read);
-  el.parts = { glyph, word, t, sub, alert: null };
+  el.parts = { glyph, word, t, sub, open, read, alert: null };
   const choose = () => el.parts.alert && host.openAlert(el.parts.alert);
   main.addEventListener('click', choose);
   open.addEventListener('click', choose);
-  read.addEventListener('click', () => el.parts.alert && host.markRead([el.parts.alert]));
+  read.addEventListener('click', () => {
+    if (!el.parts.alert) return;
+    const after = keepFocus(el);
+    host.markRead([el.parts.alert]);
+    after();
+  });
   return el;
 }
 
@@ -122,6 +133,8 @@ function updateNeed(el, a) {
   setText(p.word, word);
   setText(p.t, a.title);
   setText(p.sub, a.sub);
+  setAttr(p.open, 'aria-label', `Open: ${a.title}`);
+  setAttr(p.read, 'aria-label', `Read: ${a.title}`);
   setData(el, 'sev', a.sev);
 }
 
@@ -133,10 +146,23 @@ export function mountOverview(host) {
   const lede = h('p', { class: 'lede' }, hi, lo);
   // what needs the owner: at most three unread alerts, or one quiet line
   const needs = h('div', { class: 'nys', role: 'list', 'aria-label': 'Alerts that need you' });
-  const noNeeds = h('p', { class: 'muted nys-none', text: 'Nothing needs you.' });
+  const noNeeds = h('p', { class: 'muted nys-none', tabindex: '-1', text: 'Nothing needs you.' });
   const unread = h('span');
   const allAlerts = h('button', { class: 'link', type: 'button', text: 'All alerts →' });
   allAlerts.addEventListener('click', () => host.openAlerts());
+  // Read removes the card the focus is on: it goes to the next card's Read, else the previous one's, else "All alerts →", else the quiet
+  // line, never to the page. Only a focus that was in the card moves.
+  const keepFocus = (card) => {
+    const cards = [...needs.children];
+    const at = cards.indexOf(card);
+    const near = cards[at + 1] ?? cards[at - 1];
+    const had = card.contains(document.activeElement);
+    return () => {
+      if (!had) return;
+      const target = [near?.parts?.read, allAlerts, noNeeds].find((x) => x && x.isConnected && !x.hidden && !x.closest('[hidden]'));
+      if (target) target.focus({ preventScroll: true });
+    };
+  };
   const needsBlock = block('Needs you', needs, noNeeds);
   needsBlock.heading.append(h('span', { class: 'meta' }, unread, allAlerts));
   // one lane per machine
@@ -184,7 +210,7 @@ export function mountOverview(host) {
     const alerts = pairs.map((x) => x.alert);
     const isRead = (a) => readOf.get(a) === true;
     const unreadAll = alerts.filter((a) => !isRead(a) && countsForBell(a));
-    syncList(needs, needsYou(alerts, isRead, NEEDS), (a) => a.id, () => createNeed(host), updateNeed);
+    syncList(needs, needsYou(alerts, isRead, NEEDS), (a) => a.id, () => createNeed(host, keepFocus), updateNeed);
     setHidden(needs, unreadAll.length === 0);
     setHidden(noNeeds, unreadAll.length > 0);
     setText(unread, unreadAll.length ? `${unreadAll.length} unread · ` : '');
