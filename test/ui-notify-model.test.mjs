@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { normalizeState } from '../public/model.js';
 import { bellOf, deriveAll, deriveAlerts, FAILURE_EXPIRES_MS, groupAlerts, HOLD_MAX_MS, idOf, needsYou, NOTE_EXPIRES_MS, trackAlerts, unreadOf } from '../public/notify-model.js';
 import { createNotifyStore } from '../public/notify-store.js';
+import { dayOf } from '../public/steer-model.js';
 
 // Alerts (public/notify-model.js, docs/ux-redesign/alerts.md): derived from the state, one per group key, with episodes and a read state
 // kept apart in the store. Invented names; the numbers in the test names are the acceptance checks of docs/ux-redesign/components-and-checks.md.
@@ -41,6 +42,49 @@ const memoryStorage = () => {
 const storeAt = (now = () => NOW) => createNotifyStore({ storage: memoryStorage(), now });
 const kinds = (alerts) => alerts.map((a) => a.kind);
 const EMPTY = { open: {}, log: [] };
+
+test('the gate-repeats alert opens the branch pane (it says "Gates today"), not the Jobs pane at its Queue; with no project to name, the Jobs pane', () => {
+  const gate = (id, over = {}) => entry(id, 0, { kind: 'group', class: 'gate', state: 'done', outcome: 'ok', exit: 0, attempts: [], ranOn: null, times: { requested: NOW, ended: NOW }, updated: NOW, projectId: 'app', ...over });
+  const gates = (over) => ['g1', 'g2', 'g3', 'g4'].map((id) => gate(id, over));
+  // a job is what makes a branch pane (a gate makes none)
+  const leaf = (id, over = {}) => entry(id, 0, { state: 'done', outcome: 'ok', exit: 0, projectId: 'app', ...over });
+  const repeat = (entries, extra) => deriveAll(stateOf(entries, MACHINES(), extra), NOW).open.find((a) => a.kind === 'gate-repeats');
+  const named = repeat([...gates(), leaf('l1')]);
+  assert.equal(named.title, '4 gates on docs today');
+  assert.equal(named.target, 'project:app/docs');
+  assert.deepEqual(named.items, ['project:app/docs']);
+  // the project of the newest gate of that worktree (the history counts by worktree alone)
+  assert.equal(repeat([...gates(), leaf('l1'), leaf('l2', { projectId: 'web' }), gate('g5', { projectId: 'web', updated: NOW + 1000 })]).target, 'project:web/docs');
+  // a gate without a worktree is the branch "main"
+  assert.equal(repeat([...gates({ worktree: undefined }), leaf('l1', { worktree: undefined })]).target, 'project:app/main');
+  // no project on the entries: the only project of the config (its branch has a job); none at all: the Jobs pane
+  const lone = { projects: [{ id: 'lone', name: 'Lone', patterns: [], worktrees: [] }] };
+  const orphans = gates({ projectId: undefined });
+  assert.equal(repeat([...orphans, leaf('l1', { projectId: 'lone' })], lone).target, 'project:lone/docs');
+  assert.equal(repeat(orphans).target, 'jobs');
+});
+
+test('the gate-repeats alert names a branch pane only when there is one: gates alone make none, so it opens the Jobs pane', () => {
+  const gate = (id, over = {}) => entry(id, 0, { kind: 'group', class: 'gate', state: 'done', outcome: 'ok', exit: 0, attempts: [], ranOn: null, times: { requested: NOW, ended: NOW }, updated: NOW, projectId: 'app', ...over });
+  const gates = (over) => ['g1', 'g2', 'g3', 'g4'].map((id) => gate(id, over));
+  const lone = { projects: [{ id: 'app', name: 'App', patterns: [], worktrees: [] }] };
+  const repeat = (entries, extra) => deriveAll(stateOf(entries, MACHINES(), extra), NOW).open.find((a) => a.kind === 'gate-repeats');
+  // gates only on "docs", one configured project: no job of that branch
+  const gatesOnly = repeat(gates(), lone);
+  assert.equal(gatesOnly.target, 'jobs');
+  assert.deepEqual(gatesOnly.items, ['jobs']);
+  // gates with no worktree: the branch "main" of the configured project is its idle pane, which exists
+  assert.equal(repeat(gates({ worktree: undefined }), lone).target, 'project:app/main');
+  // the history.csv counts 5 gates on a worktree that has no job and no gate of the journal
+  const history = { days: [{ day: dayOf(NOW), jobs: 9, busySec: 0, failed: 0, abandoned: 0, byClass: {}, byMachine: {}, gates: { 'other-wt': 5 } }], rows: 9, bad: 0, missing: false };
+  const machines = MACHINES();
+  machines[0].history = history;
+  const csv = deriveAll(stateOf([], machines, lone), NOW).open.find((a) => a.kind === 'gate-repeats');
+  assert.equal(csv.title, '5 gates on other-wt today');
+  assert.equal(csv.target, 'jobs');
+  // a job of the branch makes the pane
+  assert.equal(repeat([...gates(), entry('l1', 0, { state: 'done', outcome: 'ok', exit: 0, projectId: 'app' })], lone).target, 'project:app/docs');
+});
 
 test('1: a failure alert that was read is not in the bell and not in "Needs you"', () => {
   const store = storeAt();

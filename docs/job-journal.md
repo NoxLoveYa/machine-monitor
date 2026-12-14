@@ -108,6 +108,7 @@ when it was last written), never under Running or Waiting and in no counter, wit
 | `attempts[]` | One item per try: `n`, `machine`, `started`, `ended`, `outcome`, `exit`, `reason`, `runId`, `log`, `link`. `outcome` is `running`, `ok`, `failed`, `limit` (the time limit ran out), `infra` (the infrastructure ended it, so the job moves or retries) or `stopped`. `link` holds 0 to 4 strings of 6 to 120 characters. |
 | `attempts[].threads`, `attempts[].peakMemMb` | Optional. The threads the scheduler granted the attempt, and the most memory its command held, in MB. The attempt's line in the timeline says "16 threads · peak 3.2 GB"; a peak above `placement.need.memGb` (a need of 0 is no need) is amber and says "(above its 2 GB need)". |
 | `expect` | Optional: `"fail"` on a **fail-first** run, made on purpose against old code to show that a new test catches a bug. Any other value is left out. See below. |
+| `wave` | Optional free text, at most 40 characters (longer is cut): the producer's name for a batch of work. The Jobs pane's Wave filter shows only when an entry has one. |
 | `exit`, `outcome` | Set when the job ends. `outcome` is `ok`, `failed`, `limit`, `infra` (every capable machine dropped it) or `stopped`. |
 | `adopted` | `true` on an entry another process adopted. |
 | `updated` | Epoch ms of the last write. |

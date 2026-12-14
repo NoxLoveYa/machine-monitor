@@ -17,7 +17,7 @@ import { agoShort, coarse, jobDot, jobTone, kindTone, machineDot, OS_NAME, STATU
 import { kindIcon, machineIcon } from './icons.js';
 import { badgesOf, fixedWords, hasSource, isExpectedFail, isFailPassed, isFailure, isGroup, isInfra, isLiveEntry, machineOf, namer, outcomeTone, placementWords, shortOutcome, splitSentence, statsOf, waitSince, waitWords } from './journal-model.js';
 import { jobTitle } from './label.js';
-import { FAILED_FRESH_SEC, finishedAge, groupJobs, groupOfJob, groupSentence, isCoveredRow, isLive, jobSince, jobState, lastSeen, policyOf, POLICY_WARN, policyWords, progressOf, runFailures, runsOf, runsOn, sinceSec, visibleJobs } from './model.js';
+import { FAILED_FRESH_SEC, finishedAge, groupJobs, groupOfJob, groupSel, groupSentence, isCoveredRow, isLive, jobSince, jobState, lastSeen, policyOf, POLICY_WARN, policyWords, progressOf, runFailures, runsOf, runsOn, sinceSec, visibleJobs } from './model.js';
 import { fuzzy } from './palette.js';
 import { jobKey } from './url.js';
 
@@ -42,10 +42,7 @@ const RUNNING_SORT = { running: 0, degraded: 1, queued: 2 };
 
 export const jobSel = (machineId, jobId) => `job:${jobKey(machineId, jobId)}`;
 export const machineSel = (id) => `machine:${id}`;
-export function groupSel(g) {
-  if (g.type === 'project') return `project:${g.projectId}/${g.worktree}`;
-  return g.type === 'label' ? `label:${g.name}` : 'unassigned';
-}
+export { groupSel };
 export const groupTitle = (g) => (g.type === 'project' ? `${g.name} / ${g.worktree}` : g.name);
 
 // A job of a machine that is offline or paused is not "running": its row says when the machine was last seen, is grey, and has no
@@ -328,7 +325,7 @@ function overviewRow(state, { running, queued, failed }) {
 export const splitText = (state) => splitSentence(statsOf(state.journal.entries), nameOfIn(state));
 
 function jobSplitRow(state) {
-  return { key: 'fleet:jobs', sel: 'jobs', type: 'jobs', title: 'Job split', sub: splitText(state), tone: 'cyan', icon: 'queue', iconTone: 'neutral', state: 'overview', accText: '', accTone: '', search: 'job split jobs history scheduler placement where jobs ran' };
+  return { key: 'fleet:jobs', sel: 'jobs', type: 'jobs', title: 'Jobs', sub: splitText(state), tone: 'cyan', icon: 'queue', iconTone: 'neutral', state: 'overview', accText: '', accTone: '', search: 'job split jobs history scheduler placement where jobs ran' };
 }
 
 // The failures of the last hour, newest first, as [{ m, j }]. Their age is counted from each machine's own report (finishedAge), so

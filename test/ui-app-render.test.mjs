@@ -1,6 +1,7 @@
 import test, { mock, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { installDom, writes, settle } from './support/fake-dom.mjs';
+import { dayOf } from '../public/steer-model.js';
 
 // app.js run against the fake DOM: the list, the selection and the address, the detail pane that must not be rebuilt by the clock,
 // the search, the hidden tab and the palette.
@@ -367,7 +368,7 @@ test('a selection of another kind builds a new view; going back builds it again,
   assert.notEqual(p.els.detail.querySelector('.dv'), jobView);
   assert.match(p.els.detail.textContent, /Hardware|CPU/);
   p.row('project:app/main').click();
-  assert.match(p.els.detail.textContent, /Project/);
+  assert.match(p.els.detail.textContent, /Branch/); // the pill: the page's word for a project's worktree is "branch"
   assert.equal(p.title(), 'App / main');
   assert.equal(p.els.detail.querySelectorAll('.jl .row').length, 4, 'the project pane lists its jobs');
 });
@@ -1388,4 +1389,64 @@ test('the toast is announced at most once in 5 seconds: a second error 2 s later
   p.clock.advance(100); // 5 s
   p.tick();
   assert.match(said(), /error: job boom2 failed on Alpha/, 'now');
+});
+
+// The gate-repeats alert ("4 gates on docs today") opens the branch pane when there is one, else the Jobs pane: never an empty
+// selection that the page turns into #sel=overview. A gate makes no branch pane; only a job does.
+test('the gate-repeats alert opens its branch pane when the branch has a job, and the Jobs pane when it has none (gates only, history.csv only)', async () => {
+  const now = Date.now();
+  const MIN = 60_000;
+  const entry = (id, over = {}) => ({
+    schema: 'job-journal/1', id, key: `a/job-journal/${id}`, parent: null, kind: 'test', label: 'cargo test', command: 'cargo test', class: 'win-run', projectId: 'app', worktree: 'docs',
+    origin: { machine: 'a', pid: 4242, pidStart: now - 600 * MIN }, owner: { pid: 4242, pidStart: now - 600 * MIN }, originMachine: 'a', originStatus: 'online', ownerAlive: true, originAlive: true,
+    state: 'done', outcome: 'ok', exit: 0, wait: null, placement: null, times: { requested: now - 3 * MIN, started: now - 2 * MIN, ended: now - MIN },
+    attempts: [{ n: 1, machine: 'a', started: now - 2 * MIN, ended: now - MIN, outcome: 'ok', exit: 0, link: [] }], updated: now - MIN, ranOn: 'a', ranOnStatus: 'online', links: [], folded: [], dispatcherGone: false, ...over,
+  });
+  const today = Math.max(new Date(now).setHours(0, 0, 0, 0), now - 60_000);
+  const gate = (id, over = {}) => entry(id, { kind: 'group', class: 'gate', attempts: [], ranOn: null, times: { requested: today, ended: today }, updated: today, ...over });
+  const gates = (over) => ['g1', 'g2', 'g3', 'g4'].map((id) => gate(id, over));
+  const stateOf = (entries) => ({
+    ...raw([]),
+    journal: { entries, sources: [{ machine: 'a', name: 'job-journal', ok: true, entries: entries.length, live: 0, skipped: { unknownSchema: 0, bad: 0, big: 0, more: 0 } }] },
+  });
+  const withHistory = (state, gatesOf) => {
+    state.machines[0].history = { days: [{ day: dayOf(now), jobs: 9, busySec: 0, failed: 0, abandoned: 0, byClass: {}, byMachine: {}, gates: gatesOf }], rows: 9, bad: 0, missing: false };
+    return state;
+  };
+  // the bell, the Alerts tab "All", the repeat alert, "Open"
+  const open = async (state) => {
+    const p = await boot({ state });
+    p.els.bell.click();
+    p.els.alerts.querySelector('.tab[data-tab="all"]').click();
+    const al = p.els.alerts.querySelectorAll('.al:not(.hist)').find((a) => /gates on .* today/.test(a.querySelector('.t').textContent));
+    assert.ok(al, 'the repeat alert is listed');
+    al.querySelector('.al-open').click();
+    assert.equal(p.els.alerts.open, false, 'opening the target closes the panel');
+    return p;
+  };
+  const jobsPane = async () => {
+    const p = await boot({ hash: '#sel=jobs' });
+    return p.title();
+  };
+  const jobs = await jobsPane();
+  assert.ok(jobs && jobs !== (await boot({ hash: '#sel=overview' })).title(), 'the Jobs pane has a title of its own');
+
+  // the branch has a job: the alert opens its pane (and says "Gates today")
+  const branch = await open(stateOf([...gates(), entry('l1')]));
+  assert.equal(branch.hash(), '#sel=project%3Aapp%2Fdocs');
+  assert.equal(branch.els.detail.querySelector('.jgates').textContent, 'Gates today: 4 (more than 3: a repeat)');
+
+  // gates only: no branch pane, so the Jobs pane
+  const only = await open(stateOf(gates()));
+  assert.equal(only.hash(), '#sel=jobs');
+  assert.equal(only.title(), jobs);
+
+  // gates with no worktree, none of the project's jobs: the only project's "main" is its idle pane, and it exists
+  const main = await open(stateOf(gates({ worktree: undefined })));
+  assert.equal(main.hash(), '#sel=project%3Aapp%2Fmain');
+
+  // the history.csv counts 5 gates on a worktree that has no job and no gate of the journal
+  const csv = await open(withHistory(stateOf([]), { 'other-wt': 5 }));
+  assert.equal(csv.hash(), '#sel=jobs');
+  assert.equal(csv.title(), jobs);
 });

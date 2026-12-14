@@ -132,8 +132,8 @@ export function mountOverview(host) {
   jobsBlock.heading.append(jobsCount);
   // the job journal, in one muted line under the machine cards: where the last jobs ran, and a link to the Jobs pane
   const splitLine = h('span');
-  const splitLink = h('button', { class: 'link', type: 'button', text: 'Open the job split' });
-  splitLink.addEventListener('click', () => host.openJobs && host.openJobs({}));
+  const splitLink = h('button', { class: 'link', type: 'button', text: 'Open Jobs' });
+  splitLink.addEventListener('click', () => host.openJobs && host.openJobs({ t: 'split' }));
   const jobsLine = h('p', { class: 'muted jline', hidden: true }, splitLine, ' ', splitLink);
   const el = h('div', { class: 'dv' }, h('div', { class: 'd-head' }, h('div', { class: 'hx' }, title, lede)), machinesBlock.el, jobsLine, jobsBlock.el);
 
@@ -148,7 +148,7 @@ export function mountOverview(host) {
       lo.replaceChildren(...text.lo.map((piece) => (piece.bad ? h('em', { text: piece.text }) : piece.text)));
     }
     const source = hasSource(state);
-    setText(splitLine, source ? `Job split: ${splitText(state)}.` : '');
+    setText(splitLine, source ? `Jobs: ${splitText(state)}.` : '');
     setHidden(jobsLine, !source);
     const fleet = fleetOf(state, now);
     syncList(cards, fleet, (f) => f.id, (f) => createCard(host, f), (card, f) => updateCard(card, f, state.machines.find((m) => m.id === f.id), now, ctx.history.get(f.id)));

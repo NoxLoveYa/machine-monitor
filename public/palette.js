@@ -124,7 +124,7 @@ export function buildIndex(state, now, { view = '', filter = '', keysOn = true, 
   out.push(item('action:keys', 'action', keysOn ? 'Turn single-key shortcuts off' : 'Turn single-key shortcuts on', '', { kind: 'action', name: 'keys' }, { keywords: 'keyboard keys 1 2 3', icon: 'cog', right: 'action' }));
   out.push(item('action:shader', 'action', shaderOn ? 'Turn the background animation off' : 'Turn the background animation on', '', { kind: 'action', name: 'shader' }, { keywords: 'shader background gpu beams animation motion', icon: 'pulse', right: 'action' }));
   out.push(item('action:help', 'action', 'Keyboard shortcuts', '', { kind: 'action', name: 'help' }, { keywords: 'keys help ?', icon: 'queue', right: 'action' }));
-  if (hasSource(state)) out.push(item('action:jobs', 'action', 'Show the job split', '', { kind: 'action', name: 'jobs' }, { keywords: 'jobs job split scheduler history placement where ran', icon: 'queue', right: 'action' }));
+  if (hasSource(state)) out.push(item('action:jobs', 'action', 'Show Jobs', '', { kind: 'action', name: 'jobs', filter: { t: 'split' } }, { keywords: 'jobs job split scheduler history placement where ran', icon: 'queue', right: 'action' }));
   [['overview', 'Overview', '', 'grid'], ['projects', 'Projects', '1', 'branch'], ['machines', 'Machines', '2', 'desktop'], ['activity', 'Recently finished', '3', 'ok']].forEach(([id, title, key, glyph]) => {
     out.push(item(`view:${id}`, 'view', title, 'view', { kind: 'view', view: id }, { key, current: view === id, icon: glyph, iconTone: id === 'projects' ? 'violet' : 'neutral', right: 'view' }));
   });
