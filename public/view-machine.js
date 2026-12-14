@@ -7,7 +7,7 @@ import { block, banner, factRows, headIcon, setTile, syncItems, syncKv, tile } f
 import { gapOf } from './history.js';
 import { machineIcon } from './icons.js';
 import { dispatchLine, hasSource, machineLine, statsOf } from './journal-model.js';
-import { machineJobRows, nameOfIn } from './list-model.js';
+import { machineJobRows, machineWaitingRows, nameOfIn } from './list-model.js';
 import { createRow, updateRow } from './list-row.js';
 import { gpusOf, isLive, policyOf } from './model.js';
 
@@ -33,10 +33,14 @@ export function mountMachine(host) {
   const tiles = h('div', { class: 'tiles gauges two' }, ...gauges.map((t) => t.el));
   const hardware = h('dl', { class: 'kv' });
   const hardwareBlock = block('Hardware and power', hardware);
+  const connection = h('dl', { class: 'kv' });
+  const connectionBlock = block('Connection', connection);
   const notes = h('div', { class: 'notes' });
   const queues = h('div', { class: 'queues' });
   const jobs = h('div', { class: 'jl', role: 'list', 'aria-label': 'Jobs on this machine' });
   const jobsBlock = block('Jobs on this machine', jobs);
+  const waiting = h('div', { class: 'jl', role: 'list', 'aria-label': 'Jobs waiting for this machine' });
+  const waitingBlock = block('Waiting for this machine', waiting);
   // the job journal's view of this machine, under its jobs: where the last 100 jobs ran, and what it dispatches
   const split = h('p', { class: 'muted jsum' });
   const dispatching = h('p', { class: 'muted jsum' });
@@ -44,7 +48,7 @@ export function mountMachine(host) {
   const jobsLine = h('div', { class: 'jline' }, split, dispatching, allJobs);
   let machineId = '';
   allJobs.addEventListener('click', () => host.openJobs && host.openJobs({ m: machineId, t: 'history' }));
-  const el = h('div', { class: 'dv' }, h('div', { class: 'd-head' }, head.el, h('div', { class: 'hx' }, title, crumbs), pill), note.el, tiles, hardwareBlock.el, notes, queues, jobsBlock.el, jobsLine);
+  const el = h('div', { class: 'dv' }, h('div', { class: 'd-head' }, head.el, h('div', { class: 'hx' }, title, crumbs), pill), note.el, tiles, hardwareBlock.el, connectionBlock.el, notes, queues, jobsBlock.el, waitingBlock.el, jobsLine);
 
   function updateNotes(m) {
     syncList(
@@ -110,7 +114,7 @@ export function mountMachine(host) {
       : hostKey
         ? `${m.error} · Run ssh to this machine once by hand, check the fingerprint and accept it. The monitor never adds host keys.`
         : m.status === 'offline'
-          ? `Offline${ageSec !== null ? ` for ${agoShort(ageSec).replace(' ago', '')}` : ''}${m.error ? ` · ${m.error}` : ''} · showing the last values`
+          ? `Not answering${ageSec !== null ? ` · last seen ${agoShort(ageSec)}` : ''}${m.error ? ` · ${m.error}` : ''}`
           : m.error
             ? `Degraded · ${m.error}`
             : noData.length
@@ -148,11 +152,18 @@ export function mountMachine(host) {
     const shown = factRows(rows);
     setHidden(hardwareBlock.el, shown.length === 0);
     syncKv(hardware, shown);
+    // how the monitor reaches it: ssh (one session when the machine keeps one) or this machine, how often it asks, how old the last answer is
+    const poll = ageSec === null ? '' : `last answer ${ageSec < 60 ? `${ageSec.toFixed(1)} s` : duration(ageSec)} ago`;
+    const reach = [m.transport === 'ssh' ? (m.persistent ? 'ssh · one session' : 'ssh') : 'this machine', Number.isFinite(m.intervalMs) ? `every ${duration(m.intervalMs / 1000)}` : '', m.paused ? 'paused in the config' : poll].filter(Boolean).join(' · ');
+    syncKv(connection, factRows([['Connection', reach]]));
     updateNotes(m);
     updateQueues(m);
     const jobRows = machineJobRows(ctx.state, m, now);
     setHidden(jobsBlock.el, jobRows.length === 0);
     syncList(jobs, jobRows, (r) => r.key, () => createRow(host, { inPane: true }), (rowEl, r) => updateRow(rowEl, r, false));
+    const waitingRows = machineWaitingRows(ctx.state, m, now);
+    setHidden(waitingBlock.el, waitingRows.length === 0);
+    syncList(waiting, waitingRows, (r) => r.key, () => createRow(host, { inPane: true }), (rowEl, r) => updateRow(rowEl, r, false));
 
     machineId = m.id;
     const entries = ctx.state.journal?.entries || [];

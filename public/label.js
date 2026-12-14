@@ -4,7 +4,7 @@
 //   jobTitle(e)   the title of a row, a pane heading, an alert and a palette result
 //   jobChips(e)   the one chip a row may carry
 
-import { badgesOf, commandKey, isGroup } from './journal-model.js';
+import { badgesOf, commandKey, isGroup, waitReasons } from './journal-model.js';
 
 const TITLE_MAX = 80;
 const cut = (text, n = TITLE_MAX) => (text.length > n ? `${text.slice(0, n - 1)}…` : text);
@@ -212,6 +212,17 @@ function describeTokens(stripped, raw, depth) {
   }
   // anything else is already readable (a label such as "Ghidra analysis"): left as it is
   return { title: t.join(' ') };
+}
+
+// The short why of a row's sub-line: a placement word (fastest free, pinned, only machine, fallback, -Local) for a job that has a
+// machine, the wait's reason kind (held, full, exclusive, unreachable) for one that waits. The scheduler's own sentence is for the pane.
+const PLACEMENT_WORDS = { fastest: 'fastest free', pinned: 'pinned', only: 'only machine', fixed: 'only machine', fallback: 'fallback', owner: '-Local' };
+export function shortWhy(e, waiting = false) {
+  if (waiting) {
+    const kind = waitReasons(e, (id) => id).kinds[0];
+    return kind && kind !== 'other' ? kind : '';
+  }
+  return PLACEMENT_WORDS[e.placement?.kind] ?? '';
 }
 
 // The chips of a row, one at most: [{ text, tone }]. The most telling first: infra, failed as expected, fail-first run passed,

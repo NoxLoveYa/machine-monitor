@@ -33,6 +33,8 @@ const stateOf = (entries) => normalizeState({ generatedAt: NOW, config: { versio
 
 // what an open alert is about: the runs of its alerts
 const attention = (state) => deriveAlerts(state, NOW).flatMap((a) => a.items);
+// What the red counters used to count, now from the alerts: the failed runs behind the open failure alerts (an alert holds one per run).
+const failures = (state) => deriveAlerts(state, NOW).filter((a) => ['job-failed', 'gate-failed', 'job-hung'].includes(a.kind)).reduce((n, a) => n + a.count, 0);
 const sel = (id) => `run:main/job-journal/${id}`;
 const fixedIds = (entries) => [...fixedSinceOf(entries)].map(([e, p]) => `${e.id}<${p.id}`);
 
@@ -40,8 +42,7 @@ test('fail then pass of the same command and worktree: out of Needs attention, n
   const state = stateOf([entry('bad', 14), passed('good', 5)]);
   const list = buildList(state, NOW);
   assert.deepEqual(attention(state), []);
-  assert.equal(list.counts.failed, 0, 'the header chip');
-  assert.equal(list.counts.targets.failed, '');
+  assert.equal(failures(state), 0, 'no failure to count');
   assert.equal(list.sections.find((s) => s.id === 'fleet').rows[0].sub.includes('failed'), false, 'the Overview row');
   assert.equal(fleetOf(state, NOW).find((f) => f.id === 'builder').failed, 0, 'the fleet tile');
   assert.deepEqual(runFailures(state, NOW, 3600), []);
@@ -70,7 +71,7 @@ test('fail then pass of the same command and worktree: out of Needs attention, n
 test('the failure with no later pass stays a failure; one that is fixed leaves the other alone', () => {
   const state = stateOf([entry('bad', 14), entry('bad2', 12, { command: 'cargo test -p net', label: 'cargo test -p net' }), passed('good', 5, { command: 'cargo test -p net', label: 'cargo test -p net' })]);
   assert.deepEqual(attention(state), [sel('bad')]);
-  assert.equal(buildList(state, NOW).counts.failed, 1);
+  assert.equal(failures(state), 1);
   assert.equal(fleetOf(state, NOW).find((f) => f.id === 'builder').failed, 1);
   assert.equal(statsOf(state.journal.entries).machines.builder.failures, 1);
 });
@@ -95,7 +96,7 @@ test('a pass of a different command, worktree or project never clears; a pass be
     const entries = [bad, other];
     assert.deepEqual(fixedIds(entries), [], name);
     const state = stateOf(entries);
-    assert.equal(buildList(state, NOW).counts.failed, other.outcome === 'failed' ? 2 : 1, name);
+    assert.equal(failures(state), other.outcome === 'failed' ? 2 : 1, name);
     assert.ok(attention(state).includes(sel('bad')), name);
   }
   assert.deepEqual(fixedIds([bad, passed('p', 5, { command: 'cargo test -p a' })]), ['bad<p'], 'the same command does clear');
@@ -120,9 +121,9 @@ test('a time limit and an infra failure are fixed since too; the first later pas
   assert.deepEqual(fixedIds(entries).sort(), ['infra<first', 'limit<first']);
   const state = stateOf(entries);
   assert.deepEqual(attention(state), []);
-  assert.equal(buildList(state, NOW).counts.failed, 0);
+  assert.equal(failures(state), 0);
   const row = buildList(state, NOW).sections.find((s) => s.id === 'recent').rows.find((r) => r.sel === sel('infra'));
-  assert.deepEqual(row.badges.map((b) => b.tone), ['', ''], 'the infra badge is no longer amber');
+  assert.deepEqual(row.badges.map((b) => b.tone), [''], 'one chip, the fixed-since words: the infra chip is gone, and it is no longer amber');
   assert.notEqual(row.accTone, 'orange');
   assert.notEqual(row.st, 'warn');
 });
@@ -144,12 +145,12 @@ test('an expect "fail" entry is unchanged: failed as expected, or a warning when
   assert.deepEqual(attention(warn).sort(), [sel('bad'), sel('surprise')]);
   const sr = buildList(warn, NOW).sections.find((s) => s.id === 'recent').rows.find((r) => r.sel === sel('surprise'));
   assert.deepEqual(sr.badges, [{ text: 'fail-first run passed', tone: 'orange' }]);
-  assert.equal(buildList(warn, NOW).counts.failed, 1);
+  assert.equal(failures(warn), 1);
 
   // a fail-first run that could not start (exit 127) is a failure with no "expect" words: the rule leaves it as it is
   const noStart = entry('nostart', 30, { expect: 'fail', exit: 127 });
   assert.deepEqual(fixedIds([noStart, later]), []);
-  assert.equal(buildList(stateOf([noStart, later]), NOW).counts.failed, 1);
+  assert.equal(failures(stateOf([noStart, later])), 1);
   assert.deepEqual(badgesOf(expected), [{ text: 'failed as expected', tone: '' }]);
 });
 
@@ -162,7 +163,7 @@ test('a gate with one fixed child (and nothing failing for real) is fixed since:
   const state = stateOf(entries);
   assert.deepEqual(attention(state), []);
   const list = buildList(state, NOW);
-  assert.equal(list.counts.failed, 0);
+  assert.equal(failures(state), 0);
   assert.deepEqual(runFailures(state, NOW, 3600), []);
   assert.equal(fleetOf(state, NOW).find((f) => f.id === 'builder').failed, 0);
   const gate = runsOf(state).find((r) => r.e.id === 'g1');
@@ -181,10 +182,10 @@ test('a gate with one fixed child (and nothing failing for real) is fixed since:
 
 test('a gate is not fixed while a child still fails; its own later pass of the same command fixes it', () => {
   const real = stateOf([GATE(), child('c1', 29), fix('c1', 5), child('c2', 28)]);
-  assert.deepEqual(attention(real), [sel('g1'), sel('c2')], 'one alert, the gate\'s, with the failing child as an item (not an alert of its own)');
+  assert.deepEqual(attention(real), [sel('g1'), sel('c2'), 'label:app'], 'one alert, the gate\'s, with the failing child as an item (not an alert of its own), then its branch');
   assert.equal(deriveAlerts(real, NOW).length, 1);
   assert.equal(runsOf(real).find((r) => r.e.id === 'g1').fixedBy, null);
-  assert.equal(buildList(real, NOW).counts.failed, 1);
+  assert.equal(failures(real), 1);
   // children gone from the window: the gate's own later pass is what fixes it
   const alone = stateOf([GATE(), passed('g2', 5, { kind: 'group', class: 'gate', label: 'gate on builder', command: 'gate.ps1  -Machine builder', attempts: [] })]);
   assert.deepEqual(attention(alone), []);
@@ -199,9 +200,9 @@ test('the totals agree everywhere: one fixed and one open failure', () => {
   const entries = [entry('a', 40, { command: 'cargo test -p a' }), passed('a-fix', 10, { command: 'cargo test -p a' }), entry('b', 12, { command: 'cargo test -p b' })];
   const state = stateOf(entries);
   const list = buildList(state, NOW);
-  assert.equal(list.counts.failed, 1);
+  assert.equal(failures(state), 1);
   assert.deepEqual(attention(state), [sel('b')]);
-  assert.match(list.sections.find((s) => s.id === 'fleet').rows[0].sub, /1 failed/);
+  assert.doesNotMatch(list.sections.find((s) => s.id === 'fleet').rows[0].sub, /failed/, 'failures are alerts: the Overview row does not say them');
   assert.equal(fleetOf(state, NOW).find((f) => f.id === 'builder').failed, 1);
   assert.equal(groupJobs(state).reduce((n, g) => n + g.counts.failed, 0), 1);
   const stats = statsOf(state.journal.entries);

@@ -157,7 +157,7 @@ test('6: a gate that failed because one of its jobs failed is one alert, the gat
   const alerts = deriveAlerts(stateOf([gate, kid]), NOW);
   assert.equal(alerts.length, 1);
   assert.deepEqual([alerts[0].kind, alerts[0].key], ['gate-failed', 'gate:app/docs/powershell -NoProfile -File scripts\\checks.ps1']);
-  assert.deepEqual(alerts[0].items, ['run:main/job-journal/g1', 'run:main/job-journal/k1']);
+  assert.deepEqual(alerts[0].items, ['run:main/job-journal/g1', 'run:main/job-journal/k1', 'label:app'], 'the runs, then the branch (a gate is no row of it, so the alert names it)');
   assert.match(alerts[0].title, /^gate failed at cargo clippy$/);
   assert.match(alerts[0].sub, /1 failing job$/);
   // a gate whose job is gone from the window is still one

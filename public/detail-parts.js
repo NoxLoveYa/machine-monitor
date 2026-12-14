@@ -20,7 +20,7 @@ export function tile(label, { gauge = false, spark = false } = {}) {
   const chart = spark ? createSpark(44) : null;
   const bar = gauge && !spark ? h('div', { class: 'bar' }, h('i')) : null;
   const el = h('div', { class: 'tile spot' }, h('div', { class: 'tl' }, name), h('div', { class: 'tv' }, value, unit), sub, bar, chart && chart.el);
-  return { el, name, unit, sub, bar, chart, value: ticker(value) };
+  return { el, name, unit, sub, bar, chart, value: ticker(value, { roll: false }) };
 }
 
 // Fills a tile: `big` (text), `unit`, `sub`, and for a gauge the percentage (null: no bar). A sparkline tile takes its tone from the

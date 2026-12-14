@@ -191,7 +191,7 @@ test('filters: a chip, a select, the outcome and a text each narrow the queue an
   p.chips('Machine').find((b) => label(b) === 'Mini').click();
   assert.equal(p.hash(), '#sel=jobs&t=history&m=mini');
   assert.deepEqual(pressed(p.chips('Machine')), ['Mini']);
-  assert.ok(history().length > 0 && history().every((r) => p.sub(r).startsWith('Mini')), 'only what ran on Mini');
+  assert.ok(history().length > 0 && history().every((r) => p.sub(r).split(' · ').includes('Mini')), 'only what ran on Mini (the sub-line is branch, machine, why)');
   p.chips('Outcome').find((b) => label(b) === 'failed').click();
   assert.equal(p.hash(), '#sel=jobs&t=history&m=mini&o=failed');
   assert.ok(history().length > 0 && history().every((r) => /^(failed|time limit)/.test(p.acc(r))), 'failed ones (or past their time limit), with the word');
@@ -199,10 +199,11 @@ test('filters: a chip, a select, the outcome and a text each narrow the queue an
   assert.deepEqual(branch.children.map((o) => o.textContent), ['All branches', 'app/app-wt-a', 'app/app-wt-b']);
   assert.deepEqual(cls.children.map((o) => o.textContent), ['All classes', 'bash-test', 'compile', 'gate', 'heavy-test', 'portable-test']);
   assert.deepEqual(project.children.map((o) => o.textContent), ['All projects', 'app']);
+  const before = history().length;
   cls.value = 'compile';
   cls.dispatch('change');
   assert.equal(p.hash(), '#sel=jobs&t=history&m=mini&o=failed&c=compile');
-  assert.ok(history().every((r) => p.sub(r).includes('compile')), 'only the class');
+  assert.ok(history().length > 0 && history().length < before, 'only the class (the class is no longer in a row: it is the select and the search)');
   const search = p.pane().querySelector('.jq');
   search.value = 'cargo check';
   search.dispatch('input');
@@ -251,15 +252,9 @@ test('the filters come back from the address on load, and a link to the pane fro
   assert.equal(q.title(), 'Jobs');
   assert.match(q.pane().querySelector('.jtab[aria-selected="true"]').textContent, /^History \d+$/);
   assert.deepEqual(pressed(q.chips('Machine')), ['Builder']);
-  // the Overview: one muted line with the split and a link
+  // the Overview has no split line: the Jobs row of the list is the door, and the Today line links to the steering figures
   const o = await boot({ hash: '#sel=overview' });
-  const overview = o.els.detail.querySelector('.jline');
-  assert.equal(overview.hidden, false);
-  assert.equal(overview.textContent, 'Jobs: last 100 finished + 3 live · Mini 46 · Builder 44 · Main 5 (4 fallback, 1 -Local) · 3 ran nowhere · 1 waiting · 4 gates. Open Jobs');
-  overview.querySelector('.link').click();
-  assert.equal(o.title(), 'Jobs');
-  assert.equal(o.hash(), '#sel=jobs&t=split', 'the link is to the split of the jobs');
-  assert.equal(o.pane().querySelector('.jtab[aria-selected="true"]').textContent, 'Split');
+  assert.equal(o.els.detail.querySelector('.jline'), null);
 });
 
 test('at 360 px: the same pane, the table\'s cells carry their labels so a row is a two-line card, the chips scroll sideways, the touch targets are 44 px', async () => {
@@ -591,7 +586,7 @@ test('state filter and groups: the state chips name Running, Waiting, Failed and
   assert.match(figures[0], /^(\d+) jobs · 4 gates · wait p90 \S+$/, 'Builder: its jobs and gates, and the p90 of their waits');
   assert.equal(p.lists().length, 4, 'one list per group');
   assert.equal(p.lists().reduce((n, l) => n + p.rows(l).length, 0), 100, 'every finished job is in one group');
-  assert.ok(p.rows(p.lists()[2]).every((r) => p.sub(r).startsWith('Mini')));
+  assert.ok(p.rows(p.lists()[2]).every((r) => p.sub(r).split(' · ').includes('Mini')));
   // no group: no header
   p.select('Group').value = 'none';
   p.select('Group').dispatch('change');
@@ -768,10 +763,10 @@ test('H1: the tabs answer ← → (wrapping), Home and End, move the focus with 
   }
 });
 
-test('H2: a link into Jobs lands on the tab it is about (Overview: Split, a machine\'s jobs: History); the palette\'s "Show Jobs" opens the Split', async () => {
+test('H2: a link into Jobs lands on the tab it is about (Overview: Steering, a machine\'s jobs: History); the palette\'s "Show Jobs" opens the Split', async () => {
   const o = await boot({ hash: '#sel=overview' });
-  o.els.detail.querySelector('.jline .link').click();
-  assert.equal(o.hash(), '#sel=jobs&t=split');
+  o.els.detail.querySelector('.today .link').click();
+  assert.equal(o.hash(), '#sel=jobs&t=steering');
   const m = await boot({ hash: '#sel=machine%3Abuilder' });
   m.els.detail.querySelector('.jline .link').click();
   assert.equal(m.hash(), '#sel=jobs&m=builder&t=history');

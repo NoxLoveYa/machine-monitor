@@ -13,9 +13,6 @@
   <canvas id="bg" aria-hidden="true" hidden></canvas>
   <main class="stage" id="stage">
     <div class="win" id="win">
-      <!-- tall screens: the brand sits above the window as a badge, with the fleet facts (the footer drops its logo and name there) -->
-      <div class="eyebrow" aria-hidden="true"><span class="logo"><svg class="i" viewBox="0 0 24 24"><path d="M3 12h4l2.5-6 5 12 2.5-6H21"/></svg></span><b>Machine Monitor</b><span class="sep"></span><span id="estat"></span></div>
-      <span class="gb" aria-hidden="true"></span>
       <header class="cmd">
         <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.5 4a6.5 6.5 0 1 0 0 13a6.5 6.5 0 1 0 0-13z M20 20l-4.8-4.8"/></svg>
         <input id="q" type="text" role="combobox" aria-expanded="true" aria-controls="list" aria-autocomplete="list" placeholder="Search machines, projects, jobs…" aria-label="Filter the list" autocomplete="off" spellcheck="false">
@@ -34,7 +31,7 @@
         <section class="detail" id="detail" aria-label="Details"></section>
       </div>
       <footer class="foot">
-        <div class="l"><span class="logo" aria-hidden="true"><svg class="i" viewBox="0 0 24 24"><path d="M3 12h4l2.5-6 5 12 2.5-6H21"/></svg></span><b>Machine Monitor</b><span class="sep hide-s"></span><span class="hide-s" id="fstat"></span></div>
+        <div class="l"><span class="logo" aria-hidden="true"><svg class="i" viewBox="0 0 24 24"><path d="M3 12h4l2.5-6 5 12 2.5-6H21"/></svg></span><b>Machine Monitor</b></div>
         <div class="r"><button type="button" id="openBtn">Show details <kbd>↵</kbd></button><span class="sep hide-s"></span><button type="button" class="hide-s" id="actBtn">Actions <kbd>Ctrl</kbd><kbd>K</kbd></button></div>
       </footer>
     </div>

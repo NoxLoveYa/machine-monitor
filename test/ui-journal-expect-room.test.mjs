@@ -12,6 +12,8 @@ import { installDom } from './support/fake-dom.mjs';
 
 const MIN = 60_000;
 const NOW = 1_800_000_000_000;
+// What the red counters used to count, now from the alerts: the failed runs behind the open failure alerts (an alert holds one per run).
+const failures = (state) => deriveAlerts(state, NOW).filter((a) => ['job-failed', 'gate-failed', 'job-hung'].includes(a.kind)).reduce((n, a) => n + a.count, 0);
 let dom;
 afterEach(() => dom?.restore());
 
@@ -65,8 +67,8 @@ test('expected failure: no alert, not in the failed counters, in Recently finish
   const sel = (section) => list.sections.find((s) => s.id === section)?.rows.map((r) => r.sel) ?? [];
   assert.deepEqual(deriveAlerts(state, NOW).map((a) => a.items[0]).sort(), ['run:main/job-journal/plain', 'run:main/job-journal/surprise'], 'the plain failure and the fail-first run that passed: an expected failure raises no alert');
   assert.deepEqual(sel('recent').sort(), ['run:main/job-journal/expected', 'run:main/job-journal/fine', 'run:main/job-journal/plain', 'run:main/job-journal/surprise']);
-  assert.equal(list.counts.failed, 1, 'the glance chip and the Overview count the plain failure only');
-  assert.equal(list.sections.find((s) => s.id === 'fleet').rows[0].sub.includes('1 failed'), true);
+  assert.equal(failures(state), 1, 'the plain failure only: the expected one is no failure');
+  assert.equal(list.sections.find((s) => s.id === 'fleet').rows[0].sub.includes('failed'), false, 'failures are alerts: the Overview row does not say them');
   assert.equal(fleetOf(state, NOW).find((f) => f.id === 'builder').failed, 1, 'the fleet tile');
 
   const stats = splitStats(state.journal.entries);
@@ -91,7 +93,7 @@ test('a gate with one expected-fail child is no failure: not in runFailures, not
   const state = stateOf([GATE, child]);
   assert.deepEqual(runFailures(state, NOW, 3600), []);
   const list = buildList(state, NOW);
-  assert.equal(list.counts.failed, 0);
+  assert.equal(failures(state), 0);
   assert.deepEqual(deriveAlerts(state, NOW), [], 'no alert either');
   assert.equal(fleetOf(state, NOW).find((f) => f.id === 'builder').failed, 0);
   assert.equal(groupJobs(state).reduce((n, g) => n + g.counts.failed, 0), 0, 'the project groups count no failed job');
@@ -115,14 +117,13 @@ test('a fail-first run that could not start (exit 126, 127) is a failure; one th
   }
   for (const exit of [1, 101, 2]) assert.equal(isExpectedFail(entry('x', { expect: 'fail', exit })), true, `exit ${exit}`);
   assert.equal(isExpectedFail(entry('x', { exit: 1 })), false, 'no expect: a plain failure');
-  assert.equal(buildList(stateOf([entry('x', { expect: 'fail', exit: 127 })]), NOW).counts.failed, 1);
+  assert.equal(failures(stateOf([entry('x', { expect: 'fail', exit: 127 })])), 1);
 });
 
 test('an entry without the field behaves as before: a failure is red, an error alert, and in the totals', () => {
   const state = stateOf([PLAIN]);
-  const list = buildList(state, NOW);
   assert.deepEqual(deriveAlerts(state, NOW).map((a) => [a.sev, a.items]), [['error', ['run:main/job-journal/plain']]]);
-  assert.equal(list.counts.failed, 1);
+  assert.equal(failures(state), 1);
   assert.equal(outcomeTone(PLAIN), 'red');
   assert.equal(outcomeWords(PLAIN), 'Failed · exit 101');
   assert.deepEqual(badgesOf(PLAIN), []);
@@ -137,7 +138,7 @@ test('fail-first run that passed: a warning alert for a day, amber in its row, w
   assert.equal(row.sel, 'run:main/job-journal/surprise');
   assert.equal(row.accTone, 'orange');
   assert.deepEqual(row.badges, [{ text: 'fail-first run passed', tone: 'orange' }]);
-  assert.equal(list.counts.failed, 0, 'a warning is not a failure');
+  assert.equal(failures(state), 0, 'a warning is not a failure');
   assert.equal(outcomeWords(SURPRISE), 'Fail-first run passed');
   assert.equal(outcomeTone(SURPRISE), 'orange');
   const [alert] = deriveAlerts(state, NOW);

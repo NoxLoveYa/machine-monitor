@@ -91,8 +91,11 @@ const isDigit = (ch) => ch >= '0' && ch <= '9';
 // without digits (a placeholder dash), keep the colour of the digits.
 const isSecondsDigit = (chars, i) => isDigit(chars[i]) && chars[i + 1] === 's' && i + 2 === chars.length;
 const lastDigit = (chars) => chars.findLastIndex(isDigit);
+// "4m 48s", "1h 05m": an elapsed time. It never rolls: every digit of it is still, whatever the ticker is told.
+const ELAPSED = /^(?:\d+[dhms] ?)+$/;
 
-export function ticker(el) {
+// `roll: false` makes a ticker whose digits never roll (they land at once): only the four counters of the page roll.
+export function ticker(el, { roll = true } = {}) {
   el.classList.toggle('tk', true);
   let current = null; // the text shown
   let shape = null; // its characters
@@ -113,11 +116,12 @@ export function ticker(el) {
         else delete el.dataset.still;
       }
       const same = shape !== null && shape.length === chars.length && chars.every((ch, i) => isDigit(ch) === isDigit(shape[i]));
+      const fixed = !roll || ELAPSED.test(str); // no digit of it rolls
       if (same) {
         chars.forEach((ch, i) => {
           const node = el.children[i + 1];
           if (isDigit(ch)) {
-            setData(node, 'still', isSecondsDigit(chars, i) ? '' : null);
+            setData(node, 'still', fixed || isSecondsDigit(chars, i) ? '' : null);
             node.firstChild.style.setProperty('--d', ch);
           } else setText(node, ch);
         });
@@ -131,7 +135,7 @@ export function ticker(el) {
             if (!isDigit(ch)) return h('span', { class: unitFrom && i >= unitFrom ? 'u' : '', text: ch, 'aria-hidden': 'true' });
             const strip = h('span', { class: 's' }, ...DIGITS.map((n) => h('span', { text: n })));
             strip.style.setProperty('--d', ch);
-            return h('span', { class: 'd', 'aria-hidden': 'true', 'data-still': isSecondsDigit(chars, i) ? '' : null }, strip);
+            return h('span', { class: 'd', 'aria-hidden': 'true', 'data-still': fixed || isSecondsDigit(chars, i) ? '' : null }, strip);
           }),
         );
       }

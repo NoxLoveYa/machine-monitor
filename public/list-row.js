@@ -25,7 +25,7 @@ export function createRow(host, { inPane = false } = {}) {
   const kids = [ico, h('span', { class: 'rt' }, h('span', { class: 'tt' }, title, badges), sub), h('span', { class: 'acc' }, label, bar, pc, text)];
   const rowEl = inPane ? h('button', { class: 'row', type: 'button' }, ...kids) : h('div', { class: 'row', role: 'option', 'aria-selected': 'false', id: `row-${++seq}` }, ...kids);
   const el = inPane ? h('div', { class: 'li', role: 'listitem' }, rowEl) : rowEl;
-  el.parts = { ico, svg, title, sub, label, bar, pc, text, badges, ticker: ticker(pc), row: null, state: undefined, rowEl };
+  el.parts = { ico, svg, title, sub, label, bar, pc, text, badges, ticker: ticker(pc, { roll: false }), row: null, state: undefined, rowEl };
   rowEl.parts = el.parts;
   rowEl.addEventListener('click', (e) => host.select(el.parts.row, e));
   return el;

@@ -384,6 +384,7 @@ export class Poller {
         name: m.cfg.name,
         os: m.cfg.os,
         transport: m.cfg.transport,
+        persistent: m.cfg.persistent === true,
         paused: m.cfg.paused === true,
         projects: m.cfg.projects || [],
         status: m.status,
