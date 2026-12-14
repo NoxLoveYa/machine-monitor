@@ -146,6 +146,21 @@ test('parse: an owner that is gone, alive, or a recycled pid (another start time
   assert.deepEqual([none.originAlive, none.ownerAlive], [undefined, undefined], 'no process snapshot: no claim');
 });
 
+test('parse: a waiting entry whose owner started after the process snapshot is "not seen yet", never "gone"', () => {
+  // the snapshot was taken, then the dispatcher started and wrote its waiting entry, then the journal was read in the same frame
+  const procs = [proc(100, 1, 'pwsh.exe', 'pwsh other.ps1', 600)];
+  const shared = { _procs: procs, _procsNow: ORIGIN_NOW };
+  const waiting = (id, startedAgo, pid = 777) => line(live(id, { pid, startedAgo, state: 'waiting', placement: null, attempts: [], wait: { since: ago(startedAgo), position: 1, of: 1, machines: [{ machine: 'builder', why: 'busy flag' }] } }));
+  const by = Object.fromEntries(read([waiting('fresh', -2000), waiting('edge', 3000), waiting('old', 120_000), waiting('later', -3_600_000)], { dir: '/j' }, ctx({ shared })).journal.entries.map((e) => [e.id, e]));
+  assert.deepEqual([by.fresh.originAlive, by.fresh.ownerAlive], [undefined, undefined], 'started 2 s after the snapshot: it cannot be in it');
+  assert.deepEqual([by.edge.originAlive, by.edge.ownerAlive], [undefined, undefined], 'started within the 5 s tolerance before the snapshot');
+  assert.deepEqual([by.old.originAlive, by.old.ownerAlive], [false, false], 'two minutes old and in no snapshot: really gone');
+  assert.deepEqual([by.later.originAlive, by.later.ownerAlive], [false, false], 'a start an hour after the snapshot is no start of this poll');
+  // the same fresh entry once the next snapshot has the process: alive
+  const next = read([waiting('fresh', 12_000)], { dir: '/j' }, ctx({ shared: { _procs: [...procs, proc(777, 1, 'pwsh.exe', 'pwsh job.ps1', 12)], _procsNow: ORIGIN_NOW } })).journal.entries[0];
+  assert.deepEqual([next.originAlive, next.ownerAlive], [true, true]);
+});
+
 test('parse: liveness uses the snapshot\'s clock: a journal section read 8 s after the processes does not shift the start times', () => {
   // the process started 120 s before the snapshot; the journal section prints its clock 8 s after the snapshot's
   const procs = [proc(100, 1, 'pwsh.exe', 'pwsh job.ps1', 120)];

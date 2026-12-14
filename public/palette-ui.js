@@ -11,6 +11,8 @@ const SHORTCUTS = [
   [['?'], 'Show these shortcuts'],
   [['1', '2', '3'], 'Jump to Projects, Machines, Recently finished (in the search field a digit is text)'],
   [['↑', '↓'], 'Move the selection in the list (from the list or the search field; inside the details they scroll)'],
+  [['N'], 'Open the alerts'],
+  [['R', 'Shift R'], 'In the alerts: mark the focused alert read, mark all read'],
   [['A letter'], 'Type to filter the list'],
   [['Enter'], 'Show the details (small screens)'],
   [['Esc'], 'Close the palette, else clear the search; inside the details, back to the list'],
@@ -19,14 +21,14 @@ const SHORTCUTS = [
 const kbd = (text) => h('span', { class: 'kbd', text });
 
 // The icon and tone of an item that gives none (a test's entry, a future kind), and the heading of each kind of item.
-const TYPE_ICON = { action: 'cog', view: 'grid', filter: 'queue', machine: 'desktop', group: 'branch', job: 'job' };
+const TYPE_ICON = { action: 'cog', view: 'grid', filter: 'queue', machine: 'desktop', group: 'branch', job: 'job', alert: 'warn' };
 const TYPE_TONE = { view: 'violet', action: 'accent', filter: 'gray' };
 const TYPE_HEADING = { action: 'Actions', machine: 'Machines', group: 'Projects', job: 'Jobs' };
 
 // The heading above a result: shown only while the text is empty (a typed query lists by match, not by kind). null: none.
 function headingOf(item, prefixType) {
   if (prefixType) return TYPE_HEADING[prefixType] || null;
-  if (item.attention) return 'Needs attention';
+  if (item.attention) return 'Unread alerts';
   return item.type === 'view' ? 'Go to' : item.type === 'filter' ? 'Show' : null;
 }
 

@@ -2,9 +2,10 @@ import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { installDom } from './support/fake-dom.mjs';
 import { fleetOf, mood, normalizeState, policyOf, policyWords } from '../public/model.js';
-import { attentionRows, buildList, fleetLede, machineJobRows, policyJobRows, resolveSelection } from '../public/list-model.js';
+import { buildList, fleetLede, machineJobRows, resolveSelection } from '../public/list-model.js';
+import { deriveAlerts } from '../public/notify-model.js';
 
-// The job policy on the page (the server's `job.policy`, see src/policy.mjs): words, a corner dot, the attention list and the counts.
+// The job policy on the page (the server's `job.policy`, see src/policy.mjs): words, a corner dot, the alerts and the counts.
 
 const T = 1_700_000_000_000;
 const machine = (id, jobs, extra = {}) => ({ id, name: id === 'main' ? 'Main' : 'Builder', os: 'linux', transport: 'local', status: 'online', updatedAt: T - 1000, health: { cpu: { pct: 10, cores: 4 } }, jobs, ...extra });
@@ -42,16 +43,17 @@ test('a flagged job row says it in words and with the warn dot; a fallback says 
   assert.match(rows.warned.search, /another machine/);
 });
 
-test('Needs attention has one row for the warned jobs (not fallbacks) that opens them; the counts and the lede say how many', () => {
+test('a machine with warned jobs (not fallbacks) is one alert that opens the first of them; the counts and the lede say how many', () => {
   const s = state([machine('main', [job('warned', WARN), job('fell-back', FALLBACK), job('plain')]), machine('builder', [job('other', WARN)])]);
   const list = buildList(s, T);
-  const rows = list.sections.find((x) => x.id === 'attention').rows;
-  assert.deepEqual(rows.map((r) => [r.sel, r.title]), [['notice:policy', '2 jobs should run on another machine']]);
-  assert.deepEqual(policyJobRows(s, T).map((r) => r.sel), ['job:main/warned', 'job:builder/other']);
-  assert.equal(resolveSelection(s, 'notice:policy', T).name, 'policy');
-  assert.equal(resolveSelection(state([machine('main', [job('plain')])]), 'notice:policy', T), null);
+  const alerts = deriveAlerts(s, T);
+  assert.deepEqual(alerts.map((a) => [a.key, a.sev, a.title, a.items]), [
+    ['policy:builder', 'warning', '1 job should run on another machine', ['job:builder/other']],
+    ['policy:main', 'warning', '1 job should run on another machine', ['job:main/warned']],
+  ]);
+  assert.equal(list.sections.find((x) => x.id === 'attention'), undefined, 'no list section: the alerts are behind the bell');
+  assert.equal(resolveSelection(s, 'notice:policy'), null, 'the old pane is gone');
   assert.equal(list.counts.policy, 2);
-  assert.equal(attentionRows(s, T).length, 1);
   const lede = fleetLede(list.counts);
   assert.ok(lede.lo.some((p) => p.text === '2 jobs should run on another machine'), JSON.stringify(lede.lo));
   assert.ok(fleetLede({ ...list.counts, policy: 1 }).lo.some((p) => p.text === '1 job should run on another machine'));
@@ -62,18 +64,18 @@ test('Needs attention has one row for the warned jobs (not fallbacks) that opens
   assert.ok(!fleetLede(calm.counts).lo.some((p) => /another machine/.test(p.text)));
 });
 
-test('many warnings are one row: an offline machine and the config error stay among the first rows', () => {
+test('many warnings are one alert: an offline machine and the config error (critical) come first', () => {
   const warned = Array.from({ length: 11 }, (_, i) => job(`w${i}`, WARN));
   const s = normalizeState({
     generatedAt: T,
     config: { version: 2, generation: 1, error: { at: T, messages: ['bad key'] }, warnings: [] },
     projects: [],
-    machines: [machine('main', warned), machine('builder', [], { status: 'offline' })],
+    machines: [machine('main', warned), machine('builder', [], { status: 'offline', updatedAt: T - 600_000 })],
   });
-  const rows = buildList(s, T).sections.find((x) => x.id === 'attention').rows;
-  assert.deepEqual(rows.map((r) => r.sel), ['machine:builder', 'notice:config-error', 'notice:policy'], 'failures, machines, notices, then the policy row');
-  assert.equal(rows[2].title, '11 jobs should run on another machine');
-  assert.equal(policyJobRows(s, T).length, 11, 'the row opens all of them');
+  const alerts = deriveAlerts(s, T);
+  assert.deepEqual(alerts.map((a) => [a.key, a.sev]), [['config:error', 'critical'], ['machine:builder', 'critical'], ['policy:main', 'warning']], 'criticals first, then the policy alert');
+  assert.equal(alerts[2].title, '11 jobs should run on another machine');
+  assert.equal(alerts[2].items.length, 11, 'the alert lists all of them');
 });
 
 test('a warned job turns the page mood to warn; a fallback does not', () => {
@@ -120,13 +122,14 @@ test('the job pane: an amber banner for a warning, a grey one for a fallback, no
   assert.equal(plain.el.querySelector('.banner').hidden, true);
 });
 
-test('the policy pane lists the warned jobs and says what it is', async () => {
+test('the notice pane is only for the config: there is no policy pane any more (its alert opens the first warned job)', async () => {
   dom = installDom();
   const { mountNotice } = await import('../public/view-notice.js');
-  const view = mountNotice({ select() {} });
-  view.update({ name: 'policy' }, { now: T, state: state([machine('main', [job('a', WARN), job('b', WARN), job('c')])]) });
-  assert.equal(view.el.querySelector('h2').textContent, 'Jobs that should run on another machine');
-  assert.equal(view.el.querySelector('.jl').children.length, 2);
+  const view = mountNotice();
+  view.update({ name: 'config-warnings' }, { now: T, state: normalizeState({ generatedAt: T, config: { version: 2, generation: 1, warnings: ['wt-* matched nothing'] }, projects: [], machines: [] }) });
+  assert.equal(view.el.querySelector('h2').textContent, 'Config warnings');
+  assert.equal(view.el.querySelector('.messages').children.length, 1);
+  assert.equal(view.el.querySelector('.jl'), null);
 });
 
 test('the machine pane says how many jobs should run elsewhere when nothing else needs the banner', async () => {

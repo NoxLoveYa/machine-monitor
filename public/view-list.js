@@ -21,22 +21,31 @@ export function mount(root, host, combo = null) {
   // stay options of the one listbox.
   function createGroup(section) {
     const count = h('span');
-    const head = h('div', { class: 'sec', id: `sec-${section.id}` }, h('b'), count);
+    // a collapsible section (a greyed one that most of the time is none of the user's business) opens and closes from its header
+    const toggle = h('button', { class: 'sec-toggle', type: 'button', hidden: true });
+    toggle.addEventListener('click', () => host.toggleSection && host.toggleSection(section.id));
+    const head = h('div', { class: 'sec', id: `sec-${section.id}` }, h('b'), count, toggle);
     const list = h('div', { class: 'grp-rows' });
     const el = h('div', { class: 'grp', role: 'group', 'aria-labelledby': head.id }, head, list);
-    el.parts = { head, count, list };
+    el.parts = { head, count, toggle, list };
     return el;
   }
 
   function updateGroup(el, section) {
-    const { head, count, list } = el.parts;
+    const { head, count, toggle, list } = el.parts;
     setText(head.firstChild, section.title);
     setText(count, String(section.rows.length));
     setHidden(head, Boolean(section.bare)); // still the name of the group for a screen reader (aria-labelledby reads a hidden node)
+    setHidden(toggle, !section.collapsible);
+    setText(toggle, section.collapsed ? 'Show' : 'Hide');
+    setAttr(toggle, 'aria-expanded', section.collapsible ? String(!section.collapsed) : null);
+    setAttr(toggle, 'aria-label', section.collapsible ? `${section.collapsed ? 'Show' : 'Hide'} ${section.title}` : null);
+    setHidden(list, Boolean(section.collapsed));
+    setData(el, 'collapsed', section.collapsed ? '' : null);
     syncList(list, section.rows, (r) => r.key, () => createRow(host), (rowEl, r) => updateRow(rowEl, r, ctx.animate), ctx.animate ? ctx.fx : null);
   }
 
-  const liveRows = () => [...rows.children].filter((g) => !('exit' in g.dataset)).flatMap((g) => [...g.parts.list.children].filter((el) => !('exit' in el.dataset) && el.parts));
+  const liveRows = () => [...rows.children].filter((g) => !('exit' in g.dataset) && !('collapsed' in g.dataset)).flatMap((g) => [...g.parts.list.children].filter((el) => !('exit' in el.dataset) && el.parts));
 
   function place() {
     placing = 0;

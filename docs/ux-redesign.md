@@ -1,6 +1,6 @@
 # UX redesign, round 1: alerts, readable jobs and a page you can steer by
 
-Status: spec. Nothing in it is built yet. Build it only after the `steer-speed` branch has merged: that branch changes
+Status: Brief 1 (alerts and readable titles, with the Running and Waiting list sections) is built on branch `ux-1`; Briefs 2 and 3 are spec. It builds on the `steer-speed` branch, which has merged: that branch changes
 `public/list-model.js`, `public/journal-model.js` and `public/view-jobs.js`, and adds `public/steer-model.js` and
 `public/view-steer.js`. Where its figures go in the new layout is in [layout.md, "Where the steering figures go"](ux-redesign/layout.md#where-the-steering-figures-go).
 

@@ -9,19 +9,27 @@ import { kindIcon } from './icons.js';
 import { dispatcherWords, fixedWords, isFailPassed, isGroup, isInfra, isLiveEntry, machineOf, needWords, outcomeTone, outcomeWords, parentKey, placementWords, roomWords, skippedWords, timelineOf, waitWords } from './journal-model.js';
 import { nameOfIn, runRow } from './list-model.js';
 import { createRow, updateRow } from './list-row.js';
+import { jobTitle } from './label.js';
 import { isLive, jobSince, lastSeen, progressOf, runsOf } from './model.js';
+import { SEVERITY_WORDS } from './notify-model.js';
 
-const COMMAND_SHORT = 240;
 const STARTING_SEC = 60; // a running attempt this young with no process seen yet is "starting"
 const PILL_TONE = { green: 'green', red: 'red', orange: 'orange', gray: 'gray' };
 
-// host: { select(row, event) } for the gate, the jobs of a gate and the rows of the folded dispatcher.
+// host: { select(row, event) } for the gate, the jobs of a gate and the rows of the folded dispatcher; markRead(alerts) for the alert's
+// Read button.
 export function mountRun(host) {
   const head = headIcon();
   const title = h('h2');
   const crumbs = h('p', { class: 'crumbs' });
   const pill = h('span', { class: 'pill' });
   const note = banner();
+  // the alert this job is part of: its severity, read or unread, and a button to read it
+  const alertText = h('span');
+  const alertBtn = h('button', { class: 'link', type: 'button', text: 'Mark read' });
+  const alertLine = h('p', { class: 'alertline', hidden: true }, alertText, ' ', alertBtn);
+  let shownAlert = null;
+  alertBtn.addEventListener('click', () => shownAlert && host.markRead([shownAlert]));
 
   // where and why: a short definition list; the parent is a button, the dispatcher's rows sit behind "Show more"
   const dl = h('dl', { class: 'kv why' });
@@ -67,7 +75,7 @@ export function mountRun(host) {
   const facts = h('dl', { class: 'kv' });
   const factsBlock = block('Details', facts);
 
-  const el = h('div', { class: 'dv' }, h('div', { class: 'd-head' }, head.el, h('div', { class: 'hx' }, title, crumbs), pill), note.el, whyBlock.el, childrenBlock.el, timelineBlock.el, liveBlock.el, relatedBlock.el, factsBlock.el);
+  const el = h('div', { class: 'dv' }, h('div', { class: 'd-head' }, head.el, h('div', { class: 'hx' }, title, crumbs), pill), note.el, alertLine, whyBlock.el, childrenBlock.el, timelineBlock.el, liveBlock.el, relatedBlock.el, factsBlock.el);
   let last = null;
   const redraw = () => last && update(last.data, last.ctx);
   moreBtn.addEventListener('click', () => {
@@ -90,8 +98,9 @@ export function mountRun(host) {
     const tone = outcomeTone(e);
 
     head.set(group ? 'check' : kindIcon(e.kind), live && e.state !== 'running' ? 'gray' : kindTone(e.kind), isInfra(e) || e.dispatcherGone ? 'warn' : origin && !isLive(origin) ? 'stale' : null);
-    setText(title, e.label);
-    setData(title, 'long', e.label.length > 48 ? '' : null);
+    const heading = jobTitle(e);
+    setText(title, heading);
+    setData(title, 'long', heading.length > 48 ? '' : null);
     setText(crumbs, [e.class, [e.project, e.worktree].filter(Boolean).join(' / '), group ? '' : e.kind].filter(Boolean).join(' · '));
     setData(pill, 'tone', live ? (e.state === 'running' ? 'blue' : 'gray') : fixedBy ? 'gray' : PILL_TONE[tone] || 'gray');
     setText(pill, outcomeWords(e));
@@ -105,11 +114,20 @@ export function mountRun(host) {
     else if (isInfra(e)) note.set(`The infrastructure ended this job${e.attempts.at(-1)?.reason ? `: ${e.attempts.at(-1).reason}` : ''}. Every capable machine dropped it, or a machine stayed unreachable.`, 'orange', 'warn');
     else note.set('', 'orange');
 
+    // the alert this job belongs to (if any): its state, and a Read button while it is unread
+    const mine = (ctx.alerts || []).find(({ alert }) => alert.items.includes(`run:${e.key}`));
+    shownAlert = mine ? mine.alert : null;
+    setHidden(alertLine, !mine);
+    if (mine) {
+      setText(alertText, `${(SEVERITY_WORDS[mine.alert.sev] || SEVERITY_WORDS.info)[1].toLowerCase()} alert, ${mine.read ? 'read' : 'unread'}: ${mine.alert.title}`);
+      setHidden(alertBtn, mine.read);
+    }
+
     // where and why
     fixedRow = fixedBy ? { sel: `run:${fixedBy.key}`, key: '' } : null;
     setHidden(cells['Fixed by'], !fixedBy);
     setHidden(labels['Fixed by'], !fixedBy);
-    setText(fixedLink, fixedBy ? `${fixedBy.label} · ${clockShort(fixedBy.times.ended)}` : '');
+    setText(fixedLink, fixedBy ? `${jobTitle(fixedBy)} · ${clockShort(fixedBy.times.ended)}` : '');
     const preferred = e.placement?.preferred;
     setText(cells['Ran on'], on ? `${onName}${preferred ? ` (preferred: ${nameOf(preferred)})` : ''}` : live ? `not yet · ${waitWords(e, nameOf, now) || 'waiting for a free slot'}` : 'no machine (nothing ran)');
     const skipped = skippedWords(e, nameOf);
@@ -122,7 +140,7 @@ export function mountRun(host) {
     const parent = e.parent ? state.journal.entries.find((x) => x.key === parentKey(e)) : null;
     parentRow = parent ? { sel: `run:${parent.key}`, key: '' } : null;
     setHidden(parentLink, !parent);
-    setText(parentLink, parent ? parent.label : '');
+    setText(parentLink, parent ? jobTitle(parent) : '');
     setText(parentText, e.parent && !parent ? `${e.parent} (no longer in the window)` : '');
     setHidden(cells.Parent, !e.parent);
     setHidden(labels.Parent, !e.parent);
@@ -189,7 +207,7 @@ export function mountRun(host) {
     const requested = e.times.requested;
     const command = e.command || '';
     const factsList = [
-      ['Command', command.length > COMMAND_SHORT ? `${command.slice(0, COMMAND_SHORT)}…` : command],
+      ['Command', command],
       ['Run id', [...new Set(e.attempts.map((a) => a.runId).filter(Boolean))].join(', ')],
       ['Log', attempt?.log || ''],
       ['Exit code', Number.isInteger(e.exit) ? String(e.exit) : ''],

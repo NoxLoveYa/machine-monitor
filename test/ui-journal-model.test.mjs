@@ -6,6 +6,7 @@ import { clockShort } from '../public/format.js';
 import { badgesOf, dispatchLine, facetsOf, filterEntries, longWait, machineLine, machineOf, NO_FILTER, nowhereWords, outcomeWords, placementWords, splitSentence, splitStats, timelineOf, waitWords, windowOf } from '../public/journal-model.js';
 import { buildList, resolveSelection } from '../public/list-model.js';
 import { groupJobs, normalizeState, runFailures, runsOf, visibleJobs } from '../public/model.js';
+import { deriveAlerts } from '../public/notify-model.js';
 import { hashWith, readJobsFilter } from '../public/url.js';
 
 // The journal as the page reads it (public/journal-model.js, and its place in model.js and list-model.js), on the shared 100-entry
@@ -237,7 +238,7 @@ test('no job journal: no Job split row, the lists are the process rows as before
   assert.deepEqual(runsOf(state), []);
 });
 
-test('Recently finished and Needs attention hold the journal jobs; a finished process row nobody linked is its own row, a hand-run one is never hidden', () => {
+test('Recently finished holds the journal jobs, failures too; a finished process row nobody linked is its own row, a hand-run one is never hidden', () => {
   const ok = entry('ok1', { times: { requested: NOW - 12 * MIN, started: NOW - 11 * MIN, ended: NOW - 9 * MIN }, attempts: [{ n: 1, machine: 'builder', started: NOW - 11 * MIN, ended: NOW - 9 * MIN, outcome: 'ok', exit: 0, link: [] }] });
   const bad = failed('bad1', { times: { requested: NOW - 8 * MIN, started: NOW - 7 * MIN, ended: NOW - 6 * MIN } });
   const machines = MACHINES.map((m) => ({
@@ -247,13 +248,27 @@ test('Recently finished and Needs attention hold the journal jobs; a finished pr
   }));
   const state = stateOf([ok, bad], machines);
   const list = buildList(state, NOW);
-  const recent = list.sections.find((s) => s.id === 'recent').rows.map((r) => r.sel);
-  assert.deepEqual(recent, ['run:main/job-journal/ok1', 'job:builder/q1', 'job:builder/q2'], 'the finished entry, then the two processes nobody linked');
-  const attention = list.sections.find((s) => s.id === 'attention').rows;
-  assert.deepEqual(attention.map((r) => r.sel), ['run:main/job-journal/bad1']);
-  assert.equal(attention[0].accText, 'failed · exit 101');
-  assert.equal(attention[0].accTone, 'red');
+  const rows = list.sections.find((s) => s.id === 'recent').rows;
+  assert.deepEqual(rows.map((r) => r.sel), ['run:main/job-journal/bad1', 'run:main/job-journal/ok1', 'job:builder/q1', 'job:builder/q2'], 'the failed entry (newest), the finished entry, then the two processes nobody linked');
+  assert.equal(rows[0].accText, 'failed · exit 101');
+  assert.equal(rows[0].accTone, 'red');
+  assert.equal(list.sections.some((s) => s.id === 'attention'), false, 'what needs a look is an alert: see ui-notify-model.test.mjs');
   assert.equal(list.counts.failed, 1);
+});
+
+test('22: no job is in two sections of the list; a failed job is in Recently finished and in its alert (an alert is no section)', () => {
+  const gate = entry('g1', { kind: 'group', class: 'gate', label: 'gate on builder', state: 'running', outcome: null, exit: null, attempts: [], times: { requested: NOW - 20 * MIN, started: NOW - 20 * MIN }, ranOn: null, placement: { kind: 'pinned', machine: 'builder', skipped: [] } });
+  const entries = [running('r1'), running('r2', { parent: 'g1' }), waiting('w1'), failed('bad1'), entry('ok1'), gate];
+  const machines = MACHINES.map((m) => ({ ...m, jobs: m.id === 'builder' ? [{ id: 'q1', kind: 'test', label: 'cargo test', state: 'done', finishedAgoSec: 20 * 60 }, { id: 'q2', kind: 'build', label: 'cargo build', state: 'running', elapsedSec: 12 }, { id: 'q3', kind: 'build', label: 'cargo check', state: 'failed', finishedAgoSec: 30 * 60 }] : [] }));
+  const state = stateOf(entries, machines);
+  const list = buildList(state, NOW);
+  assert.equal(list.sections.some((s) => s.id === 'attention'), false);
+  const listed = list.sections.filter((s) => ['running', 'waiting', 'recent'].includes(s.id)).flatMap((s) => s.rows.map((r) => r.sel));
+  assert.equal(new Set(listed).size, listed.length, `a job once: ${listed.join(', ')}`);
+  assert.ok(listed.includes('run:main/job-journal/bad1') && listed.includes('job:builder/q3'), 'the failures are in Recently finished');
+  assert.deepEqual(list.sections.find((s) => s.id === 'waiting').rows.map((r) => r.sel), ['run:main/job-journal/w1']);
+  const failures = deriveAlerts(state, NOW).filter((a) => a.kind === 'job-failed').flatMap((a) => a.items).sort();
+  assert.deepEqual(failures, ['job:builder/q3', 'run:main/job-journal/bad1'], 'and in their alerts');
 });
 
 test('a gate whose job failed is not a second failure; one with no failing job in the window is', () => {
@@ -264,37 +279,40 @@ test('a gate whose job failed is not a second failure; one with no failing job i
   assert.deepEqual(runFailures(stateOf([gate, child]), NOW, 60), [], 'only the last hour, or what is asked');
 });
 
-test('"dispatcher gone" and a long wait on an unreachable machine are in Needs attention, in words; a source that cannot be read is too', () => {
-  const gone = running('gone1', { ownerAlive: false, originAlive: false, dispatcherGone: true });
+test('"dispatcher gone", a long wait on an unreachable machine and a source that cannot be read are alerts, in words', () => {
+  const gone = running('gone1', { ownerAlive: false, originAlive: false, dispatcherGone: true, updated: NOW - 5 * MIN });
   const stuck = waiting('stuck1', { label: 'gate waiting', wait: { since: NOW - 12 * MIN, position: 1, of: 1, machines: [{ machine: 'mini', why: 'unreachable', downSince: NOW - 20 * MIN }] }, times: { requested: NOW - 12 * MIN } });
   const state = stateOf([gone, stuck]);
   state.journal.sources.push({ machine: 'builder', name: 'job-journal', ok: false, error: 'folder missing', entries: 0, live: 0, skipped: {} });
-  const attention = buildList(state, NOW).sections.find((s) => s.id === 'attention').rows;
-  const byKey = Object.fromEntries(attention.map((r) => [r.key, r]));
-  assert.equal(byKey['attention:run:main/job-journal/gone1'].accText, 'dispatcher gone');
-  assert.equal(byKey['attention:run:main/job-journal/gone1'].accTone, 'orange');
-  assert.equal(byKey['attention:wait:run:main/job-journal/stuck1'].sub, `waiting 12m: Mini unreachable since ${clockShort(NOW - 20 * MIN)}`);
-  assert.equal(byKey['attention:journal:builder'].sub, 'Builder: folder missing');
-  // grey, not red: the job itself may be fine
-  assert.notEqual(byKey['attention:run:main/job-journal/gone1'].tone, 'red');
+  // the page has seen the flag and the unreadable source for a while (`watch`): both wait before they are an alert
+  const byKey = Object.fromEntries(deriveAlerts(state, NOW, {}, { 'gone:main/4242': NOW - 3 * MIN, 'journal:builder': NOW - 3 * MIN }).map((a) => [a.key, a]));
+  assert.equal(byKey['gone:main/4242'].title, 'cargo test · gone1 lost its dispatcher', 'the title is the readable one, not the command line');
+  assert.equal(byKey['gone:main/4242'].sev, 'warning');
+  assert.equal(byKey['wait:mini:unreachable'].sub, `Mini unreachable since ${clockShort(NOW - 20 * MIN)} · longest 12m`);
+  assert.equal(byKey['journal:builder'].sub, 'Builder: folder missing');
+  assert.equal(byKey['journal:builder'].sev, 'critical');
+  // the job itself may be fine: a warning, never an error
+  assert.notEqual(byKey['gone:main/4242'].sev, 'error');
 });
 
-test('a waiting entry whose dispatcher process is gone gives the "dispatcher gone" row and nothing else: no wait row, no idle row', () => {
-  const gone = waiting('g1', { ownerAlive: false, dispatcherGone: true, times: { requested: NOW - 180 * MIN }, wait: { since: NOW - 180 * MIN, position: 1, of: 1, machines: [{ machine: 'builder', why: 'busy flag' }] } });
+test('a waiting entry whose dispatcher process is gone is an alert about its dispatcher and nothing else: no wait alert, no idle alert', () => {
+  const gone = waiting('g1', { ownerAlive: false, dispatcherGone: true, updated: NOW - 5 * MIN, times: { requested: NOW - 180 * MIN }, wait: { since: NOW - 180 * MIN, position: 1, of: 1, machines: [{ machine: 'builder', why: 'busy flag' }] } });
   const alive = waiting('w1', { ownerAlive: true, times: { requested: NOW - 180 * MIN }, wait: { since: NOW - 180 * MIN, position: 1, of: 1, machines: [{ machine: 'builder', why: 'busy flag' }] } });
-  const attention = (entries) => buildList(stateOf(entries), NOW).sections.find((s) => s.id === 'attention').rows;
-  assert.deepEqual(attention([gone]).map((r) => r.key), ['attention:run:main/job-journal/g1']);
-  const both = attention([gone, alive]);
-  assert.deepEqual(both.map((r) => r.key), ['attention:run:main/job-journal/g1', 'attention:wait:run:main/job-journal/w1', 'attention:idle:builder', 'attention:idle:main'], 'the one that still waits keeps its rows: the machine it names, and the dispatching machine, past its hour');
-  assert.equal(both.some((r) => r.key === 'attention:wait:run:main/job-journal/g1'), false);
-  assert.match(both[1].sub, /waiting 3h 00m \(full\): Builder busy flag . over an hour: the desktop should take it$/, 'past an hour, in the default words');
+  const keys = (entries) => deriveAlerts(stateOf(entries), NOW, {}, { 'gone:main/4242': NOW - 3 * MIN }).map((a) => a.key).sort();
+  assert.deepEqual(keys([gone]), ['gone:main/4242']);
+  assert.deepEqual(keys([gone, alive]), ['gone:main/4242', 'idle:builder', 'idle:main', 'wait:builder:full'], 'the one that still waits keeps its alerts: the machine it names, and the dispatching machine, past its hour');
+  const wait = deriveAlerts(stateOf([gone, alive]), NOW).find((a) => a.kind === 'long-wait');
+  assert.deepEqual(wait.items, ['run:main/job-journal/w1'], 'the gone one is not in it');
+  assert.equal(wait.sev, 'error', 'three hours is past the desktop limit');
+  assert.match(wait.sub, /Builder busy flag · longest 3h 00m$/);
 });
 
 test('a job on a machine that does not answer is grey "<machine> not answering" and not counted as running; one whose dispatcher machine is offline says last seen', () => {
   const down = MACHINES.map((m) => (m.id === 'builder' ? { ...m, status: 'offline' } : m));
   const state = stateOf([running('r1'), waiting('w1')], down);
   const list = buildList(state, NOW);
-  const rows = list.sections.find((s) => s.id === 'running').rows;
+  const rows = list.sections.find((s) => s.id === 'uncounted').rows; // listed, not counted: "Not counted"
+  assert.equal(list.sections.some((s) => s.id === 'running'), false, 'Running holds only what the counter counts');
   const r1 = rows.find((r) => r.sel === 'run:main/job-journal/r1');
   assert.equal(r1.accText, 'Builder not answering');
   assert.equal(r1.state, 'stale');
@@ -302,7 +320,7 @@ test('a job on a machine that does not answer is grey "<machine> not answering" 
   assert.equal(list.counts.running, 0, 'it is not known to be running');
   assert.equal(list.counts.queued, 1);
   const origin = stateOf([waiting('w2')], MACHINES.map((m) => (m.id === 'main' ? { ...m, status: 'offline', updatedAt: NOW - 5 * MIN } : m)));
-  const w2 = buildList(origin, NOW).sections.find((s) => s.id === 'running').rows.find((r) => r.sel === 'run:main/job-journal/w2');
+  const w2 = buildList(origin, NOW).sections.find((s) => s.id === 'uncounted').rows.find((r) => r.sel === 'run:main/job-journal/w2');
   assert.match(w2.accText, /^last seen 5m ago$/);
   assert.equal(w2.dim, true);
 });
@@ -325,12 +343,12 @@ test('a row says it in words: where, class, placement; waiting, elapsed, done or
 
 test('a running job whose dispatcher machine does not answer is grey "<dispatcher> not answering", not counted, and not a thing to look at', () => {
   const down = MACHINES.map((m) => (m.id === 'main' ? { ...m, status: 'offline', updatedAt: NOW - 5 * MIN } : m));
-  const gone = running('gone1', { ownerAlive: false, dispatcherGone: true });
+  const gone = running('gone1', { ownerAlive: false, dispatcherGone: true, updated: NOW - 5 * MIN });
   const stuck = waiting('stuck1', { wait: { since: NOW - 12 * MIN, position: 1, of: 1, machines: [{ machine: 'mini', why: 'unreachable', downSince: NOW - 20 * MIN }] }, times: { requested: NOW - 12 * MIN } });
   const state = stateOf([running('r1'), gone, stuck], down);
   assert.equal(runsOf(state).find((r) => r.e.id === 'r1').originLive, false);
   const list = buildList(state, NOW);
-  const rows = list.sections.find((s) => s.id === 'running').rows;
+  const rows = list.sections.find((s) => s.id === 'uncounted').rows;
   const r1 = rows.find((r) => r.sel === 'run:main/job-journal/r1');
   assert.equal(r1.accText, 'Main not answering · last seen 5m ago');
   assert.equal(r1.state, 'stale');
@@ -338,16 +356,17 @@ test('a running job whose dispatcher machine does not answer is grey "<dispatche
   assert.equal(r1.pct, null, 'no bar: its numbers are the file\'s last words');
   assert.equal(list.counts.running, 0, 'nothing says it runs');
   assert.equal(list.counts.queued, 0, 'nor that it waits');
-  assert.deepEqual(list.sections.find((s) => s.id === 'attention').rows.map((r) => r.sel), ['machine:main'], 'the machine is the thing to look at: no row for a wait or a gone dispatcher read from its old file');
+  assert.deepEqual(deriveAlerts(state, NOW).map((a) => a.key), ['machine:main'], 'the machine is the thing to look at: no alert for a wait or a gone dispatcher read from its old file');
   const group = groupJobs(state).find((g) => g.rows.some((r) => r.key === 'run:main/job-journal/r1'));
   assert.deepEqual([group.counts.running, group.counts.stale], [0, 3]);
   // a dispatcher that answers again: back to normal, the other rows too
   const back = stateOf([running('r1'), gone, stuck]);
   assert.equal(runsOf(back).find((r) => r.e.id === 'r1').originLive, true);
-  assert.equal(buildList(back, NOW).counts.running, 2);
-  const attention = buildList(back, NOW).sections.find((s) => s.id === 'attention').rows;
-  assert.equal(attention.length, 3, 'the gone dispatcher, the long wait, and the machine with room that the wait names');
-  assert.ok(attention.some((r) => r.key === 'attention:idle:mini'));
+  assert.equal(buildList(back, NOW).counts.running, 1, 'the one whose dispatcher is gone is not running');
+  assert.equal(buildList(back, NOW).sections.find((s) => s.id === 'gone').rows.length, 1);
+  const alerts = deriveAlerts(back, NOW, {}, { 'gone:main/4242': NOW - 3 * MIN });
+  assert.deepEqual(alerts.map((a) => a.kind).sort(), ['dispatcher-gone', 'idle-capacity', 'long-wait'], 'the gone dispatcher, the long wait, and the machine with room that the wait names');
+  assert.ok(alerts.some((a) => a.key === 'idle:mini'));
 });
 
 test('a finished entry does not depend on its dispatcher machine', () => {
@@ -365,7 +384,7 @@ test('a process row that is folded or linked stays one row when its machine does
   }));
   const state = stateOf([e], machines);
   assert.deepEqual(groupJobs(state).map((g) => g.rows.map((r) => r.key)), [['run:main/job-journal/e1']], 'one row, not the entry and the process rows beside it');
-  assert.deepEqual(buildList(state, NOW).sections.find((s) => s.id === 'running').rows.map((r) => r.sel), ['run:main/job-journal/e1']);
+  assert.deepEqual(buildList(state, NOW).sections.find((s) => s.id === 'uncounted').rows.map((r) => r.sel), ['run:main/job-journal/e1']);
   assert.deepEqual(machines.flatMap((m) => visibleJobs(state, m)), []);
 });
 
@@ -382,8 +401,9 @@ test('a live entry between two attempts is on no machine: a "waiting" row, in no
   assert.equal(machineOf(running('r1', { attempts: [{ n: 1, machine: 'mini', started: NOW - 5 * MIN, ended: NOW - 4 * MIN, outcome: 'infra', link: [] }, { n: 2, machine: 'builder', started: NOW - 2 * MIN, outcome: 'running', link: [] }] })), 'builder', 'the running attempt');
   assert.equal(machineOf(failed('f1', { attempts: [{ n: 1, machine: 'mini', started: NOW - 5 * MIN, ended: NOW - 4 * MIN, outcome: 'infra', link: [] }, { n: 2, machine: 'builder', started: NOW - 3 * MIN, ended: NOW - 2 * MIN, outcome: 'failed', link: [] }] })), 'builder', 'a finished entry: the last attempt');
   const state = stateOf([between]);
-  const row = buildList(state, NOW).sections.find((s) => s.id === 'running').rows[0];
+  const row = buildList(state, NOW).sections.find((s) => s.id === 'waiting').rows[0];
   assert.match(row.sub, /^waiting · win-run/);
+  assert.ok(row.sub.startsWith('waiting'), 'a waiting job: the word "waiting", never "queued"');
   const stats = splitStats(state.journal.entries);
   assert.equal(stats.machines.mini?.jobs ?? 0, 0, 'no job on the machine that dropped it');
   assert.equal(stats.machines.mini.busyMs, 60_000, 'its attempt still cost the busy time it cost');

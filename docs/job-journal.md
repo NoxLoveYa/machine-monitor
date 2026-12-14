@@ -26,7 +26,9 @@ The names below (machines `main`, `builder` and `mac-mini`, project `app`) are i
 
 A job that has a dispatcher that dies leaves its entry `running`. The next writer should turn entries whose `owner` is gone
 and that were not updated for a while into `stopped` (outcome `stopped`, reason "dispatcher gone"). Until then the monitor
-shows the entry as "dispatcher gone".
+shows the entry as "dispatcher gone": in its own greyed section ("Dispatcher gone (will be closed)", collapsed, one line each with
+when it was last written), never under Running or Waiting and in no counter, with one alert per dispatcher. Once the sweep marks it
+`stopped` it is in Recently finished as stopped.
 
 ## Example
 
@@ -96,7 +98,7 @@ shows the entry as "dispatcher gone".
 | `origin` | `{ machine, pid, pidStart }`: the scheduler's name for the dispatching machine and the dispatching process. `pidStart` is its start time (epoch ms): it tells a recycled pid from the real one. |
 | `owner` | `{ pid, pidStart }`: the process that writes the file now. It differs from `origin` only after another process adopted the entry. |
 | `state` | `queued`, `waiting` (queued with a known reason in `wait`), `running`, `done`, `failed` or `stopped`. The first three are **live**. |
-| `wait` | `{ since, position, of, machines: [{ machine, why, downSince? }] }` or `null`. `why` is short text ("busy flag", "cpu 85 %", "slot taken", "unreachable", "held for a gate", "exclusive job running"). A job that has waited 10 minutes is in Needs attention with these words; "held", "full" and "exclusive" are read from them by keyword ([steering.md](steering.md#wait-alerts)). |
+| `wait` | `{ since, position, of, machines: [{ machine, why, downSince? }] }` or `null`. `why` is short text ("busy flag", "cpu 85 %", "slot taken", "unreachable", "held for a gate", "exclusive job running"). A job that has waited 10 minutes is an alert with these words; "held", "full" and "exclusive" are read from them by keyword ([steering.md](steering.md#wait-alerts)). |
 | `placement.kind` | `fastest` (best score among the free capable machines), `only` (the class has one machine that is not a fallback), `pinned` (the caller named the machines), `fallback` (a fallback machine took it after the others had been unreachable for a while), `owner` (the user asked for the dispatching machine: `-Local` in the example scheduler), `direct` (a client that does no placement) or `fixed` (work that only one machine can do). |
 | `placement.preferred` | The class's first-choice machine. |
 | `placement.need`, `placement.room` | Optional. `need`: what the job reserved, `{ memGb, threads, exclusive }`. `room`: what the chosen machine had free when the job was admitted, `{ memGb, threads, jobs, cap, memFreeGb }`. A figure that is missing or not a non-negative number is left out. The job's pane shows "needs 6 GB · 16 threads · exclusive" and "room 14 GB · 20 threads · 1 of 4 jobs". |
@@ -116,11 +118,11 @@ not listed means the id of the same name, and a name that is no machine of the m
 Unknown fields are dropped, text is cut at the lengths above, control characters are removed and a value of the wrong type
 is left out. An entry without a valid `id`, `state` or `origin.machine` is skipped as bad.
 
-**Fail-first runs.** An entry with `expect: "fail"` and `outcome: "failed"` did what it was made for: it is no failure. It is
-not in Needs attention, not in the red "failed" counts (the header chip, the Overview, the fleet tiles, the Jobs pane's machine
+**Fail-first runs.** An entry with `expect: "fail"` and `outcome: "failed"` did what it was made for: it is no failure. It
+raises no alert, is not in the red "failed" counts (the header chip, the Overview, the fleet tiles, the Jobs pane's machine
 cards and class table) and its row and pane say "failed as expected" in grey. It still counts as a job that ran, shows in
 Recently finished and under the Jobs pane's `failed` outcome filter. The same entry that ended `ok` means the new test did not
-catch the bug: it is an amber warning, "fail-first run passed", in Needs attention for an hour. A time limit or an infra failure
+catch the bug: it is an amber warning, "fail-first run passed", an alert for a day. A time limit or an infra failure
 is still a failure, whatever `expect` says, and so is an exit of 126 or 127 (the command could not start, so no test ran). A gate
 whose failing jobs all failed as expected is an expected failure too (no red, not counted). Entries without the field are counted as before.
 
@@ -132,7 +134,7 @@ the ends trimmed (`label` stands in when `command` is missing); nothing else is 
 (a failure, a stop, a live run, a pass with no end time), and a fail-first run (`expect: "fail"`) neither is cleared nor clears:
 it keeps "failed as expected" and "fail-first run passed". The first later pass is the one the badge links to.
 
-A fixed failure is out of Needs attention and out of every red "failed" count (the header chip, the Overview, the fleet tiles, the
+A fixed failure has no alert and is out of every red "failed" count (the header chip, the Overview, the fleet tiles, the
 Jobs pane's machine cards and class table, the project groups, the page's mood). It is still a job that ran: it stays in Recently
 finished, in the Jobs pane's history and under the `failed` outcome filter, in grey, with the badge "fixed since 14:02" and, in its
 pane, a "Fixed by" link to the passing run. A failure with no later pass is a failure, as before. A gate (`kind: "group"`) is fixed
@@ -175,7 +177,7 @@ the machine of the collector, has no answer (`undefined`): nothing folds and it 
 no time between the snapshot's clock minus one year and plus one day (ticks, a FileTime or seconds from a careless writer) is wrong
 data and gives no answer either. The pane's note counts both kinds: "N live entries name origin 'X', not this machine: map it with
 `machines`" and "N live entries have a pidStart that is not epoch milliseconds". A poll whose process section did not complete
-keeps the last answers for one poll, so the rows stay folded and the policy warnings do not flash back. An entry that is live with
+keeps the last answers for one poll, so the rows stay folded and the policy warnings do not flash back. A process that started after the snapshot was taken (its `pidStart` is up to 30 s after the snapshot's clock, or less than 5 s before it) is not in the snapshot yet: that is no answer (`undefined`, "not known"), never "gone"; the next poll tells. An entry that is live with
 `ownerAlive: false` is served with `dispatcherGone: true`.
 
 On a POSIX origin the process start is told by `etime`, which counts uptime: a wall-clock step of more than 5 s (NTP after a resume
@@ -243,7 +245,7 @@ takes a row a link string, a fold or a dispatcher has claimed.
 An annotated row is served with `inWorktreeOf: <entry key>`; it is **not merged**, unlike a row of a run id link:
 
 - it stays in the Running list, its machine's card and the Projects list, with the verdict of its own [job policy](../README.md#job-policy)
-  (a `warn` stays a `warn`, and is a warning under Needs attention);
+  (a `warn` stays a `warn`, and is a warning alert);
 - the page words it "in the worktree of: <job label>" with a link to the job (the pane says "Runs in the worktree of: …", not "The
   scheduler placed this job");
 - it is **not counted** as a job of its own while its entry is counted: the header's "N running", the Overview, the machine tile, the

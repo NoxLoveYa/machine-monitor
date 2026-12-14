@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { installDom } from './support/fake-dom.mjs';
 import { coarse, duration } from '../public/format.js';
+import { jobTitle } from '../public/label.js';
 
 // The Jobs pane, a journal job's pane, the Overview line and the machine line: public/app.js run against the fake DOM on the shared
 // 100-entry fixture (invented names), at the width of a desktop window (1440 px) and of a phone (360 px: the small-screen layout).
@@ -312,7 +313,7 @@ test('a journal job\'s pane: where and why, who dispatched it, the timeline of i
   live.links = [{ machine: 'builder', jobId: 'p1' }];
   const state = raw(now, { entries, machines: { builder: { jobs: [{ id: 'p1', kind: 'build', label: 'cargo check', state: 'running', elapsedSec: 40, cpu: 240, rssBytes: 2 ** 30, children: 3, journalId: live.key, progress: { done: 5, total: 10, label: '5 of 10' }, log: ['compiling a', 'compiling b'] }] } } });
   const p = await boot({ hash: `#sel=run%3A${encodeURIComponent(live.key)}`, state });
-  assert.equal(p.title(), 'cargo check -p core');
+  assert.equal(p.title(), 'cargo check core');
   const kv = p.pane().querySelector('.why');
   const cells = kv.querySelectorAll('dd').map((d) => d.textContent);
   assert.equal(cells[0], 'Builder (preferred: Mini)');
@@ -335,13 +336,13 @@ test('a journal job\'s pane: where and why, who dispatched it, the timeline of i
   assert.equal(q.els.detail.querySelector('.placed').hidden, false);
   assert.match(q.els.detail.querySelector('.placed').textContent, /^The scheduler placed this job: cargo check -p core · where and why$/);
   q.els.detail.querySelector('.placed .link').click();
-  assert.equal(q.title(), 'cargo check -p core');
+  assert.equal(q.title(), 'cargo check core');
   // a row the server only annotated with the worktree of the job was not placed by the scheduler: the pane says where it runs
   const byTree = raw(now, { entries, machines: { builder: { jobs: [{ id: 'p1', kind: 'build', label: 'cargo check', state: 'running', elapsedSec: 40, inWorktreeOf: live.key }] } } });
   const w = await boot({ hash: '#sel=job%3Abuilder%2Fp1', state: byTree });
   assert.match(w.els.detail.querySelector('.placed').textContent, /^Runs in the worktree of: cargo check -p core · where and why$/);
   w.els.detail.querySelector('.placed .link').click();
-  assert.equal(w.title(), 'cargo check -p core', 'the link opens the job');
+  assert.equal(w.title(), 'cargo check core', 'the link opens the job');
   // the job lists the annotated row apart from its own process: no live numbers are borrowed from it, and the row is a row of the list
   // the list is built from the rows' own `inWorktreeOf` (the entry's `related` is empty here, as it is while the row's machine does not answer)
   const related = entries.map((e) => (e === live ? { ...e, links: [], related: [] } : e));
@@ -376,16 +377,16 @@ test('a gate lists its jobs; a job of it links back to the gate', async () => {
   for (const e of entries) e.parent = null;
   child.parent = gate.id;
   const p = await boot({ hash: `#sel=run%3A${encodeURIComponent(gate.key)}`, state: raw(now, { entries }) });
-  assert.equal(p.title(), gate.label);
+  assert.equal(p.title(), 'gate', 'a gate is "gate": its branch and flags are in the lines under it');
   const kids = p.pane().querySelectorAll('.jl .row');
   assert.equal(kids.length, 1);
-  assert.equal(kids[0].querySelector('.t').textContent, child.label);
+  assert.equal(kids[0].querySelector('.t').textContent, jobTitle(child));
   const q = await boot({ hash: `#sel=run%3A${encodeURIComponent(child.key)}`, state: raw(now, { entries }) });
   const parent = q.els.detail.querySelector('.why .link');
-  assert.equal(parent.textContent, gate.label);
+  assert.equal(parent.textContent, 'gate');
   assert.equal(parent.hidden, false);
   parent.click();
-  assert.equal(q.title(), gate.label);
+  assert.equal(q.title(), 'gate');
 });
 
 test('"dispatcher gone" is a banner in words and an amber row; a dispatcher that cannot be told is "not known", never "gone"', async () => {
@@ -404,13 +405,65 @@ test('"dispatcher gone" is a banner in words and an amber row; a dispatcher that
   assert.match(banner.textContent, /^Dispatcher gone · the process on Main that started this job \(pid \d+\) is not running\./);
   assert.match(p.els.detail.querySelectorAll('.why dd')[2].textContent, /dispatcher gone$/);
   const row = p.row(`run:${gone.key}`);
-  assert.equal(p.acc(row), 'dispatcher gone');
-  assert.equal(row.querySelector('.tx').dataset.tone, 'orange');
-  assert.ok(p.els.list.querySelectorAll('.row').some((r) => r.dataset.key.startsWith('attention:') && r.parts.row.sel === `run:${gone.key}`), 'and it is under Needs attention');
+  assert.match(p.acc(row), /^written \d+m ago$/, 'its own small section: when it was last written');
+  assert.equal(row.dataset.key.startsWith('gone:'), true, 'never in Running or Waiting');
+  assert.equal(p.els.list.querySelectorAll('.row').some((r) => /^(?:running|waiting|uncounted):/.test(r.dataset.key) && r.parts.row.sel === `run:${gone.key}`), false);
+  assert.equal(p.els.list.querySelectorAll('.row').some((r) => r.dataset.key.startsWith('attention:')), false, 'it is no list section: the alert is behind the bell');
   const q = await boot({ hash: `#sel=run%3A${encodeURIComponent(unknown.key)}`, state: raw(now, { entries }) });
   assert.equal(q.els.detail.querySelector('.banner').hidden, true, 'no banner for an unknown dispatcher');
   assert.match(q.els.detail.querySelectorAll('.why dd')[2].textContent, /dispatcher not known$/);
   assert.notEqual(q.acc(q.row(`run:${unknown.key}`)), 'dispatcher gone');
+});
+
+test('the "Dispatcher gone (will be closed)" section: collapsed with its count, a Show button opens it, Hide closes it, and a link to one of its rows shows it', async () => {
+  const now = Date.now();
+  const entries = served(now);
+  const goneIds = entries.filter((e) => e.state === 'running' || e.state === 'waiting').slice(0, 2).map((e) => e.id);
+  for (const e of entries) if (goneIds.includes(e.id)) Object.assign(e, { dispatcherGone: true, ownerAlive: false, originAlive: false });
+  const state = raw(now, { entries });
+  const p = await boot({ state });
+  const head = () => p.els.list.querySelector('#sec-gone');
+  const group = () => head().parent;
+  const rows = () => p.els.list.querySelectorAll('.row').filter((r) => r.dataset.key.startsWith('gone:'));
+  assert.match(head().textContent, /^Dispatcher gone \(will be closed\)2/);
+  assert.equal('collapsed' in group().dataset, true);
+  assert.equal(group().parts.list.hidden, true, 'the rows are not shown');
+  const toggle = head().querySelector('.sec-toggle');
+  assert.equal(toggle.textContent, 'Show');
+  assert.equal(toggle.attrs['aria-expanded'], 'false');
+  toggle.click();
+  assert.equal('collapsed' in group().dataset, false);
+  assert.equal(group().parts.list.hidden, false);
+  assert.equal(rows().length, 2);
+  assert.equal(head().querySelector('.sec-toggle').textContent, 'Hide');
+  head().querySelector('.sec-toggle').click();
+  assert.equal(group().parts.list.hidden, true);
+  // an address that names one of them (a link from the alert) opens the section
+  const q = await boot({ hash: `#sel=run%3A${encodeURIComponent(K(goneIds[0]))}`, state });
+  const qGroup = () => q.els.list.querySelector('#sec-gone').parent;
+  assert.equal('collapsed' in qGroup().dataset, false);
+  // Hide closes it though one of its rows is the selection, and it stays closed on the next draw
+  q.els.list.querySelector('#sec-gone').querySelector('.sec-toggle').click();
+  assert.equal('collapsed' in qGroup().dataset, true, 'Hide works with a gone row selected');
+  assert.equal(qGroup().parts.list.hidden, true);
+  assert.equal(q.els.list.querySelector('#sec-gone').querySelector('.sec-toggle').textContent, 'Show');
+  q.tick();
+  assert.equal('collapsed' in qGroup().dataset, true, 'and stays closed');
+  q.els.list.querySelector('#sec-gone').querySelector('.sec-toggle').click();
+  assert.equal('collapsed' in qGroup().dataset, false, 'Show opens it again');
+  // no gone entry: no section
+  const none = await boot({ state: raw(now) });
+  assert.equal(none.els.list.querySelector('#sec-gone'), null);
+});
+
+test('the steering block\'s "Gates running" lists a running gate, and leaves out one whose dispatcher is gone', async () => {
+  const now = Date.now();
+  const template = served(now).find((e) => e.state === 'running');
+  const gate = (id, over = {}) => ({ ...template, id, key: K(id), kind: 'group', class: 'gate', label: `gate on ${id}`, command: `checks ${id}`, attempts: [], ranOn: null, ...over });
+  const text = async (entries) => (await boot({ hash: '#sel=jobs', state: raw(now, { entries: [...served(now), ...entries] }) })).pane().querySelector('.jsteer').textContent;
+  assert.match(await text([gate('alive')]), /gate on alive/);
+  const gone = await text([gate('lost', { dispatcherGone: true, ownerAlive: false, originAlive: false })]);
+  assert.doesNotMatch(gone, /gate on lost/);
 });
 
 test('the Jobs pane is built once: a tick keeps its elements and rewrites nothing that did not change', async () => {

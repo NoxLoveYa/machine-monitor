@@ -19,7 +19,7 @@ export function mount(root, host) {
   const slot = h('div', { class: 'slot' });
   const empty = mountEmpty();
   root.append(back, slot);
-  const FACTORY = { job: () => mountJob(host), run: () => mountRun(host), jobs: () => mountJobs(host), machine: () => mountMachine(host), group: () => mountGroup(host), notice: () => mountNotice(host), overview: () => mountOverview(host) };
+  const FACTORY = { job: () => mountJob(host), run: () => mountRun(host), jobs: () => mountJobs(host), machine: () => mountMachine(host), group: () => mountGroup(host), notice: () => mountNotice(), overview: () => mountOverview(host) };
   let current = null; // { key, type, view }
   let at = -1; // the index in the list of the row the pane shows
 

@@ -35,12 +35,13 @@ export function hashWith(current = '', settings = {}) {
 
 // `view` names a section of the list: projects, machines, activity (= Recently finished).
 export const VIEWS = ['projects', 'machines', 'activity'];
-export const FILTERS = ['running', 'attention'];
+export const FILTERS = ['running', 'attention']; // `attention` is an old link: it opens the alerts
 const MACHINE_ID = /^[a-z0-9][a-z0-9_-]{0,31}$/; // the rule of config.mjs for a machine id
 // The selection: "job:<machine id>/<job id>", "machine:<id>", "project:<project id>/<worktree>", "label:<name>", "notice:<name>",
 // "unassigned", "overview". What follows the colon is free text of at most 200 characters without control characters.
-// "run:<origin machine id>/<entry id>" is a job of the job journal, "jobs" the Jobs pane.
-const SELECTION = /^(?:(?:job|run|machine|project|label|notice):[^\u0000-\u001f\u007f]{1,200}|unassigned|overview|jobs)$/;
+// "run:<origin machine id>/<entry id>" is a job of the job journal, "jobs" the Jobs pane. "alerts" opens the alert panel and
+// "alert:<id>" selects one alert in it.
+const SELECTION = /^(?:(?:job|run|machine|project|label|notice|alert):[^\u0000-\u001f\u007f]{1,200}|unassigned|overview|jobs|alerts)$/;
 const FREE_TEXT = /^[^\u0000-\u001f\u007f]{1,80}$/;
 const FREE_TEXT_SHORT = /^[^\u0000-\u001f\u007f]{1,40}$/;
 // The Jobs pane's machine filter is a scheduler-side key as well as a machine id (a scheduler name the collector's `machines` option

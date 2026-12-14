@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync, spawn } from 'node:child_process';
 import { gunzipSync } from 'node:zlib';
 import { randomBytes } from 'node:crypto';
 import { quotePs, quoteSh, pathArg, isToken, helpers } from '../src/quote.mjs';
-import { combine, splitSections, minify, encodePowerShell, remoteCommand, remotePlan, localCommand } from '../src/script.mjs';
+import { combine, splitSections, minify, encodePowerShell, remoteCommand, remotePlan, remoteScript, localCommand } from '../src/script.mjs';
 import { sshArgs, commandFor, sshReason } from '../src/runner.mjs';
 import { systemExecutable } from '../src/executables.mjs';
 import { loadCollectors } from '../src/collectors.mjs';
@@ -142,14 +143,42 @@ test('Windows over ssh: the command line is a short fixed stub whatever the scri
 test('a remote script starts with a watchdog that ends the remote command after the timeout (ssh -T sends no hang-up)', () => {
   const decode = (command) => Buffer.from(/printf %s ([A-Za-z0-9+/=]+) \|/.exec(command)[1], 'base64').toString('utf8');
   const posix = decode(remoteCommand('linux', 'echo hi\n', 8000));
-  assert.ok(posix.startsWith('( sleep 10; kill -KILL 0 ) >/dev/null 2>&1 & w=$!\n'), posix);
+  assert.ok(posix.startsWith("( sleep 10 & s=$!; trap 'kill $s 2>/dev/null; exit 0' TERM; wait $s; kill -KILL 0 ) >/dev/null 2>&1 & w=$!\n"), posix);
   assert.ok(posix.trimEnd().endsWith('kill $w'), posix);
   assert.ok(posix.includes('echo hi'));
-  assert.ok(decode(remoteCommand('macos', 'echo hi', 1500)).startsWith('( sleep 4; kill'), 'seconds are rounded up, plus 2');
+  assert.ok(decode(remoteCommand('macos', 'echo hi', 1500)).startsWith('( sleep 4 & s=$!;'), 'seconds are rounded up, plus 2');
   const win = fromStdin(remotePlan('windows', 'Get-Date', 8000).stdin);
   assert.match(win, /^\$w=\[PowerShell\]::Create\(\);\$null=\$w\.AddScript\('Start-Sleep 10;taskkill \/pid '\+\$PID\+' \/t \/f'\)\.BeginInvoke\(\)\nGet-Date$/);
 });
 
+test('the one-shot watchdog leaves no sleep behind once the script is done', { skip: process.platform === 'win32' && 'POSIX only' }, async () => {
+  const timeoutMs = 20000; // the watchdog's sleep is 22 s: a left-over one outlives the test
+  // the script runs long enough for the subshell to be waiting on its sleep (a script that ends within a millisecond of the start is a
+  // race of the pattern itself, see remoteScript): a few runs, one after the other
+  for (const script of ['echo hi; sleep 0.3', 'sleep 0.3; echo bye', 'sleep 0.3']) {
+    const child = spawn('/bin/sh', ['-c', remoteScript('linux', script, timeoutMs)], { stdio: ['ignore', 'ignore', 'ignore'], detached: true });
+    try {
+      await new Promise((resolve) => child.on('exit', resolve));
+      const members = () =>
+        execFileSync('ps', ['-A', '-o', 'pid=,pgid=,args='], { encoding: 'utf8' })
+          .split('\n')
+          .map((l) => l.trim().match(/^(\d+)\s+(\d+)\s+(.*)$/))
+          .filter((m) => m && Number(m[2]) === child.pid)
+          .map((m) => m[3]);
+      // an event to wait on, not a fixed sleep: the TERM of `kill $w` is handled asynchronously, and on a busy machine a little late. The
+      // sleep itself lives 22 s, so a leftover one is still there when this gives up.
+      const end = Date.now() + 10_000;
+      while (members().length && Date.now() < end) await new Promise((r) => setTimeout(r, 25));
+      assert.deepEqual(members(), [], `the watchdog and its sleep are gone with the script: ${script}`);
+    } finally {
+      try {
+        process.kill(-child.pid, 'SIGKILL'); // our own process group, by pid
+      } catch {
+        /* already gone */
+      }
+    }
+  }
+});
 
 test('system programs are taken from System32 by full path on Windows; the ssh path can come from the config', () => {
   const win = { platform: 'win32', env: { SystemRoot: 'C:\\Windows' }, exists: () => true };

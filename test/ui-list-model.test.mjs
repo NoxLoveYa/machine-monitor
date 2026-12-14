@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { agoShort } from '../public/format.js';
 import { finishedAge, fleetOf, groupJobs, isStale, jobSince, jobState, lastSeen, mood, normalizeState, progressOf } from '../public/model.js';
-import { attentionRows, buildList, fleetLede, fleetText, groupFailures, groupJobRows, groupSel, machineJobRows, overviewJobRows, resolveSelection, stepRow, VIEW_SECTION } from '../public/list-model.js';
+import { buildList, fleetLede, fleetText, groupFailures, groupJobRows, groupSel, machineJobRows, overviewJobRows, resolveSelection, stepRow, VIEW_SECTION } from '../public/list-model.js';
 import { hashWith, readHash, selFromHash } from '../public/url.js';
 
 const T = 1_700_000_000_000;
@@ -32,15 +32,15 @@ const MIXED = () =>
 
 test('buildList: the sections hold what the brief says, in order', () => {
   const list = buildList(MIXED(), T);
-  assert.deepEqual(list.sections.map((s) => s.id), ['fleet', 'attention', 'running', 'machines', 'projects', 'recent']);
+  assert.deepEqual(list.sections.map((s) => s.id), ['fleet', 'running', 'waiting', 'machines', 'projects', 'recent'], 'no section for what needs a look: those are alerts, behind the bell; running and waiting are two sections');
   assert.deepEqual(sels(list, 'fleet'), ['overview'], 'one Overview row, first: the default selection');
-  assert.deepEqual(sels(list, 'attention'), ['job:a/bad', 'machine:b', 'machine:c', 'notice:config-error', 'notice:config-warnings'], 'a failure of the last hour, unwell machines (not the paused one), config notices');
-  assert.deepEqual(sels(list, 'running'), ['job:a/run1', 'job:a/run2', 'job:a/wait'], 'running before queued; a machine that does not answer shows no running jobs');
+  assert.deepEqual(sels(list, 'running'), ['job:a/run1', 'job:a/run2'], 'a machine that does not answer shows no running jobs');
+  assert.deepEqual(sels(list, 'waiting'), ['job:a/wait']);
+  assert.equal(sels(list, 'running').length, list.counts.running, 'the Running section holds as many rows as the Running counter says');
   assert.deepEqual(sels(list, 'machines'), ['machine:a', 'machine:b', 'machine:c', 'machine:d']);
-  assert.deepEqual(sels(list, 'recent'), ['job:a/ok', 'job:a/old-bad'], 'done jobs and failures older than the attention hour, newest first');
-  assert.ok(!sels(list, 'recent').includes('job:a/bad'), 'a job is not listed twice in the attention and recent sections');
-  assert.equal(new Set(list.rows.map((r) => r.key)).size, list.rows.length, 'row keys are unique even when a machine is in two sections');
-  assert.equal(list.rows.filter((r) => r.sel === 'machine:b').length, 2, 'the machine with a problem is in attention and in machines');
+  assert.deepEqual(sels(list, 'recent'), ['job:a/bad', 'job:a/ok', 'job:a/old-bad'], 'done and failed jobs, newest first: a failure is here, and in its alert');
+  assert.equal(new Set(list.rows.map((r) => r.key)).size, list.rows.length, 'row keys are unique');
+  assert.equal(list.rows.filter((r) => r.sel === 'machine:b').length, 1, 'a machine with a problem is one row; its alert is behind the bell');
 });
 
 test('buildList: project groups (worktrees), idle projects, and the rows say what they show', () => {
@@ -51,14 +51,13 @@ test('buildList: project groups (worktrees), idle projects, and the rows say wha
   assert.equal(run1.ratio, 0.25);
   assert.equal(run1.sub, 'App / main · Alpha');
   assert.equal(list.rows.find((r) => r.key === 'running:job:a/run2').accText, 'running', 'no total: the state, no bar');
-  assert.equal(list.rows.find((r) => r.key === 'attention:job:a/bad').accText, 'failed · 2m ago', 'the state is in the text: red alone is not a message');
+  assert.equal(list.rows.find((r) => r.key === 'recent:job:a/bad').accText, 'failed · 2m ago', 'the state is in the text: red alone is not a message');
   // red is for what the counter above counts (a failure of the last hour); an older one is quiet text and keeps its red corner dot
-  const fresh = list.rows.find((r) => r.key === 'attention:job:a/bad');
+  const fresh = list.rows.find((r) => r.key === 'recent:job:a/bad');
   const old = list.rows.find((r) => r.key === 'recent:job:a/old-bad');
   assert.deepEqual([fresh.accTone, fresh.st], ['red', 'bad']);
   assert.deepEqual([old.accText, old.accTone, old.st], ['failed · 2h ago', 'muted', 'bad'], 'past the glance\'s hour: muted text, the dot stays red');
-  assert.equal(list.rows.find((r) => r.key === 'attention:machine:b').title, 'Beta is offline');
-  assert.equal(list.rows.find((r) => r.key === 'attention:machine:b').sub, 'ssh: timed out');
+  assert.equal(list.rows.find((r) => r.key === 'machines:machine:b').title, 'Beta', 'a machine row is its name: "is offline" is its alert\'s words');
   assert.equal(list.rows.find((r) => r.key === 'projects:project:idle/main').sub, 'idle · ');
 });
 
@@ -73,22 +72,21 @@ test('buildList: version 1 data (no projects): label groups and Unassigned, no c
   assert.equal(list.counts.running, 2);
 });
 
-test('buildList: a failure leaves attention for recent as the page clock moves past the hour', () => {
+test('buildList: a failure is in Recently finished; it stops counting as a failure of the last hour as the page clock moves past it', () => {
   const state = v2([machine('a', 'Alpha', [job('bad', 'failed', { finishedAgoSec: 3500 })])]);
-  assert.deepEqual(sels(buildList(state, T), 'attention'), ['job:a/bad']);
+  const now = buildList(state, T);
+  assert.deepEqual([sels(now, 'recent'), now.counts.failed, now.rows.find((r) => r.sel === 'job:a/bad').accTone], [['job:a/bad'], 1, 'red']);
   const later = buildList(state, T + 200_000);
-  assert.equal(sels(later, 'attention'), undefined);
-  assert.deepEqual(sels(later, 'recent'), ['job:a/bad']);
+  assert.deepEqual([sels(later, 'recent'), later.counts.failed, later.rows.find((r) => r.sel === 'job:a/bad').accTone], [['job:a/bad'], 0, 'muted']);
 });
 
 test('buildList: a search keeps matching rows and drops empty sections; a filter keeps one section', () => {
   const state = MIXED();
   const found = buildList(state, T, { query: 'gamma' });
-  assert.deepEqual(found.sections.map((s) => s.id), ['attention', 'machines']);
-  assert.deepEqual(found.rows.map((r) => r.sel), ['machine:c', 'machine:c']);
+  assert.deepEqual(found.sections.map((s) => s.id), ['machines']);
+  assert.deepEqual(found.rows.map((r) => r.sel), ['machine:c']);
   assert.equal(buildList(state, T, { query: 'zzzz' }).rows.length, 0);
-  assert.deepEqual(buildList(state, T, { filter: 'running' }).sections.map((s) => s.id), ['running']);
-  assert.deepEqual(buildList(state, T, { filter: 'attention' }).sections.map((s) => s.id), ['attention']);
+  assert.deepEqual(buildList(state, T, { filter: 'running' }).sections.map((s) => s.id), ['running', 'waiting']);
   assert.deepEqual(buildList(state, T, { query: 'wt-x', filter: 'running' }).rows.map((r) => r.sel), ['job:a/run2']);
 });
 
@@ -120,11 +118,12 @@ test('an annotated row (running in the worktree of a journal job) stays in every
     journal: { entries: [entry], sources: [{ machine: 'b', name: 'job-journal', ok: true, entries: 1, live: 1, skipped: {} }] },
   });
   const list = buildList(s, T);
-  assert.deepEqual(sels(list, 'running').sort(), ['job:a/own', 'job:a/tree', 'run:a/job-journal/e1'], 'listed: the row, the stray and the job');
+  assert.deepEqual(sels(list, 'running').sort(), ['job:a/own', 'run:a/job-journal/e1'], 'Running holds what the counter counts: the stray and the job');
+  assert.deepEqual(sels(list, 'uncounted'), ['job:a/tree'], 'the annotated row is listed, in "Not counted"');
+  assert.equal(list.sections.some((s) => s.id === 'attention'), false);
   assert.equal(list.counts.running, 2, 'counted: the stray and the job; the annotated row is the job\'s');
   assert.equal(list.running.length, 2);
-  assert.ok(sels(list, 'attention').includes('notice:policy'), 'its warning is a warning');
-  assert.equal(list.counts.policy, 1);
+  assert.equal(list.counts.policy, 1, 'its warning is counted (and is an alert: policy:<machine>)');
   assert.match(list.rows.find((r) => r.sel === 'job:a/tree').sub, /in the worktree of: cargo test -p core/, 'the row says whose worktree it runs in');
   assert.equal(fleetOf(s, T).find((f) => f.id === 'a').running, 2, 'the fleet tile counts the same');
   assert.equal(overviewJobRows(s, T).length, 2);
@@ -149,7 +148,7 @@ const treeState = ({ worktree = 'wt-x', rowTree = worktree, origin = {} } = {}) 
 test('an annotated row whose entry is not counted (its dispatcher stopped answering) is counted as a job: header, Overview cards and fleet tile agree', () => {
   const s = treeState({ origin: { status: 'offline', updatedAt: T - 600_000 } });
   const list = buildList(s, T);
-  assert.ok(sels(list, 'running').includes('job:a/tree'), 'the row is listed');
+  assert.ok(sels(list, 'running').includes('job:a/tree'), 'the row is listed, and counted: its entry is not');
   assert.equal(list.counts.running, 1, 'the process that runs on a machine that answers is counted, the entry (unknown) is not');
   assert.equal(list.running.length, 1);
   assert.equal(fleetOf(s, T).find((f) => f.id === 'a').running, 1, 'the fleet tile counts the same');
@@ -317,23 +316,20 @@ test('finishedAge: counted from the machine\'s own report, live or not; the bare
   assert.equal(finishedAge(live, { finishedAgoSec: 30 }, T - 5000), 30, 'never negative');
 });
 
-test('buildList: the old failure of an offline or paused machine is not "new": not in Needs attention, not in the counter, in Recently finished with its true age', () => {
+test('buildList: the old failure of an offline or paused machine is not "new": not in the counter, in Recently finished with its true age', () => {
   const list = buildList(AGED(), T);
-  assert.deepEqual(sels(list, 'attention').filter((s) => s.startsWith('job:')), ['job:a/new', 'job:e/later', 'job:d/mid'], 'newest first across machines that reported at different times');
-  assert.ok(sels(list, 'attention').includes('machine:b'), 'the machine itself is still a problem');
   assert.equal(list.counts.failed, 3);
   assert.equal(list.counts.failedAgoSec, 31);
   assert.equal(list.counts.targets.failed, 'job:a/new');
   const recent = list.sections.find((s) => s.id === 'recent').rows;
-  assert.deepEqual(recent.map((r) => r.sel), ['job:a/ok', 'job:b/old', 'job:b/was-ok', 'job:c/paused-bad'], 'by how long ago it happened: 8m, 1h6m, 1h7m, 2h');
+  assert.deepEqual(recent.map((r) => r.sel), ['job:a/new', 'job:e/later', 'job:a/ok', 'job:d/mid', 'job:b/old', 'job:b/was-ok'], 'by how long ago it happened, from each machine\'s own report: 31s, 1m41s, 8m, 10m, 1h6m, 1h7m; the sixth newest is the last');
   assert.equal(recent.find((r) => r.sel === 'job:b/old').accText, `failed · ${agoShort(4010)}`);
   assert.equal(recent.find((r) => r.sel === 'job:a/ok').accText, agoShort(480), 'a job that finished well is only its age (its dot says done)');
-  assert.equal(recent.find((r) => r.sel === 'job:c/paused-bad').accText, `failed · ${agoShort(7205)}`);
+  assert.equal(recent.some((r) => r.sel === 'job:c/paused-bad'), false, 'the paused machine\'s failure (2h) is past the six newest');
   assert.equal(mood(AGED(), new Set(), T), 'bad', 'the fresh failures of the live machines');
   const stale = v2([machine('b', 'Beta', [job('old', 'failed', inProject({ finishedAgoSec: 10 }))], { status: 'offline', updatedAt: T - 4_000_000 })]);
   assert.equal(mood(stale, new Set(), T), 'ok', 'an old failure of an offline machine does not make the background red');
   assert.equal(buildList(stale, T).counts.failed, 0);
-  assert.equal(sels(buildList(stale, T), 'attention').includes('job:b/old'), false);
 });
 
 test('groups and detail rows: the age of a result and the "failed" mark use the machine\'s report time too', () => {
@@ -368,23 +364,17 @@ test('jobState: a job that was going on a machine that does not answer (offline,
   assert.equal(buildList(state, T).counts.running, 0);
 });
 
-test('Needs attention holds ten rows and a "+N more" row that opens the rest; the rest resolves only while there are more than ten', () => {
+test('there is no "Needs attention" section and no "+N more" row: thirteen failures are six rows of Recently finished, one counter, one alert each', () => {
   const failures = Array.from({ length: 13 }, (_, i) => job(`f${i}`, 'failed', inProject({ finishedAgoSec: 10 + i })));
   const state = v2([machine('a', 'Alpha', failures)]);
   const list = buildList(state, T);
-  const rows = list.sections.find((s) => s.id === 'attention').rows;
-  assert.equal(rows.length, 11);
-  assert.equal(rows[10].sel, 'notice:attention');
-  assert.equal(rows[10].title, '+3 more');
-  assert.deepEqual(rows.slice(0, 10).map((r) => r.sel), failures.slice(0, 10).map((j) => `job:a/${j.id}`), 'newest first');
+  assert.equal(list.sections.find((s) => s.id === 'attention'), undefined);
+  assert.deepEqual(sels(list, 'recent'), failures.slice(0, 6).map((j) => `job:a/${j.id}`), 'newest first, six');
   assert.equal(list.counts.failed, 13, 'the counter counts them all');
-  assert.equal(attentionRows(state, T).length, 13, 'the pane lists all of them');
-  assert.deepEqual(resolveSelection(state, 'notice:attention', T), { type: 'notice', name: 'attention' });
+  assert.equal(list.rows.some((r) => /^notice:(?:attention|policy)$/.test(r.sel)), false);
+  assert.equal(resolveSelection(state, 'notice:attention'), null, 'the old panes are gone: the alerts are behind the bell');
+  assert.equal(resolveSelection(state, 'notice:policy'), null);
   assert.equal(new Set(list.rows.map((r) => r.key)).size, list.rows.length);
-  const few = v2([machine('a', 'Alpha', failures.slice(0, 10))]);
-  assert.equal(buildList(few, T).sections.find((s) => s.id === 'attention').rows.length, 10, 'ten fit');
-  assert.equal(resolveSelection(few, 'notice:attention', T), null, 'nothing hidden: no such row');
-  assert.equal(buildList(state, T, { query: 'f12' }).sections.find((s) => s.id === 'attention').rows.length, 1, 'a search is applied before the cap');
 });
 
 test('a job kind the page does not know gets the generic job icon, not the grid', () => {

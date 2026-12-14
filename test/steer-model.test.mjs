@@ -2,7 +2,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { desktopWaitWords, estimateWords, longWait, placementWords, reasonKind, setSteering, STEERING_DEFAULTS, waitReasons } from '../public/journal-model.js';
+import { desktopWaitWords, estimateWords, longWait, placementWords, reasonKind, setSteering, STEERING_DEFAULTS, waitReasons, waitWords } from '../public/journal-model.js';
 import { normalizeState } from '../public/model.js';
 import { countedEntries, dailyOf, dayLine, dayOf, desktopUse, failedStepOf, figureOf, gateRepeats, idleCapacity, idleOf, idleSignals, idleWords, IDLE_ALERT_MS, lostTime, producerGaps, waitFigures, waitLine } from '../public/steer-model.js';
 
@@ -206,6 +206,53 @@ test('R1: the dispatching machine is no machine for a class after one -Local run
   assert.deepEqual(signals(wait(15, listed)), [], 'a wait that lists the desktop among others is still under the desktop rule');
   assert.deepEqual(signals(wait(61, listed)), ['desk'], 'the same wait past the limit flags the desktop');
   assert.deepEqual(signals(wait(15, [{ machine: 'desk', why: 'asked to wait' }])), ['desk'], 'a wait that names only the desktop (-Local, -Machine desktop, a desktop-only class) counts at once');
+});
+
+// The shapes a producer writes `wait.machines` in (H2 of the audit): the dispatching machine alone, with the laptop, with the Mac, with both,
+// with and without reasons, an empty list and none at all. The same world as R1: the desk (dispatcher) ran one -Local job, the laptop is full.
+test('H2: the shapes of wait.machines decide which machine is idle while a job waits, at 15 and at 61 minutes', () => {
+  const local = entry({ id: 'l1', placement: { kind: 'owner', machine: 'desk', skipped: [] }, times: { requested: NOW - 120 * MIN, started: NOW - 120 * MIN, ended: NOW - 100 * MIN }, attempts: [{ n: 1, machine: 'desk', started: NOW - 120 * MIN, ended: NOW - 100 * MIN, outcome: 'ok', link: [] }] });
+  const busy = running({ id: 'r1', placement: { kind: 'fastest', machine: 'laptop', need: { exclusive: true }, skipped: [] }, times: { requested: NOW - 30 * MIN, started: NOW - 30 * MIN }, attempts: [{ n: 1, machine: 'laptop', started: NOW - 30 * MIN, outcome: 'running', link: [] }] });
+  const world = [machine('desk'), machine('laptop'), machine('mac')];
+  const signals = (min, wait) => {
+    const w = waiting({ id: 'w1', class: 'win-run', times: { requested: NOW - min * MIN }, wait: wait && { since: NOW - min * MIN, ...wait } });
+    return idleSignals(idleCapacity([local, busy, w], world, NOW)).map((c) => c.id);
+  };
+  const on = (...names) => names.map((machine) => ({ machine, why: machine === 'laptop' ? 'exclusive job running' : machine === 'mac' ? 'busy flag' : '' }));
+  const bare = (...names) => names.map((machine) => ({ machine }));
+  assert.deepEqual([signals(15, { machines: on('desk', 'laptop') }), signals(61, { machines: on('desk', 'laptop') })], [[], ['desk']], 'the desktop and the laptop: the desktop only past the limit');
+  assert.deepEqual([signals(15, { machines: on('desk', 'laptop', 'mac') }), signals(61, { machines: on('desk', 'laptop', 'mac') })], [['mac'], ['mac', 'desk']], 'with the Mac named, the Mac is the machine with room from the tenth minute, the desktop joins past the limit');
+  assert.deepEqual([signals(15, { machines: on('laptop', 'mac') }), signals(61, { machines: on('laptop', 'mac') })], [['mac'], ['mac', 'desk']], 'the Mac and the laptop: the desktop joins past the limit, since the wait names others');
+  assert.deepEqual(signals(15, { machines: bare('desk', 'laptop', 'mac') }), ['mac'], 'no reasons given: the same machines count');
+  assert.deepEqual([signals(15, { machines: [] }), signals(61, { machines: [] })], [[], ['desk']], 'an empty list names nobody: only the desktop past the limit');
+  assert.deepEqual([signals(15, {}), signals(61, {})], [[], ['desk']], 'no machines key at all: the same as an empty list');
+  assert.deepEqual([signals(15, null), signals(61, null)], [[], ['desk']], 'no wait object: the same, and the wait time comes from times.requested');
+  assert.deepEqual([signals(15, { machines: on('desk') }), signals(61, { machines: on('desk') })], [['desk'], ['desk']], 'the desktop alone: it counts at once (-Local, a desktop-only class)');
+  assert.deepEqual(signals(15, { machines: bare('desk') }), ['desk']);
+});
+
+test('H2: the reasons of a wait read as words, and the desktop limit is past 60:00, not at it', () => {
+  const w = (machines) => waiting({ id: 'w1', wait: { since: NOW - 15 * MIN, position: 2, of: 3, ...(machines === undefined ? {} : { machines }) }, times: { requested: NOW - 15 * MIN } });
+  assert.equal(waitWords(w([{ machine: 'laptop', why: 'busy flag' }, { machine: 'mac', why: 'held for a gate' }]), nameOf, NOW), '2 of 3 · Laptop busy flag · Mac held for a gate');
+  assert.equal(waitWords(w([{ machine: 'desk' }]), nameOf, NOW), '2 of 3 · Desktop', 'no reason: the machine alone');
+  assert.equal(waitWords(w([]), nameOf, NOW), '2 of 3');
+  assert.equal(waitWords(w(undefined), nameOf, NOW), '2 of 3');
+  assert.equal(longWait(w([]), nameOf, NOW).text, 'no reason in the journal');
+  assert.equal(longWait(w(undefined), nameOf, NOW).text, 'no reason in the journal');
+  assert.deepEqual(longWait(w([{ machine: 'laptop', why: 'busy flag' }, { machine: 'mac', why: 'held for a gate' }]), nameOf, NOW).kinds, ['full', 'held']);
+  const at = (ms) => waiting({ id: 'w2', times: { requested: NOW - ms }, wait: { since: NOW - ms, machines: [{ machine: 'laptop', why: 'busy flag' }] } });
+  assert.equal(longWait(at(10 * MIN - 1), nameOf, NOW), null, 'a second under ten minutes is no long wait');
+  assert.equal(longWait(at(10 * MIN), nameOf, NOW).overDesktopLimit, false);
+  assert.equal(longWait(at(60 * MIN - 1), nameOf, NOW).overDesktopLimit, false);
+  assert.equal(longWait(at(60 * MIN), nameOf, NOW).overDesktopLimit, false, 'exactly 60:00 is not past the limit');
+  assert.equal(longWait(at(60 * MIN), nameOf, NOW).waitedSec, 3600);
+  assert.equal(longWait(at(60 * MIN + 1), nameOf, NOW).overDesktopLimit, true);
+  // the idle rule agrees: the desktop is a candidate only after 60:00
+  const local = entry({ id: 'l1', placement: { kind: 'owner', machine: 'desk', skipped: [] }, times: { requested: NOW - 120 * MIN, started: NOW - 120 * MIN, ended: NOW - 100 * MIN }, attempts: [{ n: 1, machine: 'desk', started: NOW - 120 * MIN, ended: NOW - 100 * MIN, outcome: 'ok', link: [] }] });
+  const busy = running({ id: 'r1', placement: { kind: 'fastest', machine: 'laptop', need: { exclusive: true }, skipped: [] }, times: { requested: NOW - 30 * MIN, started: NOW - 30 * MIN }, attempts: [{ n: 1, machine: 'laptop', started: NOW - 30 * MIN, outcome: 'running', link: [] }] });
+  const idleOnDesk = (ms) => idleCapacity([local, busy, at(ms)], [machine('desk')], NOW)[0].idleWaitingMs;
+  assert.equal(idleOnDesk(60 * MIN), 0, 'at exactly 60:00 the desktop has waited for nothing yet');
+  assert.equal(idleOnDesk(60 * MIN + 1000), 1000);
 });
 
 test('R2: a waiting entry whose dispatcher is gone is no wait: no alert, no idle signal, no pending wait, no load; its running attempts stay', () => {

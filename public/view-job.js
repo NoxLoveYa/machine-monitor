@@ -8,6 +8,7 @@ import { h, setData, setText, setVar, setHidden, syncList } from './dom.js';
 import { agoShort, bytes, clockShort, duration, formatCores, formatStat, jobDot, jobTone, kindTone, OS_NAME, ratioOf, VERB } from './format.js';
 import { block, banner, factRows, headIcon, setTile, syncHistory, syncKv, syncLog, syncSections, tile } from './detail-parts.js';
 import { icon, kindIcon } from './icons.js';
+import { jobTitle } from './label.js';
 import { finishedAge, groupOfJob, isLive, jobSince, jobState, lastSeen, policyOf, policyWords, progressOf, sinceSec } from './model.js';
 import { ticker } from './motion.js';
 
@@ -128,8 +129,9 @@ export function mountJob(host) {
     const status = m.paused ? 'paused' : m.status;
 
     head.set(kindIcon(j.kind), stale || j.state === 'queued' ? 'gray' : kindTone(j.kind), jobDot(j.state, stale));
-    setText(title, j.label || j.id);
-    setData(title, 'long', (j.label || j.id).length > 48 ? '' : null); // a command line as a title is set smaller
+    const heading = jobTitle({ label: j.label || j.id });
+    setText(title, heading);
+    setData(title, 'long', heading.length > 48 ? '' : null); // a long title is set smaller
     const crumbSig = `${where}|${name}|${m.os}`;
     if (crumbs.sig !== crumbSig) {
       crumbs.sig = crumbSig;
