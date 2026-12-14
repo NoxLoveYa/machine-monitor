@@ -184,6 +184,41 @@ keeps the last answers for one poll, so the rows stay folded and the policy warn
 On a POSIX origin the process start is told by `etime`, which counts uptime: a wall-clock step of more than 5 s (NTP after a resume
 from sleep) can make a live dispatcher read as gone: its start by the new clock differs from the `pidStart` its entry wrote before the step.
 
+## Machines the scheduler switched off
+
+A scheduler can also leave **`machines.json`** in the journal folder: which machines it no longer places jobs on. The
+`job-journal` collector reads it with the entries (one more small read, at most 64 KB, never listed as an entry); a folder
+without it, or with a file the collector cannot use (not JSON, not schema `mq-machines/1`), behaves exactly as before.
+
+```json
+{ "schema": "mq-machines/1", "at": 1797239400000, "machines": [
+  { "name": "builder", "os": "windows", "transport": "ssh", "enabled": false, "disabledUntil": "2026-12-20T14:00:00+01:00",
+    "reason": "rebuilding the toolchain", "maintenance": [], "invalid": null },
+  { "name": "desktop", "enabled": true, "disabledUntil": null, "reason": "", "invalid": null,
+    "maintenance": [{ "day": "Mon", "time": "05:00", "minutes": 90, "reason": "weekly restart" }] } ] }
+```
+
+| Field | Meaning |
+|---|---|
+| `name` | The scheduler's machine name; the collector's `machines` option maps it to the monitor's machine id (a name that is not listed means the id of the same name). A machine the monitor has no id for is ignored. |
+| `enabled` | `false` for a disabled machine, and for one whose config the scheduler refused. A maintenance window is not a disable. |
+| `disabledUntil`, `reason` | ISO 8601 with an offset, or `null` for "until it is enabled"; the reason is free text. |
+| `maintenance` | Weekly windows: `day` (`Mon`..`Sun`), `time` (`HH:mm`, the scheduler's local time), `minutes` (1 to 720), `reason`. |
+| `invalid` | The reason the scheduler refused the machine's config, else `null`. |
+
+The monitor judges the states by its own clock at every request, so a `disabledUntil` that has passed since the file was
+written reads as enabled without a new file, and a window is looked up in the monitor host's local time (run the monitor on the
+machine that runs the scheduler, or on one in its time zone). Order: `invalid`, then `disabled`, then `maintenance`. The served
+machine gets `queue: { state, reason, until? }` only while one applies, and the page shows:
+
+| State | Card line | Alerts |
+|---|---|---|
+| `disabled` | `disabled until Tue 14:00: rebuilding the toolchain` (`disabled: <reason>` without an end); the status word is "Disabled" | No machine-down row, no offline event, no idle-capacity row |
+| `maintenance` | `maintenance until 06:30: weekly restart`; the status word is "Maintenance" | The same |
+| `invalid` | `invalid config: <why>`; the machine keeps the status of its polls | A warning row under Needs attention with the reason |
+
+A disabled machine that still answers keeps showing its load and the jobs that are finishing on it.
+
 ## What the server adds
 
 `/api/state` gets `journal: { entries, sources }`.

@@ -82,7 +82,32 @@ export const stateWord = (state) => STATE_WORDS[state] ?? String(state);
 export const notAnswering = (name, seen = '') => `${name} not answering${seen ? ` · ${seen}` : ''}`;
 
 // Machine status: [tone, word]; the OS word.
-export const STATUS = { online: ['green', 'Online'], degraded: ['orange', 'Degraded'], offline: ['gray', 'Offline'], paused: ['gray', 'Paused'], connecting: ['blue', 'Connecting'] };
+export const STATUS = { online: ['green', 'Online'], degraded: ['orange', 'Degraded'], offline: ['gray', 'Offline'], paused: ['gray', 'Paused'], connecting: ['blue', 'Connecting'], disabled: ['gray', 'Disabled'], maintenance: ['blue', 'Maintenance'] };
+
+// The scheduler's word about a machine (`queue`, from machines.json: src/queuestate.mjs): 'disabled' or 'maintenance' when it places no
+// jobs there (no machine-down or idle-capacity alert for it), else ''. An 'invalid' config is a warning, not a status.
+export const awayState = (m) => (m && m.queue && (m.queue.state === 'disabled' || m.queue.state === 'maintenance') ? m.queue.state : '');
+// The status word of a machine: paused in the config, disabled or in maintenance in the scheduler, else the status of its polls.
+export const shownStatus = (m) => (m.paused ? 'paused' : awayState(m) || m.status);
+
+// "Tue 14:00" within the next week, "Dec 20 14:00" past it, "14:00" today.
+export function whenWords(ms, now = Date.now()) {
+  const d = new Date(ms);
+  const t = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  if (d.toDateString() === new Date(now).toDateString()) return t;
+  const day = Math.abs(ms - now) < 6 * 86_400_000 ? d.toLocaleDateString([], { weekday: 'short' }) : d.toLocaleDateString([], { month: 'short', day: 'numeric' });
+  return `${day} ${t}`;
+}
+
+// The card's one line for a scheduler state: "disabled until Tue 14:00: builder rebuild", "maintenance until 06:30: weekly restart",
+// "invalid config: Root is required". '' for a machine with no `queue`.
+export function queueLine(q, now = Date.now()) {
+  if (!q) return '';
+  if (q.state === 'invalid') return `invalid config: ${q.reason}`;
+  const until = Number.isFinite(q.until) ? ` until ${whenWords(q.until, now)}` : '';
+  const why = q.reason && !(q.state === 'maintenance' && q.reason === 'maintenance') ? `: ${q.reason}` : '';
+  return `${q.state}${until}${why}`;
+}
 export const OS_NAME = { windows: 'Windows', macos: 'macOS', linux: 'Linux' };
 
 // "62 °C", "118 W", "118 / 200 W"

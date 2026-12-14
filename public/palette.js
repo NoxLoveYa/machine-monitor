@@ -1,7 +1,7 @@
 // The command palette's data side, pure: the fuzzy matcher, the index of what can be opened, and the search over it. No DOM,
 // no clock (the time is an argument), so all of it is tested with invented data. The dialog itself is palette-ui.js.
 
-import { agoShort, duration, jobDot, kindTone, machineDot, OS_NAME, stateWord, STATUS } from './format.js';
+import { agoShort, duration, jobDot, kindTone, machineDot, OS_NAME, shownStatus, stateWord, STATUS } from './format.js';
 import { kindIcon, machineIcon } from './icons.js';
 import { hasSource, isGroup, isLiveEntry, machineOf, namer, placementWords } from './journal-model.js';
 import { jobTitle } from './label.js';
@@ -137,9 +137,9 @@ export function buildIndex(state, now, { view = '', filter = '', keysOn = true, 
     const hl = m.health || {};
     const running = countedJobs(state, m).filter((j) => j.state === 'running' || j.state === 'degraded').length + runsOn(state, m.id).filter((r) => r.e.state === 'running' && r.originLive && !r.gone).length; // as the fleet strip counts
     const jobsText = !running ? '' : live ? `${running} running` : `${running} not seen`;
-    const status = (STATUS[m.paused ? 'paused' : m.status] || STATUS.offline)[1].toLowerCase();
+    const status = (STATUS[shownStatus(m)] || STATUS.offline)[1].toLowerCase();
     const sub = [status, jobsText, live && Number.isFinite(hl.cpu?.pct) ? `CPU ${Math.round(hl.cpu.pct)}%` : ''].filter(Boolean).join(' · ');
-    const tone = (STATUS[m.paused ? 'paused' : m.status] || STATUS.offline)[0];
+    const tone = (STATUS[shownStatus(m)] || STATUS.offline)[0];
     out.push(item(`machine:${m.id}`, 'machine', m.name || m.id, sub, { kind: 'machine', id: m.id }, { tone, iconTone: 'neutral', st: machineDot(tone), icon: machineIcon(m), right: OS_NAME[m.os] || m.os || 'machine', keywords: `${OS_NAME[m.os] || m.os || ''} ${m.id}` }));
   }
   for (const g of groupJobs(state)) {

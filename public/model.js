@@ -1,7 +1,7 @@
 // The page's model: pure functions from /api/state (v1 or v2) to what the views draw. No DOM, no clock, no globals:
 // the time is always an argument, so every function here can be tested with invented data.
 
-import { agoShort, VERB } from './format.js';
+import { agoShort, awayState, VERB } from './format.js';
 import { fixedSinceOf, hasFailed, isExpectedFail, isFailure, isFixable, isGroup, isInfra, isLiveEntry, parentKey } from './journal-model.js';
 import { jobKey } from './url.js';
 
@@ -196,8 +196,16 @@ export function normalizeState(raw) {
     // A machine needs a text id, a job an object shape: the views key everything by them.
     machines: arr(s.machines)
       .filter((m) => m && typeof m === 'object' && typeof m.id === 'string' && m.id)
-      .map((m) => staleMachine({ ...m, paused: m.paused === true || m.status === 'paused', projects: arr(m.projects), jobs: objects(m.jobs), queues: objects(m.queues), notes: arr(m.notes) }, finite(s.generatedAt, 0))),
+      .map((m) => staleMachine({ ...m, paused: m.paused === true || m.status === 'paused', projects: arr(m.projects), jobs: objects(m.jobs), queues: objects(m.queues), notes: arr(m.notes), queue: cleanQueue(m.queue) }, finite(s.generatedAt, 0))),
   };
+}
+
+// What the scheduler says about a machine (`queue`: { state, reason, until? }, src/queuestate.mjs): kept when it is a state the page
+// knows, else the machine has none.
+const QUEUE_STATES = new Set(['disabled', 'maintenance', 'invalid']);
+function cleanQueue(q) {
+  if (!q || typeof q !== 'object' || !QUEUE_STATES.has(q.state)) return undefined;
+  return { state: q.state, reason: text(q.reason), ...(Number.isFinite(q.until) ? { until: q.until } : {}) };
 }
 
 // A machine that says "online" but has not reported for longer than a poll can take (two intervals and the time limit of one poll: what
@@ -267,6 +275,7 @@ export function fleetOf(state, now) {
       status: m.status,
       live: isLive(m),
       paused: m.paused,
+      sched: m.queue || null, // the scheduler's word (disabled, maintenance, invalid); `queue` below is the machine's own run queue
       error: m.error || '',
       updatedAt: m.updatedAt || 0,
       cpu: Number.isFinite(hl.cpu?.pct) ? hl.cpu.pct : null,
@@ -502,10 +511,11 @@ export function createFeed() {
         const p = before.get(m.id);
         if (!p) events.push(eventOf(next, 'machine-added', m));
         else {
-          if (isLive(p) && m.status === 'offline') {
+          // a machine the scheduler disabled or put in maintenance is expected to be down: no "offline" event while it is
+          if (isLive(p) && m.status === 'offline' && !awayState(m)) {
             events.push(eventOf(next, 'offline', m));
             wentOffline.add(m.id);
-          } else if (p.status === 'offline' && isLive(m)) {
+          } else if (p.status === 'offline' && isLive(m) && !awayState(p)) {
             events.push(eventOf(next, 'online', m));
             wentOffline.delete(m.id);
           }
@@ -544,7 +554,7 @@ export function mood(state, wentOffline = new Set(), now) {
   const extra = sinceSec(state, now);
   if (state.machines.some((m) => visibleJobs(state, m).some((j) => j.state === 'failed' && finishedAge(m, j, now, extra) < MOOD_FAILED_SEC))) return 'bad';
   if (runFailures(state, now, MOOD_FAILED_SEC).length) return 'bad';
-  if (state.machines.some((m) => m.status === 'offline' && wentOffline.has(m.id))) return 'bad';
+  if (state.machines.some((m) => m.status === 'offline' && wentOffline.has(m.id) && !awayState(m))) return 'bad';
   if (state.machines.some((m) => m.status === 'degraded') || state.machines.some((m) => m.jobs.some((j) => jobState(m, j) === 'degraded')) || state.machines.some((m) => m.jobs.some((j) => policyOf(m, j) === 'warn')) || state.config.error) return 'warn';
   return 'ok';
 }

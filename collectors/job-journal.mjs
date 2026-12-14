@@ -16,6 +16,7 @@
 import { PROCS_ID, PROCS_NOW } from '../src/procs.mjs';
 import { ID } from '../src/ids.mjs';
 import { SCHEMA, MAX_FILE_BYTES, MAX_KEEP, LIVE_STATES, cleanEntry, hasUnknownState } from '../src/journal.mjs';
+import { MAX_SNAPSHOT_BYTES, cleanSnapshot } from '../src/queuestate.mjs';
 
 export const id = 'job-journal';
 export const title = 'Job journal';
@@ -71,10 +72,17 @@ $d = ${dir}
 if (-not [IO.Directory]::Exists($d)) { '!nodir'; return }
 $names = @([IO.Directory]::GetFiles($d, '*.json') -replace '^.*[\\\\/]', '')
 $names = @($names -cmatch '^[A-Za-z0-9._-]+\\.json$')
+$names = @($names -cne 'machines.json')
 [Array]::Sort($names, [StringComparer]::Ordinal)
 [Array]::Reverse($names)
 $sw = [Diagnostics.Stopwatch]::StartNew()
 $sent = ${HEADER_BYTES}
+try {
+$fs = [IO.File]::Open((Join-Path $d 'machines.json'), 'Open', 'Read', 'ReadWrite,Delete')
+try {
+if ($fs.Length -le ${MAX_SNAPSHOT_BYTES}) { $t = (New-Object IO.StreamReader($fs, [Text.Encoding]::UTF8)).ReadToEnd() -replace '[\\r\\n]+', ' '; '@machines' + [char]9 + $t; $sent += [Text.Encoding]::UTF8.GetByteCount($t) + 12 }
+} finally { $fs.Dispose() }
+} catch { }
 foreach ($n in ($names | Select-Object -First ${count})) {
 if ($sw.ElapsedMilliseconds -gt ${TIME_MS}) { '!more'; break }
 try {
@@ -95,13 +103,14 @@ d=${dir}
 echo "now=$(date +%s)000"
 cd "$d" 2>/dev/null || { echo '!nodir'; exit 0; }
 LC_ALL=C; export LC_ALL
+if [ -f machines.json ] && [ "$(wc -c < machines.json)" -le ${MAX_SNAPSHOT_BYTES} ]; then printf '@machines\\t%s\\n' "$(tr '\\r\\n' '  ' < machines.json)"; fi
 mm_awk() {
 if timeout -k 1 1 true >/dev/null 2>&1; then timeout -k 1 ${TIME_SECONDS} awk "$@"
 elif command -v timeout >/dev/null 2>&1 && timeout -t 1 true >/dev/null 2>&1; then timeout -t ${TIME_SECONDS} awk "$@"
 else awk "$@"
 fi
 }
-{ find -L . -maxdepth 1 -type f -name '*.json' -size +${MAX_FILE_BYTES}c 2>/dev/null | sed 's|^\\./|B |'; ls -1r | grep -E '^[A-Za-z0-9._-]+\\.json$' | head -n ${count} | sed 's/^/N /'; } | mm_awk -v max=${MAX_FILE_BYTES} -v cap=${OUTPUT_BYTES} -v total=${HEADER_BYTES} '$1 == "B" { big[$2] = 1; next } $1 == "N" { f = $2; if (f in big) out = "!big " f; else { line = ""; n = 0; big1 = 0; while ((r = (getline l < f)) > 0) { n += length(l) + 1; if (n > max) { big1 = 1; break } line = line l " " } close(f); if (r < 0) out = "!read " f; else if (big1) out = "!big " f; else out = ">" f "\\t" line } if (total + length(out) + 1 > cap) { print "!more"; fflush(); exit } total += length(out) + 1; print out; fflush() }'
+{ find -L . -maxdepth 1 -type f -name '*.json' -size +${MAX_FILE_BYTES}c 2>/dev/null | sed 's|^\\./|B |'; ls -1r | grep -E '^[A-Za-z0-9._-]+\\.json$' | grep -vx 'machines\\.json' | head -n ${count} | sed 's/^/N /'; } | mm_awk -v max=${MAX_FILE_BYTES} -v cap=${OUTPUT_BYTES} -v total=${HEADER_BYTES} '$1 == "B" { big[$2] = 1; next } $1 == "N" { f = $2; if (f in big) out = "!big " f; else { line = ""; n = 0; big1 = 0; while ((r = (getline l < f)) > 0) { n += length(l) + 1; if (n > max) { big1 = 1; break } line = line l " " } close(f); if (r < 0) out = "!read " f; else if (big1) out = "!big " f; else out = ">" f "\\t" line } if (total + length(out) + 1 > cap) { print "!more"; fflush(); exit } total += length(out) + 1; print out; fflush() }'
 rc=$?
 if [ "$rc" = 124 ] || [ "$rc" = 137 ]; then echo '!more'; fi
 `;
@@ -113,9 +122,10 @@ export function parseOutput(stdout) {
   const lines = String(stdout).split('\n');
   const head = /^now=(\d+)$/.exec((lines.shift() ?? '').trim());
   if (!head) throw new Error('unexpected output');
-  const out = { now: Number(head[1]), missing: false, more: false, files: [] };
+  const out = { now: Number(head[1]), missing: false, more: false, files: [], machines: undefined };
   for (const line of lines) {
-    if (line === '!nodir') out.missing = true;
+    if (line.startsWith('@machines\t')) out.machines = line.slice(10).replace(/^﻿/, '').trim();
+    else if (line === '!nodir') out.missing = true;
     else if (line === '!more') out.more = true;
     else if (line.startsWith('!big ')) out.files.push({ name: line.slice(5), big: true });
     else if (line.startsWith('!read ')) out.files.push({ name: line.slice(6), failed: true });
@@ -151,8 +161,17 @@ function alive(ref, byPid, procsNow, shift) {
   return Math.abs(procsNow - p.elapsedSec * 1000 - (ref.pidStart - shift)) < PID_TOLERANCE_MS;
 }
 
+// The text of machines.json -> the cleaned snapshot, or null when it is not JSON of schema mq-machines/1.
+function snapshotOf(text, nameToId) {
+  try {
+    return cleanSnapshot(JSON.parse(text), nameToId);
+  } catch {
+    return null;
+  }
+}
+
 export function parse(stdout, options, ctx) {
-  const { now, missing, more, files } = parseOutput(stdout);
+  const { now, missing, more, files, machines } = parseOutput(stdout);
   const keep = keepOf(options);
   const names = options.machines || {};
   const conv = { time: (t) => ctx.now - Math.round(now - t), machine: (name) => (Object.hasOwn(names, name) ? names[name] : name) };
@@ -238,6 +257,9 @@ export function parse(stdout, options, ctx) {
   const finished = entries.filter((e) => !LIVE_STATES.has(e.state)).sort((a, b) => (b.times.ended ?? b.updated ?? 0) - (a.times.ended ?? a.updated ?? 0)).slice(0, keep);
   const shown = new Set(finished);
   const result = { journal: { origin: ctx.machine, entries: entries.filter((e) => LIVE_STATES.has(e.state) || shown.has(e)), skipped } };
+  // `machines.json` beside the entries (src/queuestate.mjs): absent, unreadable or of another schema, it is left out and nothing changes.
+  const queue = machines ? snapshotOf(machines, conv.machine) : null;
+  if (queue) result.queueMachines = queue;
   const total = skipped.unknownSchema + skipped.bad + skipped.big + skipped.more;
   const notes = [];
   if (missing || total) {

@@ -11,7 +11,7 @@
 //   dailyOf        the days of the optional history.csv collector
 //   producerGaps   what the journal lacks for a figure (a step name, a wave, the laptop estimate)
 
-import { coarse } from './format.js';
+import { awayState, coarse } from './format.js';
 import { desktopWaitMs, hasFailed, isExpectedFail, isFailure, isGroup, isInfra, isLiveEntry, KEEP, machineOf, parentKey, reasonKind, windowOf } from './journal-model.js';
 import { runsOf } from './model.js';
 
@@ -84,7 +84,8 @@ export function waitLine(f) {
 
 // --- idle capacity while jobs wait
 
-const answers = (m) => !m.paused && (m.status === 'online' || m.status === 'degraded');
+// A machine the scheduler disabled or put in maintenance takes no job: it is no idle capacity, whatever its load.
+const answers = (m) => !m.paused && !awayState(m) && (m.status === 'online' || m.status === 'degraded');
 
 // The number of jobs a machine takes at once, from the newest placement that names it (`placement.room.cap`); null when no entry says.
 // The room is the chosen machine's when the job was admitted, so it belongs to `placement.machine`, not to where a retry ran it.

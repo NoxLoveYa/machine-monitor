@@ -2,7 +2,7 @@
 // notes and queues its collectors listed, and its jobs. Built once per selected machine, then updated in place every second.
 
 import { h, setData, setHidden, setText, syncList } from './dom.js';
-import { agoShort, bytes, degrees, duration, machineDot, OS_NAME, STATUS, watts } from './format.js';
+import { agoShort, awayState, bytes, degrees, duration, machineDot, OS_NAME, queueLine, shownStatus, STATUS, watts } from './format.js';
 import { block, banner, factRows, headIcon, setTile, syncItems, syncKv, tile } from './detail-parts.js';
 import { gapOf } from './history.js';
 import { machineIcon } from './icons.js';
@@ -93,7 +93,7 @@ export function mountMachine(host) {
     const m = data.machine;
     const now = ctx.now;
     const live = isLive(m);
-    const status = m.paused ? 'paused' : m.status;
+    const status = shownStatus(m);
     const [tone, word] = STATUS[status] || STATUS.offline;
     const hl = m.health || {};
     const ageSec = m.updatedAt ? Math.max(0, (now - m.updatedAt) / 1000) : null;
@@ -109,21 +109,21 @@ export function mountMachine(host) {
     setText(pill, word);
     const noData = live ? Object.keys(m.collectorErrors || {}) : [];
     const hostKey = typeof m.error === 'string' && /host key/i.test(m.error);
-    const message = m.paused
-      ? ''
-      : hostKey
-        ? `${m.error} · Run ssh to this machine once by hand, check the fingerprint and accept it. The monitor never adds host keys.`
-        : m.status === 'offline'
-          ? `Not answering${ageSec !== null ? ` · last seen ${agoShort(ageSec)}` : ''}${m.error ? ` · ${m.error}` : ''}`
-          : m.error
-            ? `Degraded · ${m.error}`
-            : noData.length
-              ? `No data from: ${noData.join(', ')}`
-              : '';
+    // the scheduler's state comes before what the polls say: a machine it switched off is quiet on purpose
+    const polled = hostKey
+      ? `${m.error} · Run ssh to this machine once by hand, check the fingerprint and accept it. The monitor never adds host keys.`
+      : m.status === 'offline'
+        ? `Not answering${ageSec !== null ? ` · last seen ${agoShort(ageSec)}` : ''}${m.error ? ` · ${m.error}` : ''}`
+        : m.error
+          ? `Degraded · ${m.error}`
+          : noData.length
+            ? `No data from: ${noData.join(', ')}`
+            : '';
+    const message = m.paused ? '' : awayState(m) ? queueLine(m.queue, now) : [m.queue ? queueLine(m.queue, now) : '', polled].filter(Boolean).join(' · ');
     // A machine that answers and runs jobs it should not (the job policy): said in words when nothing else needs the banner.
     const unwanted = live ? m.jobs.filter((j) => policyOf(m, j) === 'warn').length : 0;
     const policy = unwanted ? `${unwanted} ${unwanted === 1 ? 'job' : 'jobs'} running here should run on another machine` : '';
-    note.set(message || policy, m.status === 'offline' ? 'gray' : 'orange');
+    note.set(message || policy, m.status === 'offline' || awayState(m) ? 'gray' : 'orange');
     setData(tiles, 'dim', live ? null : '');
 
     const cpu = hl.cpu || {};

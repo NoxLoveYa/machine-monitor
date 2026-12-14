@@ -4,7 +4,7 @@
 //   lanesOf     one line per machine: CPU, MEM, running and free slots, waiting for it (at most four figures)
 //   todayOf     one line from steer-model.js: the day's jobs and busy time, wait p90, the time lost
 
-import { coarse } from './format.js';
+import { awayState, coarse, queueLine } from './format.js';
 import { hasSource } from './journal-model.js';
 import { fleetOf, lastSeen } from './model.js';
 import { machineDown } from './notify-model.js';
@@ -42,6 +42,7 @@ export function lanesOf(state, now, { waitingFor = waitingForOf(state), idle = i
       live: f.live,
       paused: f.paused,
       status: f.paused ? 'paused' : f.status,
+      sched: f.paused || !awayState(m) ? '' : queueLine(m.queue, now), // disabled or in maintenance, in one line
       cpu: f.live ? f.cpu : null,
       mem: f.live ? f.mem : null,
       running: f.running,

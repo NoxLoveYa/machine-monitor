@@ -13,7 +13,7 @@
 // A job of the job journal is ONE row (type 'run', sel `run:<key>`) in place of the process rows it is linked to or folded into
 // (docs/job-journal.md): in Running, Projects, Recently finished and a machine's pane.
 
-import { agoShort, coarse, jobDot, jobTone, kindTone, machineDot, notAnswering, OS_NAME, stateWord, STATUS } from './format.js';
+import { agoShort, awayState, coarse, jobDot, jobTone, kindTone, machineDot, notAnswering, OS_NAME, queueLine, shownStatus, stateWord, STATUS } from './format.js';
 import { kindIcon, machineIcon } from './icons.js';
 import { fixedWords, hasSource, isExpectedFail, isFailPassed, isFailure, isGroup, isInfra, isLiveEntry, machineOf, namer, outcomeTone, placementWords, shortOutcome, splitSentence, statsOf, waitSince } from './journal-model.js';
 import { jobChips, jobTitle, shortWhy } from './label.js';
@@ -182,17 +182,19 @@ const asItem = (r, extra = {}) => ({ m: r.m, j: r.j, run: r, ...extra });
 // jobs wait, jobs waiting for it, or the way it is not answering).
 function machineRow(section, state, m, lane) {
   const hl = m.health || {};
-  const status = m.paused ? 'paused' : m.status;
+  const status = shownStatus(m);
   const [tone] = STATUS[status] || STATUS.offline;
   const noData = Object.keys(m.collectorErrors || {});
-  const reason = m.error || (noData.length ? `no data: ${noData.join(', ')}` : '');
+  // the scheduler's state is the one line of a machine it switched off (or refused); the poll's error stays for the rest
+  const reason = (awayState(m) || m.queue?.state === 'invalid' ? queueLine(m.queue) : '') || m.error || (noData.length ? `no data: ${noData.join(', ')}` : '');
   const os = OS_NAME[m.os] || m.os || '';
+  const away = awayState(m); // the scheduler places nothing here: that line stands for the machine's state
   return {
     key: `${section}:${machineSel(m.id)}`,
     sel: machineSel(m.id),
     type: 'machine',
     title: m.name || m.id,
-    sub: [os, lane.live ? `${lane.running} running` : '', lane.idleMs > 0 ? `▲ idle ${coarse(lane.idleMs / 1000)}` : lane.waitingFor ? `${lane.waitingFor} waiting for it` : lane.live ? '' : status === 'paused' ? 'paused' : 'not answering'].filter(Boolean).join(' · '),
+    sub: away ? [os, queueLine(m.queue)].filter(Boolean).join(' · ') : [os, m.queue ? queueLine(m.queue) : '', lane.live ? `${lane.running} running` : '', lane.idleMs > 0 ? `▲ idle ${coarse(lane.idleMs / 1000)}` : lane.waitingFor ? `${lane.waitingFor} waiting for it` : lane.live ? '' : status === 'paused' ? 'paused' : 'not answering'].filter(Boolean).join(' · '),
     tone,
     icon: machineIcon(m),
     iconTone: 'neutral', // a machine is neutral glass: green would mean "test"; its status is the corner dot

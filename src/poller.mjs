@@ -8,6 +8,7 @@ import { applyPolicy, compilePolicy } from './policy.mjs';
 import { chainFacts, keepChains, joinJournal } from './journal.mjs';
 import { run as defaultRun, stream as defaultStream } from './runner.mjs';
 import { createSamples, WINDOW_MS } from './history.mjs';
+import { queueStateOf } from './queuestate.mjs';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -371,14 +372,27 @@ export class Poller {
     return kept;
   }
 
+  // The scheduler's machines snapshot (machines.json next to a journal, docs/job-journal.md): machine id -> the entry of the file. The
+  // last read of every job-journal collector counts, even when its machine does not answer now: a disable is a standing fact, and its
+  // end is judged by this clock (src/queuestate.mjs).
+  queueEntries() {
+    const out = new Map();
+    for (const m of this.machines) {
+      for (const c of m.collectors) for (const e of c.result?.data?.queueMachines?.machines ?? []) out.set(e.id, e);
+    }
+    return out;
+  }
+
   snapshot(join = joinJournal(this.machines)) {
     const t = this.now();
     const { patches } = join;
+    const entries = this.queueEntries();
     const ids = new Set(this.machines.map((m) => m.cfg.id));
     for (const id of this.lastPatches.keys()) if (!ids.has(id)) this.lastPatches.delete(id);
     return this.machines.map((m) => {
       const links = this.remembered(m, join);
       const answers = m.status === 'online' || m.status === 'degraded';
+      const queue = queueStateOf(entries.get(m.cfg.id), t); // disabled, maintenance or invalid in the scheduler; absent when enabled
       return {
         id: m.cfg.id,
         name: m.cfg.name,
@@ -394,6 +408,7 @@ export class Poller {
         intervalMs: m.cfg.intervalMs,
         timeoutMs: m.cfg.timeoutMs,
         collectorErrors: m.collectorErrors,
+        ...(queue ? { queue } : {}),
         ...m.view,
         // a machine that does not answer keeps the links of its last poll, but not its verdicts
         jobs: answers ? m.view.jobs.map((j) => withPatch(j, patches.get(m.cfg.id)?.get(j.id))) : m.view.jobs.map((j) => withoutPolicy(withPatch(j, links.get(j.id)))),

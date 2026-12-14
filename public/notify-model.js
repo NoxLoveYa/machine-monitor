@@ -3,7 +3,7 @@
 // survive a flap) and says what ended and what is new. The read state is notify-store.js's. This takes over what the list's "Needs
 // attention" did: failures, machines that do not answer, config notices, dispatchers that are gone, long waits, idle capacity, policy.
 
-import { clockShort, coarse } from './format.js';
+import { awayState, clockShort, coarse } from './format.js';
 import { commandKey, desktopWaitMs, hasFailed, isFailPassed, isGroup, isInfra, isLiveEntry, longWait, machineOf, namer, parentKey, reasonKind, WAIT_ALERT_MS, waitSince } from './journal-model.js';
 import { jobTitle } from './label.js';
 import { groupJobs, groupSel, jobGroupSel, policyOf, POLICY_WARN, runsOf, visibleJobs } from './model.js';
@@ -59,9 +59,10 @@ const byUrgency = (a, b) => sevRank(a.sev) - sevRank(b.sev) || b.lastAt - a.last
 const groupOf = (e) => ({ group: branchOf(e) === '/' ? EMPTY_GROUP : branchOf(e), groupTitle: e.worktree || e.project || EMPTY_GROUP });
 
 // A machine is "down" (the machine-down alert, the Overview's "not answering") when it is offline, not paused, and has not answered for
-// MACHINE_DOWN_MS or two of its polls. One missed poll, or a machine still connecting, is not down.
+// MACHINE_DOWN_MS or two of its polls. One missed poll, or a machine still connecting, is not down. One the scheduler disabled or put in
+// maintenance is quiet on purpose.
 export function machineDown(m, now) {
-  if (m.paused || m.status !== 'offline') return false;
+  if (m.paused || awayState(m) || m.status !== 'offline') return false;
   const downFor = Number.isFinite(m.updatedAt) ? now - m.updatedAt : Infinity;
   return downFor >= Math.max(MACHINE_DOWN_MS, 2 * (Number.isFinite(m.intervalMs) ? m.intervalMs : 0));
 }
@@ -91,6 +92,12 @@ export function deriveAll(state, now, seen = {}, watch = {}) {
     if (!machineDown(m, now)) continue;
     const at = Number.isFinite(m.updatedAt) ? m.updatedAt : undated(`machine:${m.id}`);
     add({ key: `machine:${m.id}`, sev: 'critical', kind: 'machine-down', title: `${m.name || m.id} is not answering`, sub: m.error || (Number.isFinite(m.updatedAt) ? `last seen ${clockShort(m.updatedAt)}` : 'never answered'), target: `machine:${m.id}`, items: [`machine:${m.id}`], firstAt: at, lastAt: at });
+  }
+  // a machine config the scheduler refused: its reason, while the machine itself may well be online
+  for (const m of state.machines) {
+    if (m.queue?.state !== 'invalid') continue;
+    const at = undated(`queue:${m.id}`);
+    add({ key: `queue:${m.id}`, sev: 'warning', kind: 'machine-invalid', title: `${m.name || m.id}: machine config invalid`, sub: m.queue.reason || 'the scheduler refused it', target: `machine:${m.id}`, items: [`machine:${m.id}`], firstAt: at, lastAt: at });
   }
   const error = state.config?.error;
   if (error) add({ key: 'config:error', sev: 'critical', kind: 'config-error', title: 'Config not applied', sub: error.messages[0] || 'the monitor keeps the last valid config', target: 'notice:config-error', items: ['notice:config-error'], firstAt: error.at || undated('config:error'), lastAt: error.at || undated('config:error') });

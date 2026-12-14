@@ -6,6 +6,7 @@ import { ID, WORKTREE_MAX } from './ids.mjs';
 import { str, num } from './clean.mjs';
 import { normalizeJournal } from './journal.mjs';
 import { normalizeHistory } from './jobhistory.mjs';
+import { normalizeSnapshot } from './queuestate.mjs';
 
 const TONES = new Set(['blue', 'green', 'orange', 'red', 'gray']);
 // A project id that does not follow the id rule is dropped, not repaired.
@@ -187,6 +188,8 @@ export function normalizeResult(r, machine = '') {
   if (Array.isArray(r.annotations)) out.annotations = r.annotations.slice(0, 20).map(annotation);
   if (r.journal && typeof r.journal === 'object') out.journal = normalizeJournal(r.journal, machine);
   if (r.history && typeof r.history === 'object') out.history = normalizeHistory(r.history);
+  const queueMachines = normalizeSnapshot(r.queueMachines); // the scheduler's machines snapshot (src/queuestate.mjs); read by the poller, never served as is
+  if (queueMachines) out.queueMachines = queueMachines;
   return out;
 }
 

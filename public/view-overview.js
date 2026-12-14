@@ -61,10 +61,10 @@ function updateLane(el, l) {
   setHidden(p.wait, !live || !waitText);
   setText(p.wait, live ? waitText : '');
   setData(p.wait, 'tone', idle ? 'orange' : null);
-  setHidden(p.away, live);
   // "not answering · last seen 7m ago" once the machine counts as down (as the alert and the lede say), "connecting" before its first answer
-  const awayWord = l.paused ? 'paused' : l.connecting ? 'connecting' : l.down ? 'not answering' : 'no answer yet';
-  setText(p.away, live ? '' : [awayWord, l.paused || l.connecting ? '' : l.away].filter(Boolean).join(' · '));
+  const awayWord = l.sched || (l.paused ? 'paused' : l.connecting ? 'connecting' : l.down ? 'not answering' : 'no answer yet');
+  setHidden(p.away, live && !l.sched);
+  setText(p.away, live && !l.sched ? '' : [awayWord, l.sched || l.paused || l.connecting ? '' : l.away].filter(Boolean).join(' · '));
   setData(p.button, 'dim', live ? null : '');
 }
 
