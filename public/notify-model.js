@@ -6,7 +6,7 @@
 import { clockShort, coarse } from './format.js';
 import { commandKey, desktopWaitMs, hasFailed, isFailPassed, isGroup, isInfra, isLiveEntry, longWait, machineOf, namer, parentKey, reasonKind, WAIT_ALERT_MS, waitSince } from './journal-model.js';
 import { jobTitle } from './label.js';
-import { policyOf, POLICY_WARN, runsOf, visibleJobs } from './model.js';
+import { groupJobs, groupSel, policyOf, POLICY_WARN, runsOf, visibleJobs } from './model.js';
 import { countedEntries, dailyOf, dayOf, desktopUse, failedStepOf, gateRepeats, idleOf, idleSignals, idleWords, IDLE_ALERT_MS } from './steer-model.js';
 
 export const SEVERITIES = ['critical', 'error', 'warning', 'info'];
@@ -231,16 +231,19 @@ export function deriveAll(state, now, seen = {}, watch = {}) {
     add({ key: `desk:${day}`, sev: 'warning', kind: 'desk-short', title: `${plural(list.length, 'job')} ran on the ${list[0].e.originMachine ? machineName(list[0].e.originMachine) : 'dispatching machine'} on a short estimate`, sub: `${list[0].estimateMin ?? '?'} min wait estimate`, target: runSel(list[0].e), items: list.map((i) => runSel(i.e)), origins: originsOf(list.map((i) => i.e)), count: list.length, firstAt: Math.min(...at), lastAt: Math.max(...at), expiresAfter: NOTE_EXPIRES_MS });
   }
   const today = dayOf(now);
+  let branches; // the branch panes there are, listed once and only when a repeat needs them
   for (const r of gateRepeats(entries, dailyOf(state.machines)?.days ?? []).flagged) {
     if (r.day !== today) continue;
     const key = `repeat:${r.day}/${r.worktree}`;
     const at = undated(key);
     // the branch pane says "Gates today": the project of the newest gate of that worktree (the history.csv counts by worktree alone), else
-    // the only project there is; with none to name, the Jobs pane
+    // the only project there is; with none to name, or no such branch pane (a gate makes none: only a job does), the Jobs pane
     const worktree = r.worktree === '(none)' ? 'main' : r.worktree;
     const newest = entries.filter((e) => e.projectId && (e.worktree || '(none)') === r.worktree).sort((a, b) => (b.updated ?? 0) - (a.updated ?? 0))[0];
     const projectId = newest?.projectId ?? (state.projects.length === 1 ? state.projects[0].id : '');
-    const target = projectId ? `project:${projectId}/${worktree}` : 'jobs';
+    const branch = projectId ? `project:${projectId}/${worktree}` : '';
+    branches ??= new Set(groupJobs(state).map(groupSel));
+    const target = branch && branches.has(branch) ? branch : 'jobs';
     add({ key, sev: 'info', kind: 'gate-repeats', title: `${r.n} gates on ${r.worktree} today`, sub: 'more than 3 is a repeat to look at', group: r.worktree, groupTitle: r.worktree, target, items: [target], origins: originsOf(entries.filter((e) => e.worktree === r.worktree)), count: r.n, firstAt: at, lastAt: at });
   }
   const warnings = state.config?.warnings ?? [];

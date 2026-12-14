@@ -284,6 +284,12 @@ export function fleetOf(state, now) {
 
 const byText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
+// The selection of a group's pane (its address and its list row): the branch of a project, a label, or the unassigned jobs.
+export function groupSel(g) {
+  if (g.type === 'project') return `project:${g.projectId}/${g.worktree}`;
+  return g.type === 'label' ? `label:${g.name}` : 'unassigned';
+}
+
 // Groups of jobs for the Projects view, in a stable order: projects[] order (worktree "main" first, then alphabetical), projects
 // the config does not list, label groups (jobs with only a `project` text) alphabetical, Unassigned last. A project with no job
 // at all becomes an idle group (`idle: true`, no rows, `machines` from the config). `state` is the normalized state.
