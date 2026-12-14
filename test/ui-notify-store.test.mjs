@@ -258,7 +258,7 @@ test('L1: mergeRead is commutative, associative and idempotent on random maps', 
 
 test('L1: mergeLog and pruneLog give the same text in either order, records of one id included', () => {
   const rnd = seeded(11);
-  const logOf = () => Array.from({ length: 6 }, (_, i) => record(i % 4, { endedAt: NOW - pick(rnd, [1, 2, 3]) * 1000, end: pick(rnd, ['fixed', 'resolved', 'expired']), title: pick(rnd, ['a', 'b']) })).filter(() => rnd() < 0.8);
+  const logOf = () => Array.from({ length: 6 }, (_, i) => record(i % 4, { lastAt: NOW - pick(rnd, [1, 2, 3]) * 500, endedAt: NOW - pick(rnd, [1, 2, 3]) * 1000, end: pick(rnd, ['fixed', 'resolved', 'expired']), title: pick(rnd, ['a', 'b']) })).filter(() => rnd() < 0.8);
   for (let n = 0; n < 300; n++) {
     const a = logOf(), b = logOf();
     const ab = JSON.stringify(mergeLog(a, b));

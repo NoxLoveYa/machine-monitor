@@ -37,6 +37,10 @@ function browser({ stale = false } = {}) {
         for (const other of tabs) {
           if (other === tab) continue;
           setImmediate(() => {
+            if (other.frozen) {
+              other.pending = true; // a background tab gets no event until it wakes
+              return;
+            }
             if (stale) other.view.set(k, String(v));
             other.fire({ key: k });
           });
@@ -73,7 +77,19 @@ function browser({ stale = false } = {}) {
     return tab;
   };
   const stop = () => tabs.forEach((t) => (t.listeners.length = 0)); // a tab that never settles must not keep the process alive
-  return { spawn, map, log, stop };
+  const freeze = (t) => {
+    t.frozen = true;
+  };
+  const thaw = (t) => { // the page wakes: one event, and it reads the value as it is now
+    t.frozen = false;
+    if (!t.pending) return;
+    t.pending = false;
+    setImmediate(() => {
+      for (const [k, v] of map) t.view.set(k, v);
+      t.fire({ key: STORE_KEY });
+    });
+  };
+  return { spawn, map, log, stop, freeze, thaw };
 }
 
 test('C1: two tabs that draw the same data settle at once: at most 2 writes, the same episode ids, no storm of draws', async () => {
@@ -279,4 +295,31 @@ test('L1: two tabs that each hold another record for one id, and other read mark
   assert.equal(A.view.get(STORE_KEY), map.get(STORE_KEY));
   assert.deepEqual(A.store.history().map((r) => [r.id, r.end]), [['k#1', 'fixed']], 'the earlier end wins in both');
   assert.deepEqual(B.store.history(), A.store.history());
+});
+
+test('L1: an episode that reopened under its id and ended again keeps its later record when a tab that slept wakes with the first end', async () => {
+  const { spawn, log, map, stop, freeze, thaw } = browser({ stale: true });
+  const A = spawn(() => NOW);
+  const B = spawn(() => NOW + 5);
+  const ep = (sev, lastAt) => ({ 'm': { id: 'm#1', firstAt: NOW - 30 * MIN, lastAt, sev, kind: 'machine-down', title: 'down' } });
+  const rec = (sev, lastAt, endedAt) => ({ id: 'm#1', key: 'm', sev, kind: 'machine-down', title: 'down', firstAt: NOW - 30 * MIN, lastAt, endedAt, end: 'resolved', ref: null });
+  A.store.commit({ open: ep('error', NOW - 10 * MIN), log: [], watch: {} });
+  await ticks(10);
+  A.store.commit({ open: {}, log: [rec('warning', NOW - 10 * MIN, NOW + 1000)], watch: {} }); // the first end
+  await ticks(10);
+  assert.equal(B.store.history()[0]?.endedAt, NOW + 1000, 'B saw the first end');
+  freeze(B);
+  A.store.commit({ open: ep('critical', NOW + 60_000), log: [], watch: {} }); // it reopens within REOPEN_MS: the same id
+  A.store.commit({ open: {}, log: [rec('critical', NOW + 60_000, NOW + 120_000)], watch: {} }); // and ends again
+  await ticks(10);
+  thaw(B);
+  await ticks(TICKS);
+  const settled = log.writes;
+  await ticks(TICKS);
+  stop();
+  assert.equal(log.writes, settled, 'the tabs settle');
+  const stored = JSON.parse(map.get(STORE_KEY)).log.filter((r) => r.id === 'm#1');
+  assert.deepEqual(stored.map((r) => [r.endedAt, r.sev]), [[NOW + 120_000, 'critical']], 'the later end is stored, not the stale first one');
+  assert.deepEqual(A.store.history().map((r) => r.endedAt), [NOW + 120_000]);
+  assert.deepEqual(B.store.history().map((r) => r.endedAt), [NOW + 120_000]);
 });

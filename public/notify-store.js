@@ -4,7 +4,7 @@
 // Storage that is blocked, full, or holds something that is not ours never throws: the state is then reset or kept in memory only.
 // Several tabs share the value. A write is never a replacement of what another tab wrote: it first takes what the storage holds now
 // (`latest`) and merges its own state into that: the stored episode id and `firstAt` win, the History log is the union by id, a read mark
-// is the union by id. Both unions give the same text in either argument order (see `mergeRead`, `mergeLog`), or two tabs would write each
+// is the union by id (a History record of one id: the later occurrence wins, see `mergeLog`). Both unions give the same text in either argument order (see `mergeRead`, `mergeLog`), or two tabs would write each
 // other's merge back for ever. A tab that commits the same memory twice writes nothing.
 
 import { LAST_SLACK_MS, sevRank } from './notify-model.js';
@@ -80,12 +80,14 @@ export function mergeRead(a, b) {
 }
 
 // The union of two History logs by id, in log order (oldest first). Where both hold the id the winner does not depend on the argument
-// order: the earlier `endedAt` (the tab that saw the end first), then the smaller text. Pure.
+// order: the later `lastAt` (an episode that reopened under its id and ended again is the later occurrence, and a tab that slept still
+// holds the first end), then the earlier `endedAt` (the tab that saw the end first), then the smaller text. Pure.
 export function mergeLog(a, b) {
   const byId = new Map();
   for (const r of [...a, ...b].map(normLog)) {
     const had = byId.get(r.id);
-    if (!had || r.endedAt - had.endedAt < 0 || (r.endedAt === had.endedAt && cmpText(JSON.stringify(r), JSON.stringify(had)) < 0)) byId.set(r.id, r);
+    const wins = !had || r.lastAt > had.lastAt || (r.lastAt === had.lastAt && (r.endedAt < had.endedAt || (r.endedAt === had.endedAt && cmpText(JSON.stringify(r), JSON.stringify(had)) < 0)));
+    if (wins) byId.set(r.id, r);
   }
   return [...byId.values()].sort((x, y) => x.endedAt - y.endedAt || cmpText(x.id, y.id));
 }
