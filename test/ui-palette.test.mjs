@@ -230,11 +230,13 @@ const journalState = (entries, desktop = {}) => normalizeState({
   journal: { entries, sources: [{ machine: 'desktop', name: 'job-journal', ok: true, entries: entries.length, live: 0, skipped: {} }] },
 });
 
-test('buildIndex: ">" finds the job split, and "!" finds a journal job by its run id', () => {
+test('buildIndex: ">" finds Jobs (it opens the Split tab), and "!" finds a journal job by its run id', () => {
   const index = buildIndex(journalState([run('a1', { attempts: [{ n: 1, machine: 'laptop', started: T - 540_000, ended: T - 420_000, outcome: 'ok', runId: 'run-x7q9', link: [] }] }), run('b2')]), T);
-  const actions = search(index, '>job split');
-  assert.equal(actions[0].item.title, 'Show the job split');
+  const actions = search(index, '>jobs');
+  assert.equal(actions[0].item.title, 'Show Jobs');
+  assert.deepEqual(actions[0].item.target, { kind: 'action', name: 'jobs', filter: { t: 'split' } }, 'the palette opens the split, as the old row did');
   assert.ok(actions.every((r) => r.item.type === 'action'));
+  assert.equal(search(index, '>job split')[0].item.id, 'action:jobs', 'the old name still finds it');
   const found = search(index, '!run-x7q9').map((r) => r.item.id);
   assert.deepEqual(found, ['run:main/job-journal/a1'], 'the run id of an attempt finds its job, and no other');
   assert.equal(buildIndex(normalizeState({ generatedAt: T, machines: [machine('desktop', 'Desktop', [])] }), T).some((i) => i.id === 'action:jobs'), false, 'no journal, no action');

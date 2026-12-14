@@ -3,11 +3,11 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { clockShort } from '../public/format.js';
-import { badgesOf, dispatchLine, facetsOf, filterEntries, longWait, machineLine, machineOf, NO_FILTER, nowhereWords, outcomeWords, placementWords, splitSentence, splitStats, timelineOf, waitWords, windowOf } from '../public/journal-model.js';
+import { badgesOf, dispatchLine, facetsOf, filterEntries, fixedSinceOf, groupEntries, isGone, longWait, machineLine, machineOf, NO_FILTER, NO_JOBS, nowhereWords, outcomeWords, placementWords, sortEntries, splitSentence, splitStats, stateFilterOf, timelineOf, waitWords, windowOf } from '../public/journal-model.js';
 import { buildList, resolveSelection, runRow } from '../public/list-model.js';
 import { groupJobs, normalizeState, runFailures, runsOf, visibleJobs } from '../public/model.js';
 import { deriveAlerts } from '../public/notify-model.js';
-import { hashWith, readJobsFilter } from '../public/url.js';
+import { hashWith, readJobsFilter, readSavedView, savedViewText } from '../public/url.js';
 
 // The journal as the page reads it (public/journal-model.js, and its place in model.js and list-model.js), on the shared 100-entry
 // fixture (test/fixtures/journal-100: invented names) and on small invented states.
@@ -135,7 +135,7 @@ test('filters: machine, class, project, outcome and text, together; failed inclu
   assert.ok(on({ q: 'CARGO  check' }).length > 0 && on({ q: 'CARGO  check' }).every((e) => /cargo check/.test(e.label)));
   assert.equal(on({ q: '20261213-000039-b027' }).length, 1, 'a run id finds its job');
   assert.equal(on({ q: 'no such thing' }).length, 0);
-  assert.deepEqual(facetsOf(all), { machines: ['builder', 'main', 'mini'], classes: ['bash-test', 'compile', 'gate', 'heavy-test', 'portable-test'], projects: ['app'] });
+  assert.deepEqual(facetsOf(all), { machines: ['builder', 'main', 'mini'], classes: ['bash-test', 'compile', 'gate', 'heavy-test', 'portable-test'], projects: ['app'], branches: ['app/app-wt-a', 'app/app-wt-b'], waves: [] });
 });
 
 test('the words of a placement, a wait and an outcome; badges are words', () => {
@@ -191,12 +191,137 @@ test('the machine pane lines: where the window ran here, and what a dispatching 
 test('the address: the Jobs pane filters are written next to sel=jobs and read back; unknown or bad values are dropped', () => {
   const written = hashWith('#sel=jobs', { m: 'builder', c: 'win-run', p: 'app', o: 'failed', q: 'core state' });
   assert.equal(written, '#sel=jobs&m=builder&c=win-run&p=app&o=failed&q=core%20state');
-  assert.deepEqual(readJobsFilter(written), { m: 'builder', c: 'win-run', p: 'app', o: 'failed', q: 'core state' });
-  assert.deepEqual(readJobsFilter('#sel=jobs&o=nope&m=a%0Ab&c=&q=%E0%A4%A'), NO_FILTER, 'an outcome that is none, a machine with a control character, nothing, a malformed value');
-  assert.deepEqual(readJobsFilter(`#m=${'x'.repeat(41)}`), NO_FILTER, 'a machine longer than 40 characters');
-  assert.deepEqual(readJobsFilter('#m=Mac%20Mini%20(old)'), { ...NO_FILTER, m: 'Mac Mini (old)' }, 'a scheduler\'s own name for a machine the monitor does not map is a filter too');
+  assert.deepEqual(readJobsFilter(written), { ...NO_JOBS, m: 'builder', c: 'win-run', p: 'app', o: 'failed', q: 'core state' });
+  assert.deepEqual(readJobsFilter('#sel=jobs&o=nope&m=a%0Ab&c=&q=%E0%A4%A'), NO_JOBS, 'an outcome that is none, a machine with a control character, nothing, a malformed value');
+  assert.deepEqual(readJobsFilter(`#m=${'x'.repeat(41)}`), NO_JOBS, 'a machine longer than 40 characters');
+  assert.deepEqual(readJobsFilter('#m=Mac%20Mini%20(old)'), { ...NO_JOBS, m: 'Mac Mini (old)' }, 'a scheduler\'s own name for a machine the monitor does not map is a filter too');
   assert.equal(hashWith(written, { m: '', c: '', p: '', o: '', q: '' }), '#sel=jobs', 'clearing the filters leaves the selection');
-  assert.deepEqual(readJobsFilter('#o=ok&o=failed'), { ...NO_FILTER, o: 'ok' }, 'the first one counts');
+  assert.deepEqual(readJobsFilter('#o=ok&o=failed'), { ...NO_JOBS, o: 'ok' }, 'the first one counts');
+});
+
+test('the address: the Jobs pane\'s state, branch, wave, tab, sort and group travel with the filters; a value that is none of the known ones is dropped', () => {
+  const all = { m: 'builder', st: 'failed', b: 'app/app-wt-a', w: 'wave 7', t: 'history', s: 'wait', g: 'machine' };
+  const written = hashWith('#sel=jobs', all);
+  assert.equal(written, '#sel=jobs&m=builder&st=failed&b=app%2Fapp-wt-a&w=wave%207&t=history&s=wait&g=machine');
+  assert.deepEqual(readJobsFilter(written), { ...NO_JOBS, ...all });
+  for (const bad of ['st=queued', 't=alerts', 's=oldest', 'g=wave', `w=${'x'.repeat(41)}`, 'b=a%0Ab']) assert.deepEqual(readJobsFilter(`#sel=jobs&${bad}`), NO_JOBS, bad);
+  assert.deepEqual(readJobsFilter('#sel=jobs&s=default&g=none&t=queue'), { ...NO_JOBS, s: 'default', g: 'none', t: 'queue' }, 'the defaults can be said out loud');
+  assert.equal(hashWith(written, { ...Object.fromEntries(Object.keys(NO_JOBS).map((k) => [k, ''])) }), '#sel=jobs');
+  assert.equal(hashWith('#sel=jobs&s=a', { s: 'wait' }), '#sel=jobs&s=wait', '`s` is the sort, not part of `sel`');
+});
+
+test('the address and the saved view carry a branch of the longest text branchOf makes: 80 + "/" + 80 characters', () => {
+  const branch = `${'p'.repeat(80)}/${'w'.repeat(80)}`;
+  assert.equal(branch.length, 161);
+  assert.equal(readJobsFilter(hashWith('#sel=jobs', { b: branch })).b, branch);
+  assert.equal(readSavedView(savedViewText({ ...NO_JOBS, b: branch })).b, branch);
+  assert.equal(readJobsFilter(hashWith('#sel=jobs', { b: `${branch}x` })).b, '', 'one more is too long');
+});
+
+test('the saved view leaves out the default sort and "no group": a view of them alone is nothing set', () => {
+  assert.equal(savedViewText({ ...NO_JOBS, s: 'default', g: 'none' }), '{}');
+  assert.equal(savedViewText({ ...NO_JOBS, s: 'default', m: 'mini' }), savedViewText({ ...NO_JOBS, m: 'mini' }));
+  assert.equal(savedViewText({ ...NO_JOBS, s: 'wait' }), '{"s":"wait"}');
+});
+
+test('splitSentence: a live entry whose dispatcher is gone is no live job; it is said apart', () => {
+  const names = (k) => ({ builder: 'Builder', mini: 'Mini', main: 'Main' })[k];
+  const entries = fixtureState().journal.entries;
+  const live = entries.filter((e) => e.state === 'running' || e.state === 'waiting');
+  assert.equal(live.length, 3);
+  const gone = entries.map((e) => (e === live[0] || e === live[1] ? { ...e, dispatcherGone: true, ownerAlive: false } : e));
+  const sentence = splitSentence(splitStats(gone), names);
+  assert.match(sentence, /^last 100 finished \+ 1 live · /);
+  assert.match(sentence, / · 2 dispatcher gone$/);
+  assert.equal(splitStats(gone).gone, 2);
+  assert.equal(splitStats(gone).window.live, 3, 'the window itself still holds them: the counts add up as before');
+});
+
+test('the saved view: the settings as JSON; what is read back is only what the address would take', () => {
+  const view = { ...NO_JOBS, t: 'history', st: 'failed', m: 'mini', s: 'duration', g: 'class' };
+  assert.deepEqual(JSON.parse(savedViewText(view)), { m: 'mini', st: 'failed', t: 'history', s: 'duration', g: 'class' }, 'only the settings that are set');
+  assert.deepEqual(readSavedView(savedViewText(view)), view);
+  assert.equal(readSavedView(savedViewText(NO_JOBS)), null, 'nothing set is no saved view');
+  assert.equal(readSavedView('{not json'), null);
+  assert.equal(readSavedView('[1]'), null);
+  assert.equal(readSavedView('null'), null);
+  assert.deepEqual(readSavedView(JSON.stringify({ t: 'nope', st: 'running', s: 5, extra: 'x', q: 'core' })), { ...NO_JOBS, st: 'running', q: 'core' }, 'a bad or unknown value is dropped, a good one kept');
+});
+
+test('filters: the state (running, waiting, failed, done), the branch and the wave; a gone dispatcher is none of the states', () => {
+  const all = windowOf(fixtureState().journal.entries).all;
+  const fixed = fixedSinceOf(all);
+  const on = (f, list = all) => filterEntries(list, { ...NO_FILTER, ...f }, (x) => x, fixed);
+  assert.equal(on({ st: 'running' }).length, 2);
+  assert.equal(on({ st: 'waiting' }).length, 1);
+  assert.equal(on({ st: 'failed' }).length, 0, 'the 11 failures of the fixture are all fixed since: a failure is "failed" only while nothing fixed it');
+  assert.equal(on({ o: 'failed' }).length, 11, 'the outcome filter keeps them');
+  assert.equal(on({ st: 'done' }).length, 100);
+  assert.equal(on({ st: 'running' }).length + on({ st: 'waiting' }).length + on({ st: 'failed' }).length + on({ st: 'done' }).length, all.length, 'each entry has one state');
+  // a failure with no later pass is failed; one with a later pass of the same command in the same worktree is done; a fail-first run that failed is done
+  const failures = [
+    entry('f1', { label: 'cargo test one', outcome: 'failed', state: 'failed', exit: 1, times: { requested: NOW - 40 * MIN, started: NOW - 39 * MIN, ended: NOW - 30 * MIN } }),
+    entry('f2', { label: 'cargo test two', outcome: 'failed', state: 'failed', exit: 1, times: { requested: NOW - 40 * MIN, started: NOW - 39 * MIN, ended: NOW - 30 * MIN } }),
+    entry('p2', { label: 'cargo test two', times: { requested: NOW - 20 * MIN, started: NOW - 19 * MIN, ended: NOW - 10 * MIN } }),
+    entry('f3', { label: 'cargo test three', expect: 'fail', outcome: 'failed', state: 'failed', exit: 1 }),
+  ];
+  const fixedOf = fixedSinceOf(failures);
+  assert.deepEqual(filterEntries(failures, { ...NO_FILTER, st: 'failed' }, (x) => x, fixedOf).map((e) => e.id), ['f1']);
+  assert.deepEqual(filterEntries(failures, { ...NO_FILTER, st: 'done' }, (x) => x, fixedOf).map((e) => e.id), ['f2', 'p2', 'f3']);
+  assert.deepEqual(filterEntries(failures, { ...NO_FILTER, st: 'failed' }).map((e) => e.id), ['f1', 'f2'], 'without a fixed map no failure is fixed');
+  const a = all.filter((e) => e.worktree === 'app-wt-a');
+  assert.ok(a.length > 0 && a.length < all.length);
+  assert.deepEqual(on({ b: 'app/app-wt-a' }), a, 'a branch is project/worktree');
+  assert.deepEqual(on({ b: 'app/app-wt-a', st: 'running' }), a.filter((e) => e.state === 'running'));
+  assert.equal(on({ w: 'alpha' }).length, 0, 'no entry has a wave');
+  // a wave: the entries that carry it, in the facets and in the text search
+  const list = [entry('w1', { wave: 'alpha' }), entry('w2', { wave: 'alpha' }), entry('w3', { wave: 'beta' }), entry('w4')];
+  assert.deepEqual(facetsOf(list).waves, ['alpha', 'beta']);
+  assert.deepEqual(on({ w: 'alpha' }, list).map((e) => e.id), ['w1', 'w2']);
+  assert.deepEqual(on({ q: 'beta' }, list).map((e) => e.id), ['w3']);
+  assert.deepEqual(facetsOf([entry('x1'), entry('x2', { wave: '' })]).waves, [], 'an empty wave is none');
+  // a live entry whose dispatcher is gone is in no state: not running, not waiting; All keeps it
+  const gone = [running('g1', { dispatcherGone: true, ownerAlive: false }), waiting('g2', { ownerAlive: false }), running('g3')];
+  assert.deepEqual(gone.map(isGone), [true, true, false]);
+  assert.deepEqual(gone.map((e) => stateFilterOf(e)), ['gone', 'gone', 'running']);
+  assert.deepEqual(on({ st: 'running' }, gone).map((e) => e.id), ['g3']);
+  assert.deepEqual(on({ st: 'waiting' }, gone), []);
+  assert.equal(on({}, gone).length, 3);
+});
+
+test('sort: the default is running (longest elapsed first), waiting (longest wait first), finished (newest first); the others and the ties', () => {
+  const at = (min) => NOW - min * MIN;
+  const run = (id, requested, started, over = {}) => running(id, { times: { requested: at(requested), started: at(started) }, attempts: [{ n: 1, machine: 'builder', started: at(started), outcome: 'running', runId: `run-${id}` }], ...over });
+  const wait = (id, requested, over = {}) => waiting(id, { times: { requested: at(requested) }, wait: { since: at(requested), machines: [] }, ...over });
+  const done = (id, requested, started, ended, over = {}) => entry(id, { times: { requested: at(requested), started: at(started), ended: at(ended) }, updated: at(ended), attempts: [{ n: 1, machine: 'builder', started: at(started), ended: at(ended), outcome: 'ok', runId: `run-${id}` }], ...over });
+  const list = [done('fB', 30, 28, 9, { class: 'mid' }), wait('wB', 10, { class: 'mid' }), run('rB', 6, 5, { class: 'alpha' }), done('fA', 12, 11, 3, { class: 'alpha' }), wait('wA', 40, { class: '' }), run('rA', 25, 20, { class: 'zeta' })];
+  const ids = (sort, input = list) => sortEntries(input, sort, { now: NOW }).map((e) => e.id);
+  assert.deepEqual(ids(''), ['rA', 'rB', 'wA', 'wB', 'fA', 'fB'], 'running by elapsed, waiting by wait, finished by end');
+  assert.deepEqual(ids('newest'), ['rB', 'wB', 'fA', 'rA', 'fB', 'wA'], 'by the request');
+  assert.deepEqual(ids('wait'), ['wA', 'wB', 'rA', 'fB', 'rB', 'fA'], 'the longest wait first: a waiting entry has waited until now; a tie, the newest request first');
+  assert.deepEqual(ids('duration'), ['rA', 'fB', 'fA', 'rB', 'wB', 'wA'], 'the longest run first: a running one runs until now; one that never ran is last');
+  assert.deepEqual(ids('machine'), ['rB', 'fA', 'rA', 'fB', 'wB', 'wA'], 'by machine name; none last; a tie, the newest request first');
+  assert.deepEqual(ids('class'), ['rB', 'fA', 'wB', 'fB', 'rA', 'wA'], 'by class; none last');
+  assert.deepEqual(ids('branch', list.map((e) => (e.id === 'rB' ? { ...e, worktree: 'app-wt-b' } : e))), ['rB', 'wB', 'fA', 'rA', 'fB', 'wA'], 'by project/worktree (rB is on app-wt-b, the rest on app-wt-docs); a tie, the newest request first');
+  // the order does not depend on the order of the input
+  for (const sort of ['', 'newest', 'wait', 'duration', 'machine', 'class']) assert.deepEqual(ids(sort, [...list].reverse()), ids(sort), sort);
+  assert.deepEqual(list.map((e) => e.id), ['fB', 'wB', 'rB', 'fA', 'wA', 'rA'], 'the input is not changed');
+  // a gone entry is after the rest in the default sort, the longest silent first
+  const withGone = [...list, running('gz', { dispatcherGone: true, ownerAlive: false, updated: at(50) }), running('gy', { dispatcherGone: true, ownerAlive: false, updated: at(70) })];
+  assert.deepEqual(ids('', withGone), ['rA', 'rB', 'wA', 'wB', 'fA', 'fB', 'gy', 'gz']);
+});
+
+test('groups: by machine, branch, class or state; a group has its entries in the sort\'s order; the states keep the order of the default sort', () => {
+  const nameOf = (k) => ({ builder: 'Builder', mini: 'Mini' })[k] ?? k;
+  const list = [entry('a', { class: 'win-run' }), running('b', { class: 'compile' }), waiting('c', { class: 'compile', worktree: 'app-wt-b' }), entry('d', { class: 'win-run', ranOn: 'mini', attempts: [{ n: 1, machine: 'mini', outcome: 'ok' }] }), entry('e', { outcome: 'failed', exit: 1, state: 'failed' })];
+  const summary = (g) => groupEntries(list, g, nameOf).map((x) => `${x.label}:${x.entries.map((e) => e.id).join('')}`);
+  assert.deepEqual(summary('machine'), ['Builder:abe', 'Mini:d', 'no machine yet:c'], 'by name; the ones with no machine last');
+  assert.deepEqual(summary('class'), ['compile:bc', 'win-run:ade'], 'the entries keep the order they came in');
+  assert.deepEqual(summary('branch'), ['app/app-wt-b:c', 'app/app-wt-docs:abde']);
+  assert.deepEqual(summary('state'), ['Running:b', 'Waiting:c', 'Failed:e', 'Done:ad']);
+  assert.deepEqual(groupEntries(list, 'none').map((g) => g.entries.length), [5], 'no group: one list');
+  assert.deepEqual(groupEntries(list, '').map((g) => g.label), ['']);
+  assert.equal(groupEntries([entry('x', { class: '' })], 'class')[0].label, 'no class');
 });
 
 test('one row per job: a process row linked to an entry and the dispatcher folded into it leave Running and Projects, the counters count the job once', () => {

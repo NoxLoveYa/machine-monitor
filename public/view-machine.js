@@ -47,7 +47,7 @@ export function mountMachine(host) {
   const allJobs = h('button', { class: 'link', type: 'button' });
   const jobsLine = h('div', { class: 'jline' }, split, dispatching, allJobs);
   let machineId = '';
-  allJobs.addEventListener('click', () => host.openJobs && host.openJobs({ m: machineId }));
+  allJobs.addEventListener('click', () => host.openJobs && host.openJobs({ m: machineId, t: 'history' }));
   const el = h('div', { class: 'dv' }, h('div', { class: 'd-head' }, head.el, h('div', { class: 'hx' }, title, crumbs), pill), note.el, tiles, hardwareBlock.el, connectionBlock.el, notes, queues, jobsBlock.el, waitingBlock.el, jobsLine);
 
   function updateNotes(m) {

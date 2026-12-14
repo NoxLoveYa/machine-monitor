@@ -651,7 +651,7 @@ html:has(.palette[open]) .bell { opacity: 0; transition: opacity .12s; }
 .jchip { height: 30px; padding: 0 12px; border-radius: 99px; font: var(--w-med) var(--fs-1)/1 var(--font); color: var(--text-2); box-shadow: inset 0 0 0 1px rgb(255 255 255 / .14); white-space: nowrap; flex: none; }
 .jchip:hover { color: var(--text); }
 .jchip[aria-pressed="true"] { color: var(--text); font-weight: var(--w-bold); box-shadow: inset 0 0 0 1px rgb(255 255 255 / .6), inset 0 0 0 3px rgb(255 255 255 / .08); } /* the pressed one: a ring and bold words, no fill */
-.jsels { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(0, 1.4fr); gap: 10px; }
+.jsels { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
 .jfield { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .jl-label { font: var(--w-med) var(--fs-0)/var(--lh-1) var(--font); text-transform: uppercase; letter-spacing: var(--ls-label); color: var(--text-3); }
 .jsel, .jq { height: 36px; min-width: 0; width: 100%; padding: 0 10px; border: 0; border-radius: var(--r-1); background: rgba(0, 0, 0, .3); box-shadow: inset 0 0 0 1px var(--line-2); color: var(--text); font: var(--w-text) var(--fs-2)/1 var(--font); }
@@ -684,6 +684,30 @@ html:has(.palette[open]) .bell { opacity: 0; transition: opacity .12s; }
 .jsl[data-tone="orange"] { color: var(--amber); }
 .jempty-box { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
 .jempty { margin: 0; }
+/* the Jobs pane's tabs, groups and Save view (UX brief 3) */
+.jacts { display: flex; flex: none; gap: 14px; margin-top: 5px; }
+.jacts .link { padding: 0; }
+.jacts .link[aria-disabled="true"] { color: var(--text-3); text-decoration: none; }
+.jtabs { display: flex; gap: 4px; margin-top: 22px; overflow-x: auto; scrollbar-width: none; box-shadow: inset 0 -1px 0 rgb(255 255 255 / .08); }
+.jtab { height: 38px; padding: 0 14px; flex: none; white-space: nowrap; font: var(--w-med) var(--fs-2)/1 var(--font); color: var(--text-2); }
+.jtab:hover { color: var(--text); }
+.jtab[aria-selected="true"] { color: var(--text); font-weight: var(--w-bold); box-shadow: inset 0 -2px 0 var(--text); }
+.jobs .jf { margin-top: 16px; }
+.jpanel { margin-top: 14px; }
+.jpanel > .dsec:first-child { margin-top: 0; }
+.jgh { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; margin: 20px 0 4px; font: var(--w-med) var(--fs-2)/var(--lh-1) var(--font); }
+.jgroup:first-child .jgh { margin-top: 4px; }
+.jgn { font-weight: var(--w-bold); color: var(--text); overflow-wrap: anywhere; }
+.jgf { font-size: var(--fs-1); color: var(--text-3); }
+.jqfig { margin: 0 0 6px; }
+.dsec[data-gone] { opacity: .75; } /* the entries whose dispatcher is gone: apart and quiet, their rows are grey as well */
+@media (max-width: 900px) {
+  .jtabs { margin-top: 16px; }
+}
+@media (pointer: coarse) {
+  .jtab { min-height: 44px; }
+  .jacts .link { min-height: 44px; display: inline-flex; align-items: center; }
+}
 /* a narrow pane (the detail pane is a size container): the table's rows are two-line cards, their cells carry their labels */
 @container (max-width: 560px) {
   .jt .jhead { display: none; }

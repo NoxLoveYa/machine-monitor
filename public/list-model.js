@@ -19,7 +19,7 @@ import { fixedWords, hasSource, isExpectedFail, isFailPassed, isFailure, isGroup
 import { jobChips, jobTitle, shortWhy } from './label.js';
 import { lanesOf, waitingForOf } from './overview-model.js';
 import { countedEntries, idleOf, idleSignals, waitFigures } from './steer-model.js';
-import { FAILED_FRESH_SEC, finishedAge, groupJobs, groupOfJob, groupSentence, isCoveredRow, isLive, jobSince, jobState, lastSeen, policyOf, policyWords, progressOf, runsOf, runsOn, sinceSec, visibleJobs } from './model.js';
+import { FAILED_FRESH_SEC, finishedAge, groupJobs, groupOfJob, groupSel, groupSentence, isCoveredRow, isLive, jobSince, jobState, lastSeen, policyOf, policyWords, progressOf, runsOf, runsOn, sinceSec, visibleJobs } from './model.js';
 import { fuzzy } from './palette.js';
 import { jobKey } from './url.js';
 
@@ -44,10 +44,7 @@ const RUNNING_SORT = { running: 0, degraded: 1, queued: 2 };
 
 export const jobSel = (machineId, jobId) => `job:${jobKey(machineId, jobId)}`;
 export const machineSel = (id) => `machine:${id}`;
-export function groupSel(g) {
-  if (g.type === 'project') return `project:${g.projectId}/${g.worktree}`;
-  return g.type === 'label' ? `label:${g.name}` : 'unassigned';
-}
+export { groupSel };
 export const groupTitle = (g) => (g.type === 'project' ? `${g.name} / ${g.worktree}` : g.name);
 
 // A job of a machine that is offline or paused is not "running": its row says when the machine was last seen, is grey, and has no
@@ -324,7 +321,7 @@ function overviewRow({ running, waiting }) {
 export const splitText = (state) => splitSentence(statsOf(state.journal.entries), nameOfIn(state));
 
 function jobSplitRow(state) {
-  return { key: 'fleet:jobs', sel: 'jobs', type: 'jobs', title: 'Jobs', sub: splitText(state), tone: 'cyan', icon: 'queue', iconTone: 'neutral', state: 'overview', accText: '', accTone: '', search: 'jobs job split history scheduler placement where jobs ran' };
+  return { key: 'fleet:jobs', sel: 'jobs', type: 'jobs', title: 'Jobs', sub: splitText(state), tone: 'cyan', icon: 'queue', iconTone: 'neutral', state: 'overview', accText: '', accTone: '', search: 'job split jobs history scheduler placement where jobs ran' };
 }
 
 // How long an item of the lists has waited (seconds; null when nothing says: a process row of a machine's own queue).
