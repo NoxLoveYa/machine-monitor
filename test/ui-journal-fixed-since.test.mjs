@@ -182,7 +182,7 @@ test('a gate with one fixed child (and nothing failing for real) is fixed since:
 
 test('a gate is not fixed while a child still fails; its own later pass of the same command fixes it', () => {
   const real = stateOf([GATE(), child('c1', 29), fix('c1', 5), child('c2', 28)]);
-  assert.deepEqual(attention(real), [sel('g1'), sel('c2')], 'one alert, the gate\'s, with the failing child as an item (not an alert of its own)');
+  assert.deepEqual(attention(real), [sel('g1'), sel('c2'), 'label:app'], 'one alert, the gate\'s, with the failing child as an item (not an alert of its own), then its branch');
   assert.equal(deriveAlerts(real, NOW).length, 1);
   assert.equal(runsOf(real).find((r) => r.e.id === 'g1').fixedBy, null);
   assert.equal(failures(real), 1);

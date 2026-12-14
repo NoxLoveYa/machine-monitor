@@ -290,6 +290,13 @@ export function groupSel(g) {
   return g.type === 'label' ? `label:${g.name}` : 'unassigned';
 }
 
+// The selection of the group a job (or a journal entry: it has the same three fields) falls into in groupJobs: one rule, so an alert can
+// name a branch that no row of its own stands for (a gate is no row).
+export function jobGroupSel(job) {
+  if (job.projectId) return `project:${job.projectId}/${job.worktree || 'main'}`;
+  return job.project ? `label:${job.project}` : 'unassigned';
+}
+
 // Groups of jobs for the Projects view, in a stable order: projects[] order (worktree "main" first, then alphabetical), projects
 // the config does not list, label groups (jobs with only a `project` text) alphabetical, Unassigned last. A project with no job
 // at all becomes an idle group (`idle: true`, no rows, `machines` from the config). `state` is the normalized state.
@@ -306,7 +313,7 @@ export function groupJobs(state) {
   const place = (machine, job, index, run, originLive = true, gone = false) => {
     // an entry that has not run anywhere yet (waiting) is on no machine: the sentence of a project never names the dispatcher
     const m = run && !run.ranOn ? nowhere : machine;
-    let group;
+    let group; // its selection is jobGroupSel(job): keep the two rules the same
     if (job.projectId) {
       const worktree = job.worktree || 'main';
       group = add(`${job.projectId}\0${worktree}`, { type: 'project', projectId: job.projectId, name: names.get(job.projectId) || job.projectId, worktree });

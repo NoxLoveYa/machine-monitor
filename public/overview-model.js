@@ -27,12 +27,14 @@ export function waitingForOf(state) {
 // -> [{ id, name, sel, live, paused, status, cpu, mem, running, cap, free, waitingFor, idleMs, idleWaiting, down, connecting, away }]
 // `down`: the machine-down alert's own rule (notify-model.js machineDown), so the lede never says "not answering" before the bell does.
 export function lanesOf(state, now, { waitingFor = waitingForOf(state), idle = idleSignals(idleOf(state, now)) } = {}) {
+  const idleRows = idleOf(state, now); // cached per state and clock: the slots in use are counted the way the idle check counts them
   const idleBy = new Map(idle.map((c) => [c.id, c]));
   const entries = state.journal?.entries ?? [];
   return fleetOf(state, now).map((f) => {
     const m = state.machines.find((x) => x.id === f.id);
     const cap = slotCap(entries, f.id);
     const signal = idleBy.get(f.id);
+    const slots = idleRows.find((c) => c.id === f.id);
     return {
       id: f.id,
       name: f.name,
@@ -44,7 +46,9 @@ export function lanesOf(state, now, { waitingFor = waitingForOf(state), idle = i
       mem: f.live ? f.mem : null,
       running: f.running,
       cap,
-      free: f.live && cap !== null ? Math.max(0, cap - f.running) : null,
+      // the slots in use are the journal jobs idleCapacity counts, so the figure and the idle check never disagree (a hand-started
+      // process row has no entry: it is in `running`, not in the slots)
+      free: f.live && cap !== null && slots ? Math.max(0, cap - slots.running) : null,
       waitingFor: waitingFor[f.id] ?? 0,
       idleMs: signal ? signal.idleWaitingMs : 0,
       idleWaiting: signal ? signal.waitingNow : 0,

@@ -184,3 +184,29 @@ test('22: no job is in two sections of the list, over journal-100 and over the a
     assert.ok(seen.length > 3, name);
   }
 });
+
+// An alert may name a branch that none of its rows stands for (a gate is no row): the alert's items then carry the branch itself.
+test('a failed gate whose own step failed (no failing job in it) lists its branch', () => {
+  const done = (id, over = {}) => entry(id, { state: 'done', outcome: 'ok', exit: 0, times: { requested: NOW - 6 * MIN, started: NOW - 6 * MIN, ended: NOW - 5 * MIN }, attempts: [{ n: 1, machine: 'builder', started: NOW - 6 * MIN, ended: NOW - 5 * MIN, outcome: 'ok', link: [] }], updated: NOW - 5 * MIN, ...over });
+  // the gate failed, its one job passed: only the gate's own alert names the branch, and `run:<gate>` is no row
+  const failedGate = branchRows(stateOf([failedEntry('g2', { kind: 'group', class: 'gate', worktree: 'gwt2', ranOn: null, attempts: [] }), done('k2', { parent: 'g2', worktree: 'gwt2' })]));
+  const alert = failedGate.alerts.find((a) => a.kind === 'gate-failed');
+  assert.ok(alert, 'the gate failed: an alert');
+  assert.ok(alert.items.includes('label:app'), 'its items name the branch, by the rule of groupJobs');
+  assert.deepEqual(failedGate.none, [], 'without the alert the idle branch is not listed');
+  assert.deepEqual(failedGate.rows.map((r) => r.sel), ['label:app']);
+  // the same rule for a configured project, whose branch is `project:<id>/<worktree>`, and for a job with no project at all
+  const configured = branchRows(withProjects([failedEntry('g3', { kind: 'group', class: 'gate', projectId: 'rc', worktree: 'gwt3', ranOn: null, attempts: [] }), done('k3', { parent: 'g3', projectId: 'rc', worktree: 'gwt3' })], [{ id: 'rc', name: 'RC', machines: ['builder'] }]));
+  assert.ok(configured.alerts.find((a) => a.kind === 'gate-failed').items.includes('project:rc/gwt3'));
+  assert.deepEqual(configured.rows.map((r) => r.sel), ['project:rc/gwt3']);
+  assert.ok(branchRows(stateOf([failedEntry('g4', { kind: 'group', class: 'gate', project: undefined, ranOn: null, attempts: [] })])).alerts.find((a) => a.kind === 'gate-failed').items.includes('unassigned'));
+});
+
+test('five gates today in a branch where nothing runs: the repeat alert names the branch, and Branches lists it', () => {
+  const done = (id, over = {}) => entry(id, { state: 'done', outcome: 'ok', exit: 0, times: { requested: NOW - 6 * MIN, started: NOW - 6 * MIN, ended: NOW - 5 * MIN }, attempts: [{ n: 1, machine: 'builder', started: NOW - 6 * MIN, ended: NOW - 5 * MIN, outcome: 'ok', link: [] }], updated: NOW - 5 * MIN, ...over });
+  const gates = Array.from({ length: 5 }, (_, i) => done(`gr${i}`, { kind: 'group', class: 'gate', projectId: 'rc', worktree: 'rep', ranOn: null, attempts: [], times: { requested: NOW - i * 1000, ended: NOW - i * 1000 }, updated: NOW - i * 1000 }));
+  const repeats = branchRows(withProjects([...gates, done('repjob', { projectId: 'rc', worktree: 'rep' })], [{ id: 'rc', name: 'RC', machines: ['builder'] }]));
+  assert.deepEqual(repeats.alerts.find((a) => a.kind === 'gate-repeats').items, ['project:rc/rep']);
+  assert.deepEqual(repeats.none, [], 'idle without the alert');
+  assert.deepEqual(repeats.rows.map((r) => r.sel), ['project:rc/rep'], 'listed because of the alert');
+});

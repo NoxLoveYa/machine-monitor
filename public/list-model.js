@@ -356,7 +356,7 @@ export function buildList(state, now, { query = '', filter = '', open = [], aler
   const idle = idleSignals(idleOf(state, now));
   const lanes = lanesOf(state, now, { waitingFor: waitingForOf(state), idle });
   const laneOf = new Map(lanes.map((l) => [l.id, l]));
-  const hasAlert = (g) => g.rows.some((r) => alertItems.has(r.run ? `run:${r.run.key}` : `job:${r.machineId}/${r.job.id}`));
+  const hasAlert = (g) => alertItems.has(groupSel(g)) || g.rows.some((r) => alertItems.has(r.run ? `run:${r.run.key}` : `job:${r.machineId}/${r.job.id}`));
   const finished = [
     ...state.machines.flatMap((m) => visibleJobs(state, m).map((j) => ({ m, j }))),
     ...runsOf(state).filter((r) => !isLiveEntry(r.e)).map((r) => asItem(r)),

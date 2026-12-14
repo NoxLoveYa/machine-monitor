@@ -6,7 +6,7 @@
 import { clockShort, coarse } from './format.js';
 import { commandKey, desktopWaitMs, hasFailed, isFailPassed, isGroup, isInfra, isLiveEntry, longWait, machineOf, namer, parentKey, reasonKind, WAIT_ALERT_MS, waitSince } from './journal-model.js';
 import { jobTitle } from './label.js';
-import { groupJobs, groupSel, policyOf, POLICY_WARN, runsOf, visibleJobs } from './model.js';
+import { groupJobs, groupSel, jobGroupSel, policyOf, POLICY_WARN, runsOf, visibleJobs } from './model.js';
 import { countedEntries, dailyOf, dayOf, desktopUse, failedStepOf, gateRepeats, idleOf, idleSignals, idleWords, IDLE_ALERT_MS } from './steer-model.js';
 
 export const SEVERITIES = ['critical', 'error', 'warning', 'info'];
@@ -144,7 +144,7 @@ export function deriveAll(state, now, seen = {}, watch = {}) {
     if (isGroup(e)) {
       const kids = kidsOf(newest);
       const step = failedStepOf(e, kids.map((k) => k.e));
-      add({ key, sev: 'error', kind: 'gate-failed', title: `gate failed${step ? ` at ${step.step}` : ''}${count > 1 ? ` ${count}×` : ''}`, sub: [on, times(at), kids.length ? plural(kids.length, 'failing job') : ''].filter(Boolean).join(' · '), ...groupOf(e), target: runSel(e), items: [...occ.map((o) => runSel(o.r.e)), ...kids.map((k) => runSel(k.e))], origins: originsOf([...occ.map((o) => o.r.e), ...kids.map((k) => k.e)]), count, firstAt: Math.min(...at), lastAt: Math.max(...at), expiresAfter: FAILURE_EXPIRES_MS });
+      add({ key, sev: 'error', kind: 'gate-failed', title: `gate failed${step ? ` at ${step.step}` : ''}${count > 1 ? ` ${count}×` : ''}`, sub: [on, times(at), kids.length ? plural(kids.length, 'failing job') : ''].filter(Boolean).join(' · '), ...groupOf(e), target: runSel(e), items: [...occ.map((o) => runSel(o.r.e)), ...kids.map((k) => runSel(k.e)), jobGroupSel(e)], origins: originsOf([...occ.map((o) => o.r.e), ...kids.map((k) => k.e)]), count, firstAt: Math.min(...at), lastAt: Math.max(...at), expiresAfter: FAILURE_EXPIRES_MS });
       continue;
     }
     const hung = occ.some((o) => isHung(o.r.e));

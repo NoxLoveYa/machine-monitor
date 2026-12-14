@@ -181,3 +181,39 @@ test('the Waiting section lists the longest wait first', () => {
   const rows = buildList(state, NOW).sections.find((s) => s.id === 'waiting').rows.map((r) => r.sel.split('/').pop());
   assert.deepEqual(rows, ['long', 'mid', 'short']);
 });
+
+// The slot figure and the idle check count the same jobs: the journal's running attempts (steer-model.js idleCapacity).
+test('a lane\'s free slots are the cap less the journal jobs the idle check counts: process rows with no entry are not slots in use', () => {
+  const old = entry({ id: 'old', placement: { kind: 'fastest', machine: 'laptop', room: { jobs: 0, cap: 12 }, skipped: [] } });
+  const jobs = Array.from({ length: 12 }, (_, i) => ({ id: `p${i}`, kind: 'test', label: `proc ${i}`, state: 'running', elapsedSec: 60 }));
+  const state = stateWith([old, ...[0, 1, 2].map((i) => waiting(15 + i, { id: `w${i}`, wait: { since: NOW - (15 + i) * MIN, position: 1, of: 3, machines: [{ machine: 'laptop', why: 'slot cap reached' }] } }))], [machine('desk'), machine('laptop', { jobs })]);
+  const lane = buildList(state, NOW).counts.lanes.find((l) => l.id === 'laptop');
+  assert.equal(lane.running, 12, 'twelve process rows run');
+  assert.equal(lane.cap, 12);
+  // the journal knows of no running job here: its slots are all free and it is idle while three wait, both from the same count
+  assert.deepEqual([lane.free, lane.idleMs > 0], [12, true]);
+  assert.ok(!(lane.free === 0 && lane.idleMs > 0), 'never both full and idle');
+});
+
+test('a lane\'s slots count running entries whose dispatcher machine does not answer: they hold their slots, so the machine is full, not "12 free"', () => {
+  const run = (i) => running({ id: `r${i}`, ranOn: 'laptop', originMachine: 'desk', times: { requested: NOW - 20 * MIN, started: NOW - 20 * MIN }, attempts: [{ n: 1, machine: 'laptop', started: NOW - 20 * MIN, outcome: 'running', threads: 1, link: [] }], placement: { kind: 'fastest', machine: 'laptop', preferred: 'laptop', need: { threads: 1 }, room: { jobs: 11, cap: 12 }, skipped: [] }, updated: NOW - 2000 });
+  const waiters = [0, 1, 2].map((i) => waiting(15 + i, { id: `w${i}`, originMachine: 'mac', wait: { since: NOW - (15 + i) * MIN, position: 1, of: 3, machines: [{ machine: 'laptop', why: 'slot cap reached' }] } }));
+  const state = stateWith([...Array.from({ length: 12 }, (_, i) => run(i)), ...waiters], [machine('desk', { status: 'offline', updatedAt: NOW - 30 * MIN }), machine('mac'), machine('laptop')]);
+  const list = buildList(state, NOW);
+  const lane = list.counts.lanes.find((l) => l.id === 'laptop');
+  assert.deepEqual([lane.cap, lane.free], [12, 0], 'twelve of twelve slots are held');
+  assert.equal(lane.idleMs, 0, 'and a full machine is not idle');
+  assert.deepEqual(list.counts.idle, []);
+  assert.ok(!deriveAlerts(state, NOW).some((a) => a.key === 'idle:laptop'));
+});
+
+test('slotCap: the cap is the room of the machine the scheduler placed the job on, even when a retry ran it on another machine', () => {
+  const retried = entry({
+    id: 'moved',
+    placement: { kind: 'fastest', machine: 'laptop', preferred: 'laptop', room: { jobs: 3, cap: 12 }, skipped: [] },
+    attempts: [{ n: 1, machine: 'laptop', started: NOW - 30 * MIN, ended: NOW - 25 * MIN, outcome: 'infra', link: [] }, { n: 2, machine: 'mac', started: NOW - 24 * MIN, ended: NOW - 20 * MIN, outcome: 'ok', link: [] }],
+  });
+  const state = stateWith([retried], [machine('laptop'), machine('mac')]);
+  assert.equal(slotCap(state.journal.entries, 'laptop'), 12, 'the room was the laptop\'s');
+  assert.equal(slotCap(state.journal.entries, 'mac'), null, 'the mac ran the retry, but no room of it is known');
+});

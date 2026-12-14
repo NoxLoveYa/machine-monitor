@@ -87,11 +87,12 @@ export function waitLine(f) {
 const answers = (m) => !m.paused && (m.status === 'online' || m.status === 'degraded');
 
 // The number of jobs a machine takes at once, from the newest placement that names it (`placement.room.cap`); null when no entry says.
+// The room is the chosen machine's when the job was admitted, so it belongs to `placement.machine`, not to where a retry ran it.
 export function slotCap(entries, id) {
   let best = null;
   for (const e of entries) {
     const cap = e.placement?.room?.cap;
-    if (machineOf(e) !== id || !Number.isFinite(cap) || cap <= 0) continue;
+    if ((e.placement?.machine ?? machineOf(e)) !== id || !Number.isFinite(cap) || cap <= 0) continue;
     const at = e.times?.started ?? e.times?.requested ?? 0;
     if (!best || at >= best.at) best = { at, cap };
   }
