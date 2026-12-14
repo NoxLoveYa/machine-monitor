@@ -2,7 +2,7 @@
 // time is an argument), and it imports nothing but format.js, so model.js and list-model.js can build on it.
 //   windowOf     the entries that count: the live ones and the newest 100 finished
 //   splitStats   the counts of the window: per machine (jobs, busy time, fallbacks …) and per class (preferred machine, median wait)
-//   filterEntries / facetsOf   the Jobs pane's filters
+//   filterEntries / facetsOf / sortEntries / groupEntries   the Jobs pane's filters, sort and groups
 //   placementWords, waitWords, timelineOf, outcomeWords   the sentences of a row and of the job pane
 // The counting rules are the plan's (shared with the scheduler's own history report, and tested against the same fixture): only leaf
 // entries count (a group entry is a gate), a leaf ran on the machine of its last attempt, busy time sums the attempts that ended.
@@ -238,20 +238,45 @@ export function dispatchLine(entries, key, nameOf) {
   return `Dispatching ${mine.length} ${mine.length === 1 ? 'job' : 'jobs'}: ${Object.entries(by).map(([k, n]) => `${k} ${n}`).join(', ')}`;
 }
 
-// --- the Jobs pane's filters: machine (m), class (c), project (p), outcome (o), text (q)
+// --- the Jobs pane's filters: machine (m), class (c), project (p), outcome (o), text (q), state (st), branch (b), wave (w)
 
-export const NO_FILTER = { m: '', c: '', p: '', o: '', q: '' };
+// Besides the filters (state st, branch b, wave w), the pane keeps what it shows of them in the address: the tab t, the sort s and the
+// group g. They are not filters (`filterActive` ignores them), but they travel together (`NO_JOBS`, the address and "Save view").
+export const NO_FILTER = { m: '', c: '', p: '', o: '', q: '', st: '', b: '', w: '' };
+export const NO_VIEW = { t: '', s: '', g: '' };
+export const NO_JOBS = { ...NO_FILTER, ...NO_VIEW };
 export const OUTCOME_FILTERS = ['ok', 'failed', 'infra', 'stopped'];
-export const filterActive = (f) => Object.values(f).some(Boolean);
+export const STATE_FILTERS = ['running', 'waiting', 'failed', 'done'];
+export const JOBS_TABS = ['queue', 'history', 'split', 'steering'];
+export const SORTS = ['default', 'newest', 'wait', 'duration', 'machine', 'branch', 'class'];
+export const GROUPS = ['none', 'machine', 'branch', 'class', 'state'];
+export const filterActive = (f) => Object.keys(NO_FILTER).some((k) => Boolean(f[k]));
 
-const searchText = (e, nameOf) => [e.label, e.kind, e.class, e.project, e.worktree, e.command, e.id, nameOf(machineOf(e)), machineOf(e), ...e.attempts.flatMap((a) => [a.runId, a.machine])].filter(Boolean).join(' ').toLowerCase();
+// A live entry whose dispatcher process is gone: nothing updates it, so it is neither running nor waiting (the same test as model.js).
+export const isGone = (e) => isLiveEntry(e) && (e.dispatcherGone === true || e.ownerAlive === false);
+// The word the state filter and the groups use: `gone` (own section, never counted as running or waiting), `running`, `waiting`, `failed`
+// (a failure that is no fail-first run and not fixed since: `fixed` is a fixedSinceOf map) or `done` (every other finished entry).
+export function stateFilterOf(e, fixed) {
+  if (isGone(e)) return 'gone';
+  if (isLiveEntry(e)) return e.state === 'running' ? 'running' : 'waiting';
+  return isFailure(e) && !fixed?.has(e) ? 'failed' : 'done';
+}
+// A branch is "project/worktree" (the Jobs filter `b`); an entry with only one of them has that one.
+export const branchOf = (e) => [e.project, e.worktree].filter(Boolean).join('/');
+const waveOf = (e) => (typeof e.wave === 'string' ? e.wave : '');
 
-export function filterEntries(entries, f, nameOf = (x) => x) {
-  const terms = f.q.toLowerCase().split(/\s+/).filter(Boolean);
+const searchText = (e, nameOf) => [e.label, e.kind, e.class, e.project, e.worktree, e.wave, e.command, e.id, nameOf(machineOf(e)), machineOf(e), ...e.attempts.flatMap((a) => [a.runId, a.machine])].filter(Boolean).join(' ').toLowerCase();
+
+// `fixed`: a fixedSinceOf map, for the `failed` state (left out: no failure counts as fixed).
+export function filterEntries(entries, f, nameOf = (x) => x, fixed = undefined) {
+  const terms = (f.q || '').toLowerCase().split(/\s+/).filter(Boolean);
   return entries.filter((e) => {
+    if (f.st && stateFilterOf(e, fixed) !== f.st) return false;
     if (f.m && machineOf(e) !== f.m) return false;
     if (f.c && e.class !== f.c) return false;
     if (f.p && e.project !== f.p) return false;
+    if (f.b && branchOf(e) !== f.b) return false;
+    if (f.w && waveOf(e) !== f.w) return false;
     if (f.o && !(f.o === 'failed' ? hasFailed(e) : e.outcome === f.o)) return false;
     if (!terms.length) return true;
     const hay = searchText(e, nameOf);
@@ -259,10 +284,97 @@ export function filterEntries(entries, f, nameOf = (x) => x) {
   });
 }
 
-// What the filters can name: the machines the window ran on, its classes and projects.
+// What the filters can name: the machines the window ran on, its classes, projects, branches and waves (none when no entry has one).
 export function facetsOf(entries) {
   const uniq = (list) => [...new Set(list.filter(Boolean))].sort();
-  return { machines: uniq(entries.map(machineOf)), classes: uniq(entries.map((e) => e.class)), projects: uniq(entries.map((e) => e.project)) };
+  return { machines: uniq(entries.map(machineOf)), classes: uniq(entries.map((e) => e.class)), projects: uniq(entries.map((e) => e.project)), branches: uniq(entries.map(branchOf)), waves: uniq(entries.map(waveOf)) };
+}
+
+// --- the Jobs pane's sort (s) and groups (g)
+
+const requestedOf = (e) => num(e.times?.requested) ?? num(e.updated);
+const startedOf = (e) => num(e.times?.started) ?? num(e.attempts?.find((a) => num(a.started) !== undefined)?.started);
+// How long an entry waited: a live one with no start yet has waited until `now`; any other, until it started. undefined: no request time, or
+// it ended without ever starting.
+function waitedMs(e, now) {
+  const req = num(e.times?.requested);
+  if (req === undefined) return undefined;
+  const started = startedOf(e);
+  if (started !== undefined) return Math.max(0, started - req);
+  return isLiveEntry(e) ? Math.max(0, now - req) : undefined;
+}
+// How long it ran: a running one until `now`, a finished one until it ended. undefined: it never started.
+function ranMs(e, now) {
+  const started = startedOf(e);
+  if (started === undefined) return undefined;
+  const ended = num(e.times?.ended);
+  if (ended !== undefined) return Math.max(0, ended - started);
+  return e.state === 'running' ? Math.max(0, now - started) : undefined;
+}
+// Comparators: a missing value is always last, whichever the direction.
+const byNumber = (get, dir) => (a, b) => {
+  const x = get(a);
+  const y = get(b);
+  if (x === undefined || y === undefined) return x === y ? 0 : x === undefined ? 1 : -1;
+  return dir * (x - y);
+};
+const byText = (get) => (a, b) => {
+  const x = get(a) || '';
+  const y = get(b) || '';
+  if (!x || !y) return x === y ? 0 : !x ? 1 : -1;
+  return x < y ? -1 : x > y ? 1 : 0;
+};
+const DEFAULT_RANK = { running: 0, waiting: 1, failed: 2, done: 2, gone: 3 };
+
+// A new list in the sort's order. `sort`: '' or 'default' (running, longest elapsed first; waiting, longest wait first; finished, newest
+// first), 'newest' (by request time), 'wait' (longest wait first), 'duration' (longest run first), 'machine', 'branch' or 'class'. Ties:
+// the newest request first, then the key, so the order never depends on the order of the input. opts: { now, nameOf }.
+export function sortEntries(entries, sort, { now = 0, nameOf = (x) => x } = {}) {
+  const requested = byNumber(requestedOf, -1);
+  const key = byText((e) => e.key || e.id);
+  const main = {
+    newest: () => 0,
+    wait: byNumber((e) => waitedMs(e, now), -1),
+    duration: byNumber((e) => ranMs(e, now), -1),
+    machine: byText((e) => nameOf(machineOf(e))),
+    branch: byText(branchOf),
+    class: byText((e) => e.class),
+  }[sort];
+  const rank = (e) => DEFAULT_RANK[stateFilterOf(e)];
+  const within = {
+    0: byNumber(startedOf, 1), // longest elapsed first
+    1: byNumber(requestedOf, 1), // longest wait first
+    2: byNumber(endedOf, -1), // newest first
+    3: byNumber((e) => num(e.updated), 1), // the longest silent first
+  };
+  const order = main
+    ? (a, b) => main(a, b) || requested(a, b) || key(a, b)
+    : (a, b) => rank(a) - rank(b) || within[rank(a)](a, b) || requested(a, b) || key(a, b);
+  return [...entries].sort(order);
+}
+
+const GROUP_KEY = {
+  machine: (e, nameOf) => ({ id: machineOf(e) || '', label: machineOf(e) ? nameOf(machineOf(e)) : 'no machine yet' }),
+  branch: (e) => ({ id: branchOf(e), label: branchOf(e) || 'no branch' }),
+  class: (e) => ({ id: e.class || '', label: e.class || 'no class' }),
+};
+const STATE_LABEL = { running: 'Running', waiting: 'Waiting', failed: 'Failed', done: 'Done' };
+const STATE_ORDER = ['running', 'waiting', 'failed', 'done', 'gone'];
+
+// Entries (already sorted) cut into groups: [{ id, label, entries }]. `group`: 'machine', 'branch', 'class' or 'state'; anything else is
+// one list (no group). Groups are in the order of their label (the entries without a value last); the states in the order of the default
+// sort. Within a group the order of the input stays. A gone entry has no group of its own here: the pane lists those apart.
+export function groupEntries(entries, group, nameOf = (x) => x, fixed = undefined) {
+  if (!(group in GROUP_KEY) && group !== 'state') return [{ id: '', label: '', entries }];
+  const groups = new Map();
+  for (const e of entries) {
+    const g = group === 'state' ? { id: stateFilterOf(e, fixed), label: STATE_LABEL[stateFilterOf(e, fixed)] ?? 'Dispatcher gone' } : GROUP_KEY[group](e, nameOf);
+    if (!groups.has(g.id)) groups.set(g.id, { ...g, entries: [] });
+    groups.get(g.id).entries.push(e);
+  }
+  const list = [...groups.values()];
+  if (group === 'state') return list.sort((a, b) => STATE_ORDER.indexOf(a.id) - STATE_ORDER.indexOf(b.id));
+  return list.sort((a, b) => (!a.id || !b.id ? (a.id ? -1 : b.id ? 1 : 0) : a.label < b.label ? -1 : a.label > b.label ? 1 : 0));
 }
 
 // --- words

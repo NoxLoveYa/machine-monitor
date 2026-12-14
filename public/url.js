@@ -1,6 +1,6 @@
 // The address fragment (#sel=…&f=…) that carries what the page shows, and the keys of jobs. No DOM; the address is touched by app.js.
 
-import { NO_FILTER, OUTCOME_FILTERS } from './journal-model.js';
+import { GROUPS, JOBS_TABS, NO_JOBS, OUTCOME_FILTERS, SORTS, STATE_FILTERS } from './journal-model.js';
 
 export const jobKey = (machineId, jobId) => `${machineId}/${jobId}`;
 
@@ -11,9 +11,10 @@ const partsOf = (current) => String(current).replace(/^#/, '').split('&').filter
 // of it are dropped; a new one goes last. `open` is the part of an old link (#open=a/b): it is never written back, so naming it
 // with an empty value removes it.
 const SETTINGS = ['view', 'f', 'm', 'sel'];
-// The Jobs pane's filters ride in the address too: `m` is its machine (the same setting as the old #m= link), `c` class, `p` project,
-// `o` outcome, `q` text. readHash does not return them; readJobsFilter does.
-const FILTER_SETTINGS = ['c', 'p', 'o', 'q'];
+// The Jobs pane's settings ride in the address too: m is its machine (the same setting as the old #m= link), c class, p project,
+// o outcome, q text, st state,  branch (project/worktree), w wave, 	 tab, s sort and g group. readHash does not return
+// them; readJobsFilter does.
+const FILTER_SETTINGS = ['c', 'p', 'o', 'q', 'st', 'b', 'w', 't', 's', 'g'];
 export function hashWith(current = '', settings = {}) {
   let parts = partsOf(current);
   for (const name of [...SETTINGS, ...FILTER_SETTINGS, 'open']) {
@@ -46,7 +47,19 @@ const FREE_TEXT = /^[^\u0000-\u001f\u007f]{1,80}$/;
 const FREE_TEXT_SHORT = /^[^\u0000-\u001f\u007f]{1,40}$/;
 // The Jobs pane's machine filter is a scheduler-side key as well as a machine id (a scheduler name the collector's `machines` option
 // does not map shows up as it is), so it takes any short text; readHash's `m` stays a machine id.
-const JOBS_ALLOWED = { m: (v) => FREE_TEXT_SHORT.test(v), c: (v) => FREE_TEXT.test(v), p: (v) => FREE_TEXT.test(v), o: (v) => OUTCOME_FILTERS.includes(v), q: (v) => FREE_TEXT.test(v) };
+export const JOBS_ALLOWED = {
+  m: (v) => FREE_TEXT_SHORT.test(v),
+  c: (v) => FREE_TEXT.test(v),
+  p: (v) => FREE_TEXT.test(v),
+  o: (v) => OUTCOME_FILTERS.includes(v),
+  q: (v) => FREE_TEXT.test(v),
+  st: (v) => STATE_FILTERS.includes(v),
+  b: (v) => FREE_TEXT.test(v),
+  w: (v) => FREE_TEXT_SHORT.test(v), // a wave is at most 40 characters (docs/job-journal.md)
+  t: (v) => JOBS_TABS.includes(v),
+  s: (v) => SORTS.includes(v),
+  g: (v) => GROUPS.includes(v),
+};
 const ALLOWED = { view: (v) => VIEWS.includes(v), f: (v) => FILTERS.includes(v), m: (v) => MACHINE_ID.test(v), sel: (v) => SELECTION.test(v), c: (v) => FREE_TEXT.test(v), p: (v) => FREE_TEXT.test(v), o: (v) => OUTCOME_FILTERS.includes(v), q: (v) => FREE_TEXT.test(v) };
 
 // The page settings in an address fragment: { view, f, m, sel } with '' for the ones not set, repeated, malformed or unknown. The
@@ -69,10 +82,10 @@ export function readHash(hash) {
   return out;
 }
 
-// The Jobs pane's filters in an address: { m, c, p, o, q } with '' for the ones not set, repeated, malformed or unknown (the first
-// occurrence counts, as in readHash).
+// The Jobs pane's settings in an address: { m, c, p, o, q, st, b, w, t, s, g } with '' for the ones not set, repeated, malformed or
+// unknown (the first occurrence counts, as in readHash).
 export function readJobsFilter(hash) {
-  const out = { ...NO_FILTER };
+  const out = { ...NO_JOBS };
   const seen = new Set();
   for (const part of partsOf(hash)) {
     const i = part.indexOf('=');
@@ -87,6 +100,25 @@ export function readJobsFilter(hash) {
     }
   }
   return out;
+}
+
+// Does a Jobs settings object (readJobsFilter's) carry any setting? Without one, the saved view applies.
+export const hasJobsSettings = (s) => Object.keys(NO_JOBS).some((k) => Boolean(s[k]));
+
+// The saved view (localStorage `mm.jobs.view`, see "Save view"): the Jobs settings as JSON text. Read back the same way as an address:
+// a value that is not valid is dropped, and text that is no JSON object, or holds no valid setting, is no saved view (null).
+export const savedViewText = (s) => JSON.stringify(Object.fromEntries(Object.keys(NO_JOBS).filter((k) => s[k]).map((k) => [k, s[k]])));
+export function readSavedView(text) {
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+  const out = { ...NO_JOBS };
+  for (const k of Object.keys(NO_JOBS)) if (typeof parsed[k] === 'string' && JOBS_ALLOWED[k](parsed[k])) out[k] = parsed[k];
+  return hasJobsSettings(out) ? out : null;
 }
 
 // What an address selects: `sel=`; else the first job of an old `#open=` link; else an old `#m=` machine; else ''.

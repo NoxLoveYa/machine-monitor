@@ -367,7 +367,7 @@ test('a selection of another kind builds a new view; going back builds it again,
   assert.notEqual(p.els.detail.querySelector('.dv'), jobView);
   assert.match(p.els.detail.textContent, /Hardware|CPU/);
   p.row('project:app/main').click();
-  assert.match(p.els.detail.textContent, /Project/);
+  assert.match(p.els.detail.textContent, /Branch/); // the pill: the page's word for a project's worktree is "branch"
   assert.equal(p.title(), 'App / main');
   assert.equal(p.els.detail.querySelectorAll('.jl .row').length, 4, 'the project pane lists its jobs');
 });

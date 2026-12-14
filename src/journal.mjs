@@ -131,6 +131,7 @@ export function cleanEntry(raw, opts = { time: same, machine: same }) {
     updated: time(opts.time, raw.updated),
     adopted: raw.adopted === true ? true : undefined,
     expect: raw.expect === 'fail' ? 'fail' : undefined,
+    ...(str(raw.wave, 40) ? { wave: str(raw.wave, 40) } : {}), // optional: the producer's wave (at most 40 characters)
   };
 }
 

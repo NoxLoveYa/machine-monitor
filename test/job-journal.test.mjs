@@ -304,6 +304,15 @@ test('cleanEntry: a pid is 1 or more; an attempt outcome this reader does not kn
   assert.equal(read([line(live('p2', { pid: 1 }))]).journal.entries[0].origin.pid, 1);
 });
 
+test('cleanEntry: the optional wave passes through (text, at most 40 characters); an entry without one has no key', () => {
+  const entries = read([line(finished('w1', { wave: 'wave-7' })), line(finished('w2')), line(finished('w3', { wave: `a${'b'.repeat(60)}` })), line(finished('w4', { wave: '' }))]).journal.entries;
+  const [out, none, cut, empty] = ['w1', 'w2', 'w3', 'w4'].map((id) => entries.find((e) => e.id === id));
+  assert.equal(out.wave, 'wave-7');
+  assert.equal('wave' in none, false, 'no producer writes it yet: no key, so nothing changes for the entries that exist');
+  assert.equal(cut.wave.length, 40);
+  assert.equal('wave' in empty, false);
+});
+
 test('parse: a file that cannot be read for a moment keeps its last copy; a deleted one is gone', () => {
   const c = ctx();
   const first = read([line(live('a1')), line(live('a2'))], { dir: '/j' }, c);

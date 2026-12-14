@@ -9,7 +9,7 @@ import { BEAMS_FRAG, BEAMS_PERIOD_S } from './bg-beams.js';
 import { clockShort } from './format.js';
 import { createHistory } from './history.js';
 import { mountKeys, readKeysOn, saveKeysOn, isTyping } from './keys.js';
-import { NO_FILTER, setSteering } from './journal-model.js';
+import { NO_JOBS, setSteering } from './journal-model.js';
 import { buildList, groupSel, resolveSelection, stepRow, VIEW_SECTION } from './list-model.js';
 import { createFeed, groupJobs, mood, normalizeState } from './model.js';
 import { mountSpotlight, reduced, rowFxFor } from './motion.js';
@@ -20,7 +20,7 @@ import { buildIndex } from './palette.js';
 import { mountPalette } from './palette-ui.js';
 import { mountPerf, readShaderOn, saveShaderOn, startShader } from './shader.js';
 import { createAnnouncer } from './announce.js';
-import { hashWith, readHash, readJobsFilter, selFromHash } from './url.js';
+import { hasJobsSettings, hashWith, readHash, readJobsFilter, readSavedView, savedViewText, selFromHash } from './url.js';
 import { mount as mountBanner } from './view-banner.js';
 import { mount as mountDetail } from './view-detail.js';
 import { mount as mountGlance } from './view-glance.js';
@@ -44,9 +44,9 @@ function start() {
   // drawn: a render with data has happened (before it nothing animates); returning: the tab was hidden, the next render is silent;
   // silent: the user changed the selection or the search, the next render does not animate (rows that appear were not "new");
   // started: the job keys the feed saw start in the last poll (only those rows get the sheen), used by one render.
-  // jobsFilter: the Jobs pane's filters (machine m, class c, project p, outcome o, text q), kept in the address next to `sel=jobs`.
+  // jobsFilter: the Jobs pane's settings (filters m, c, p, o, q, st, b, w; tab t, sort s, group g), kept in the address next to `sel=jobs`.
   // pendingAlerts: the address asked for the alert panel (#sel=alerts, #sel=alert:<id>, or an old #f=attention): opened at the next draw.
-  const app = { pendingAlerts: null, jobsFilter: { ...NO_FILTER }, state: null, feed: createFeed(), lastOk: 0, sel: '', revealed: '', rowKey: '', query: '', filter: '', open: [], viewHint: '', polling: false, seeding: false, drawn: false, returning: false, silent: false, started: new Set(), stale: false, keysOn: readKeysOn(), shaderOn: readShaderOn() };
+  const app = { pendingAlerts: null, jobsFilter: { ...NO_JOBS }, state: null, feed: createFeed(), lastOk: 0, sel: '', revealed: '', rowKey: '', query: '', filter: '', open: [], viewHint: '', polling: false, seeding: false, drawn: false, returning: false, silent: false, started: new Set(), stale: false, keysOn: readKeysOn(), shaderOn: readShaderOn() };
 
   const win = $('win');
   const search = $('q');
@@ -88,6 +88,25 @@ function start() {
     }
   }
 
+  // "Save view" of the Jobs pane: its tab, filters, sort and group as one value of this browser (localStorage). It applies when the
+  // address carries no Jobs setting (the pane opened from the list, or an empty fragment); Reset removes it.
+  const VIEW_KEY = 'mm.jobs.view';
+  function savedView() {
+    try {
+      const text = localStorage.getItem(VIEW_KEY);
+      return text ? readSavedView(text) : null;
+    } catch {
+      return null; // storage blocked or full: no saved view
+    }
+  }
+  function jobsSettingsFor(sel, fromAddress) {
+    if (sel !== 'jobs') return { ...NO_JOBS };
+    if (hasJobsSettings(fromAddress)) return fromAddress;
+    const saved = savedView();
+    if (saved) writeAddress(saved);
+    return saved || fromAddress;
+  }
+
   // Selects something (a click, an arrow key, the palette, a counter): remembers it in the address, redraws without animation, and on
   // a small screen slides the details in. `fromPane`: the choice was made inside the detail pane (a job of a machine, a machine card),
   // whose view is replaced: the focus goes to the title of the new one instead of falling to the page.
@@ -103,7 +122,7 @@ function start() {
     app.rowKey = rowKey;
     app.viewHint = '';
     app.silent = true;
-    app.jobsFilter = { ...NO_FILTER, ...(sel === 'jobs' ? filter : {}) };
+    app.jobsFilter = jobsSettingsFor(sel, { ...NO_JOBS, ...filter });
     writeAddress({ sel, view: '', ...app.jobsFilter });
     render();
     list.reveal(app.rowKey);
@@ -218,6 +237,28 @@ function start() {
     // a change of one filter of the Jobs pane: kept in the address, the pane redraws (no entrance: nothing new arrived)
     setJobsFilter(patch) {
       app.jobsFilter = { ...app.jobsFilter, ...patch };
+      app.silent = true;
+      writeAddress(app.jobsFilter);
+      render();
+    },
+    // Save view / Reset in the Jobs pane: this browser keeps the current settings, or forgets them and the pane returns to its defaults
+    saveJobsView() {
+      try {
+        if (hasJobsSettings(app.jobsFilter)) localStorage.setItem(VIEW_KEY, savedViewText(app.jobsFilter));
+        else localStorage.removeItem(VIEW_KEY);
+      } catch {
+        /* storage blocked or full: the view is not kept */
+      }
+      app.silent = true;
+      render();
+    },
+    resetJobsView() {
+      try {
+        localStorage.removeItem(VIEW_KEY);
+      } catch {
+        /* storage blocked: nothing was saved */
+      }
+      app.jobsFilter = { ...NO_JOBS };
       app.silent = true;
       writeAddress(app.jobsFilter);
       render();
@@ -339,7 +380,7 @@ function start() {
     }
     app.rowKey = list.update(built, { key: app.rowKey, sel: app.sel }, { animate, fx, emptyText: app.query ? `Nothing matches “${app.query}”` : app.filter ? 'Nothing in this section' : state.machines.length === 0 ? 'No machines yet' : '' });
     glance.update({ ...built.counts, alerts: bellOf(alerts, readOf) });
-    detail.update(resolved, app.sel, { now, state, counts: built.counts, running: built.running, history: past, jobsFilter: app.jobsFilter, rowIndex: built.rows.findIndex((r) => r.key === app.rowKey), alerts: pairs() }, state.machines.length === 0 ? 'machines' : 'selection');
+    detail.update(resolved, app.sel, { now, state, counts: built.counts, running: built.running, history: past, jobsFilter: app.jobsFilter, jobsSaved: app.sel === 'jobs' ? savedView() : null, rowIndex: built.rows.findIndex((r) => r.key === app.rowKey), alerts: pairs() }, state.machines.length === 0 ? 'machines' : 'selection');
     if (notify) {
       notify.update({ alerts, isRead: readOf, history: store.history() });
       if (app.pendingAlerts !== null) {
@@ -547,7 +588,7 @@ function start() {
     app.rowKey = '';
     app.viewHint = app.sel ? '' : s.view;
     app.filter = f;
-    app.jobsFilter = app.sel === 'jobs' ? readJobsFilter(location.hash) : { ...NO_FILTER };
+    app.jobsFilter = jobsSettingsFor(app.sel, readJobsFilter(location.hash));
     app.silent = true;
     if (notify && notify.isOpen && app.pendingAlerts === null) notify.close();
     render();
@@ -581,7 +622,7 @@ function start() {
   app.sel = fromAddress.sel;
   app.viewHint = app.sel ? '' : fromAddress.s.view;
   app.filter = fromAddress.f;
-  app.jobsFilter = app.sel === 'jobs' ? readJobsFilter(location.hash) : { ...NO_FILTER };
+  app.jobsFilter = jobsSettingsFor(app.sel, readJobsFilter(location.hash));
   try {
     ingest(JSON.parse($('boot').textContent));
   } catch {

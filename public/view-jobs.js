@@ -1,21 +1,28 @@
-// The Jobs pane (the "Job split" row): did the scheduler split the jobs the way you want it to? Filters (machine, class, project,
-// outcome, text; kept in the address), the busy time of each machine cut by class, the by-class table ("ran on the preferred machine
-// 34 of 36"), the queue with its reasons, and the history of the last 100. Every number is text; the bars only repeat it. On a narrow
-// pane the table's rows become two-line cards (CSS: the cells carry their labels). The filters apply to the queue and the history;
-// the figures are those of the whole window, so "does it split like I want" never depends on what is filtered.
+// The Jobs pane: did the scheduler split the jobs the way you want it to? Four tabs (t in the address): Queue (the live jobs, with their
+// wait reasons), History (the newest 100 finished), Split (the busy time of each machine cut by class, the by-class table "ran on the
+// preferred machine 34 of 36") and Steering (view-steer.js). Queue and History have a toolbar: filters (state, machine, outcome, branch,
+// class, project, wave, text), a sort and a group, all kept in the address; "Save view" keeps them in this browser. Every number is text;
+// the bars only repeat it. On a narrow pane the table's rows become two-line cards (CSS: the cells carry their labels). The filters
+// apply to the queue and the history; the figures of Split and Steering are those of the whole window, so "does it split like I want"
+// never depends on what is filtered.
 
 import { h, setAttr, setData, setHidden, setText, setVar, syncList } from './dom.js';
-import { duration } from './format.js';
+import { coarse, duration } from './format.js';
 import { block, headIcon } from './detail-parts.js';
-import { facetsOf, filterActive, filterEntries, hasSource, isGroup, isLiveEntry, NO_FILTER, nowhereWords, OUTCOME_FILTERS, sourceNotes, splitSentence, statsOf, waitWords, windowOf } from './journal-model.js';
+import { facetsOf, filterActive, filterEntries, fixedSinceOf, groupEntries, hasSource, isGone, isGroup, isLiveEntry, JOBS_TABS, NO_FILTER, NO_JOBS, nowhereWords, OUTCOME_FILTERS, sortEntries, sourceNotes, splitSentence, statsOf, waitWords, windowOf } from './journal-model.js';
 import { nameOfIn, runRow } from './list-model.js';
 import { createRow, updateRow } from './list-row.js';
 import { runsOf } from './model.js';
 import { countedEntries, waitFigures, waitLine } from './steer-model.js';
+import { savedViewText } from './url.js';
 import { mountSteer } from './view-steer.js';
 
-const HISTORY_LIMIT = 100;
 const CHART_COLOURS = 6; // data-c 1..6 in the stylesheet
+
+const TAB_LABEL = { queue: 'Queue', history: 'History', split: 'Split', steering: 'Steering' };
+const STATE_CHIPS = [{ value: '', label: 'All' }, { value: 'running', label: 'Running' }, { value: 'waiting', label: 'Waiting' }, { value: 'failed', label: 'Failed' }, { value: 'done', label: 'Done' }];
+const SORT_OPTIONS = [{ value: 'default', label: 'Default' }, { value: 'newest', label: 'Newest' }, { value: 'wait', label: 'Longest wait' }, { value: 'duration', label: 'Longest run' }, { value: 'machine', label: 'Machine' }, { value: 'branch', label: 'Branch' }, { value: 'class', label: 'Class' }];
+const GROUP_OPTIONS = [{ value: 'none', label: 'None' }, { value: 'machine', label: 'Machine' }, { value: 'branch', label: 'Branch' }, { value: 'class', label: 'Class' }, { value: 'state', label: 'State' }];
 
 const OUTCOME_LABEL = { ok: 'ok', failed: 'failed', infra: 'infra', stopped: 'stopped' };
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
@@ -65,29 +72,108 @@ function selector(label, onPick) {
   };
 }
 
+// A labelled <select> of fixed options [{ value, label }], built once.
+function choice(label, options, onPick) {
+  const select = h('select', { class: 'jsel', 'aria-label': label }, ...options.map((o) => h('option', { value: o.value, text: o.label })));
+  select.addEventListener('change', () => onPick(select.value));
+  return {
+    el: h('label', { class: 'jfield' }, h('span', { class: 'jl-label', text: label }), select),
+    set(value) {
+      if (select.value !== value) select.value = value;
+    },
+  };
+}
+
+// The tabs of the pane: buttons with aria-selected, one selected. `labels` are text, set on each update.
+function tabs(onPick) {
+  const buttons = JOBS_TABS.map((t) => {
+    const b = h('button', { class: 'jtab', type: 'button', role: 'tab' });
+    b.addEventListener('click', () => onPick(t));
+    return b;
+  });
+  return {
+    el: h('div', { class: 'jtabs', role: 'tablist', 'aria-label': 'Jobs' }, ...buttons),
+    set(current, labels) {
+      JOBS_TABS.forEach((t, i) => {
+        setText(buttons[i], labels[t]);
+        setAttr(buttons[i], 'aria-selected', t === current ? 'true' : 'false');
+        setAttr(buttons[i], 'tabindex', t === current ? '0' : '-1');
+      });
+    },
+  };
+}
+
+// The jobs of a tab, in groups: one header and one list per group (no header when the pane is not grouped).
+// `set(groups, label)`: groups are [{ id, label, figures, rows }], rows as runRow gives them.
+function groupedList(host, ariaLabel) {
+  const el = h('div', { class: 'jgroups' });
+  const create = () => createRow(host, { inPane: true });
+  const refresh = (rowEl, r) => updateRow(rowEl, r, false);
+  return {
+    el,
+    set(groups, grouped) {
+      syncList(
+        el,
+        groups,
+        (g) => `g:${g.id || '*'}`,
+        () => {
+          const name = h('span', { class: 'jgn' });
+          const figures = h('span', { class: 'jgf' });
+          const head = h('h4', { class: 'jgh' }, name, figures);
+          const list = h('div', { class: 'jl', role: 'list' });
+          const group = h('div', { class: 'jgroup' }, head, list);
+          group.parts = { head, name, figures, list };
+          return group;
+        },
+        (group, g) => {
+          const p = group.parts;
+          setHidden(p.head, !grouped);
+          setText(p.name, g.label);
+          setText(p.figures, g.figures);
+          setAttr(p.list, 'aria-label', grouped ? `${ariaLabel}: ${g.label}` : ariaLabel);
+          syncList(p.list, g.rows, (r) => r.key, create, refresh);
+        },
+      );
+    },
+  };
+}
+
 // The median alone hid the tail (a median of 3 s beside 8,867 s lost): the total, the p90 and the count of long waits are beside it.
 const COLUMNS = ['Class', 'Preferred', 'Ran there', 'Elsewhere', 'Fallbacks', 'Failures', 'Median wait', 'Total wait', 'p90 wait', 'Over 5m'];
 
-// host: { select(row, event), setJobsFilter(patch) }.
+// host: { select(row, event), setJobsFilter(patch), saveJobsView(), resetJobsView() }.
 export function mountJobs(host) {
   const head = headIcon();
   head.set('queue', 'neutral');
-  const title = h('h2', { text: 'Job split' });
+  const title = h('h2', { text: 'Jobs' });
   const crumbs = h('p', { class: 'crumbs' });
   const pill = h('span', { class: 'pill', 'data-tone': 'neutral' });
+  const saveView = h('button', { class: 'link jsave', type: 'button', text: 'Save view' });
+  saveView.addEventListener('click', () => host.saveJobsView());
+  const resetView = h('button', { class: 'link jreset', type: 'button', text: 'Reset' });
+  resetView.addEventListener('click', () => host.resetJobsView());
+  const actions = h('div', { class: 'jacts' }, saveView, resetView);
 
   // no collector: how to add one
   const howto = block('No job journal connected', h('p', { class: 'muted', text: 'A scheduler that starts builds and tests on several machines can write one small file per job. Add the job-journal collector to the machine that runs it, and this page shows where each job ran, why, and how the jobs split over the machines.' }), h('pre', { class: 'code', text: '{ "id": "job-journal", "options": { "dir": "~/jobs/journal" } }' }), h('p', { class: 'muted', text: 'The file format and the options are in docs/job-journal.md.' }));
 
-  // filters
+  // tabs
+  const tabBar = tabs((t) => host.setJobsFilter({ t }));
+
+  // the toolbar of Queue and History: state, machine and outcome chips; branch, class, project and wave selects; sort, group and search
+  const stateChips = segmented('State', (value) => host.setJobsFilter({ st: value }));
   const machineChips = segmented('Machine', (value) => host.setJobsFilter({ m: value }));
+  const outcomeChips = segmented('Outcome', (value) => host.setJobsFilter({ o: value }));
+  const branchSelect = selector('Branch', (value) => host.setJobsFilter({ b: value }));
   const classSelect = selector('Class', (value) => host.setJobsFilter({ c: value }));
   const projectSelect = selector('Project', (value) => host.setJobsFilter({ p: value }));
-  const outcomeChips = segmented('Outcome', (value) => host.setJobsFilter({ o: value }));
+  const waveSelect = selector('Wave', (value) => host.setJobsFilter({ w: value }));
+  const sortSelect = choice('Sort', SORT_OPTIONS, (value) => host.setJobsFilter({ s: value }));
+  const groupSelect = choice('Group', GROUP_OPTIONS, (value) => host.setJobsFilter({ g: value }));
   const search = h('input', { class: 'jq', type: 'search', maxlength: '80', placeholder: 'Label, machine, run id', 'aria-label': 'Search the jobs', autocomplete: 'off', spellcheck: 'false' });
   search.addEventListener('input', () => host.setJobsFilter({ q: search.value }));
-  const selects = h('div', { class: 'jsels' }, classSelect.el, projectSelect.el, h('label', { class: 'jfield jfind' }, h('span', { class: 'jl-label', text: 'Search' }), search));
-  const filters = h('div', { class: 'jf', role: 'search', 'aria-label': 'Filter the jobs' }, machineChips.el, outcomeChips.el, selects);
+  const selects = h('div', { class: 'jsels' }, branchSelect.el, classSelect.el, projectSelect.el, waveSelect.el, sortSelect.el, groupSelect.el, h('label', { class: 'jfield jfind' }, h('span', { class: 'jl-label', text: 'Search' }), search));
+  const filters = h('div', { class: 'jf', role: 'search', 'aria-label': 'Filter the jobs' }, stateChips.el, machineChips.el, outcomeChips.el, selects);
   // what the reader left out of this view: files it skipped, a read that stopped at its time budget
   const sourceNote = h('p', { class: 'muted jnote jsrc', role: 'status', hidden: true });
 
@@ -102,25 +188,31 @@ export function mountJobs(host) {
   const tableBody = h('div', { class: 'jbody', role: 'rowgroup' });
   const table = h('div', { class: 'jt', role: 'table', 'aria-label': 'Jobs by class' }, tableHead, tableBody);
   const classBlock = block('By class', table);
+  const splitPanel = h('div', { class: 'jpanel', role: 'tabpanel', 'aria-label': 'Split' }, splitBlock.el, classBlock.el);
 
-  // the queue and the history
-  const queueList = h('div', { class: 'jl', role: 'list', 'aria-label': 'Waiting jobs' });
-  const queueEmpty = h('p', { class: 'muted', text: 'Nothing is waiting.' });
-  const queueBlock = block('Queue', queueList, queueEmpty);
-  const historyList = h('div', { class: 'jl', role: 'list', 'aria-label': 'Job history' });
-  const clear = h('button', { class: 'link', type: 'button', text: 'Clear the filters' });
-  clear.addEventListener('click', () => host.setJobsFilter({ ...NO_FILTER }));
-  const noMatch = h('p', { class: 'muted jempty' });
-  const emptyBox = h('div', { class: 'jempty-box' }, noMatch, clear);
-  const historyBlock = block('History', historyList, emptyBox);
+  // the queue: the live jobs; apart from them (greyed) the ones whose dispatcher is gone
+  const queueList = groupedList(host, 'Live jobs');
+  const queueFigures = h('p', { class: 'muted jnote jqfig' });
+  const queueEmpty = emptyBox(host);
+  const goneList = h('div', { class: 'jl', role: 'list', 'aria-label': 'Dispatcher gone' });
+  const goneBlock = block('Dispatcher gone (will be closed)', goneList);
+  setData(goneBlock.el, 'gone', '');
+  const queuePanel = h('div', { class: 'jpanel', role: 'tabpanel', 'aria-label': 'Queue' }, queueFigures, queueList.el, queueEmpty.el, goneBlock.el);
 
+  // the history
+  const historyList = groupedList(host, 'Job history');
+  const historyEmpty = emptyBox(host);
+  const historyPanel = h('div', { class: 'jpanel', role: 'tabpanel', 'aria-label': 'History' }, historyList.el, historyEmpty.el);
+
+  // steering
   const steer = mountSteer();
+  const steerPanel = h('div', { class: 'jpanel', role: 'tabpanel', 'aria-label': 'Steering' }, steer.el);
 
-  const el = h('div', { class: 'dv jobs' }, h('div', { class: 'd-head' }, head.el, h('div', { class: 'hx' }, title, crumbs), pill), howto.el, filters, sourceNote, steer.el, splitBlock.el, classBlock.el, queueBlock.el, historyBlock.el);
+  const panels = { queue: queuePanel, history: historyPanel, split: splitPanel, steering: steerPanel };
+  const el = h('div', { class: 'dv jobs' }, h('div', { class: 'd-head' }, head.el, h('div', { class: 'hx' }, title, crumbs), actions, pill), howto.el, tabBar.el, filters, sourceNote, queuePanel, historyPanel, splitPanel, steerPanel);
 
   const create = () => createRow(host, { inPane: true });
   const refresh = (rowEl, r) => updateRow(rowEl, r, false);
-
   function updateSplit(stats, nameOf, waits) {
     const machines = Object.entries(stats.machines)
       .filter(([, m]) => m.jobs > 0 || m.busyMs > 0)
@@ -215,7 +307,8 @@ export function mountJobs(host) {
 
   function update(data, ctx) {
     const { state, now } = ctx;
-    const f = ctx.jobsFilter || NO_FILTER;
+    const f = { ...NO_JOBS, ...ctx.jobsFilter };
+    const tab = JOBS_TABS.includes(f.t) ? f.t : 'queue';
     const source = hasSource(state);
     const nameOf = nameOfIn(state);
     const entries = state.journal.entries;
@@ -223,56 +316,116 @@ export function mountJobs(host) {
     const win = windowOf(entries);
 
     setHidden(howto.el, source);
-    for (const part of [filters, splitBlock.el, queueBlock.el, historyBlock.el]) setHidden(part, !source);
+    setHidden(tabBar.el, !source);
+    setHidden(actions, !source);
     setText(crumbs, source ? splitSentence(stats, nameOf) : 'Where each job ran, and why.');
-    setText(pill, source ? plural(win.finished.length, 'finished job') : 'no journal');
+    setText(pill, source ? `${win.finished.length} finished + ${win.live.length} live` : 'no journal');
     const notes = sourceNotes(state.journal.sources, state.machines);
     setText(sourceNote, notes.join(' '));
     setHidden(sourceNote, !source || notes.length === 0);
+    for (const [name, panel] of Object.entries(panels)) setHidden(panel, !source || name !== tab);
     if (!source) {
-      setHidden(classBlock.el, true);
+      setHidden(filters, true);
       return;
     }
 
+    // what each tab holds, under the filters: the live jobs (the outcome chips are the History's), and the finished ones
+    const fixed = fixedSinceOf(entries);
+    const live = filterEntries(win.all, { ...f, o: '' }, nameOf, fixed);
+    const gone = live.filter(isGone);
+    const queued = live.filter((e) => isLiveEntry(e) && !isGone(e));
+    const past = filterEntries(win.all, f, nameOf, fixed).filter((e) => !isLiveEntry(e));
+    const labels = { queue: `Queue ${queued.length}`, history: `History ${past.length}`, split: 'Split', steering: 'Steering' };
+    tabBar.set(tab, labels);
+
+    // the toolbar: Queue and History only
+    const toolbar = tab === 'queue' || tab === 'history';
+    setHidden(filters, !toolbar);
     const facets = facetsOf(win.all);
+    stateChips.set(STATE_CHIPS, f.st);
     machineChips.set([{ value: '', label: 'All' }, ...(f.m && !facets.machines.includes(f.m) ? [f.m, ...facets.machines] : facets.machines).map((m) => ({ value: m, label: nameOf(m) }))], f.m);
     outcomeChips.set([{ value: '', label: 'Any outcome' }, ...OUTCOME_FILTERS.map((o) => ({ value: o, label: OUTCOME_LABEL[o] }))], f.o);
+    setHidden(outcomeChips.el, tab !== 'history');
+    branchSelect.set('All branches', facets.branches, f.b);
     classSelect.set('All classes', facets.classes, f.c);
     projectSelect.set('All projects', facets.projects, f.p);
+    setHidden(waveSelect.el, facets.waves.length === 0 && !f.w); // the journal has waves only when a producer writes them
+    waveSelect.set('All waves', facets.waves, f.w);
+    sortSelect.set(f.s || 'default');
+    groupSelect.set(f.g || 'none');
     if (search.value !== f.q) search.value = f.q;
 
-    const waits = waitFigures(countedEntries(state), now);
-    updateSplit(stats, nameOf, waits);
-    updateClasses(stats, nameOf, waits);
-    steer.update(state, now);
+    // Save view says whether this view is the saved one; Reset is always there
+    const same = Boolean(ctx.jobsSaved) && savedViewText(ctx.jobsSaved) === savedViewText(f);
+    setText(saveView, same ? 'View saved' : 'Save view');
+    setAttr(saveView, 'aria-disabled', same ? 'true' : null);
 
-    // the queue and the history: the runs of the window, filtered
+    if (tab === 'split') {
+      const waits = waitFigures(countedEntries(state), now);
+      updateSplit(stats, nameOf, waits);
+      updateClasses(stats, nameOf, waits);
+      return;
+    }
+    if (tab === 'steering') {
+      steer.update(state, now);
+      return;
+    }
+
     const byEntry = new Map(runsOf(state).map((r) => [r.e, r]));
-    const shown = filterEntries(win.all, f, nameOf);
-    const waiting = shown.filter((e) => isLiveEntry(e) && e.state !== 'running');
-    const history = shown.filter((e) => !waiting.includes(e));
-    const running = history.filter(isLiveEntry);
-    const done = history.filter((e) => !isLiveEntry(e));
-    // the whole wait in a queue row: "2 of 3 · Laptop busy flag · Mac slot taken"
-    const queueRows = waiting.map((e) => runRow('queue', state, byEntry.get(e), now, [isGroup(e) ? 'gate' : '', e.class, waitWords(e, nameOf, now)].filter(Boolean).join(' · ')));
-    const historyRows = [...running, ...done].slice(0, HISTORY_LIMIT + running.length).map((e) => runRow('jobs', state, byEntry.get(e), now));
-    syncList(queueList, queueRows, (r) => r.key, create, refresh);
-    setHidden(queueEmpty, queueRows.length > 0);
-    setText(queueEmpty, filterActive(f) ? 'Nothing waiting matches the filters.' : 'Nothing is waiting.');
-    setText(queueBlock.heading, queueRows.length ? `Queue · ${queueRows.length}` : 'Queue');
-    syncList(historyList, historyRows, (r) => r.key, create, refresh);
-    const total = win.all.length;
-    const inHistory = win.all.filter((e) => !(isLiveEntry(e) && e.state !== 'running')).length; // what the queue does not hold
-    setText(historyBlock.heading, filterActive(f) ? `History · ${historyRows.length} of ${inHistory}` : `History · ${historyRows.length}`);
-    setHidden(emptyBox, historyRows.length > 0);
-    setText(noMatch, total === 0 ? 'No jobs recorded yet.' : filterActive(f) ? `No job matches ${describe(f, nameOf)}.` : 'No finished job yet.');
-    setHidden(clear, !filterActive(f) || total === 0);
-  }
+    const sort = f.s === 'default' ? '' : f.s;
+    const grouped = Boolean(f.g) && f.g !== 'none';
+    // a list in the sort's order, cut into groups; a group header says how many jobs it holds and its wait p90
+    const groupsOf = (list, rowOf) =>
+      groupEntries(sortEntries(list, sort, { now, nameOf }), f.g, nameOf, fixed).map((g) => ({ id: g.id, label: g.label, figures: groupFigures(g.entries, now), rows: g.entries.map((e) => rowOf(e)) }));
+    const active = filterActive(tab === 'queue' ? { ...f, o: '' } : f); // the outcome chips are the History's
 
+    if (tab === 'queue') {
+      // the whole wait in a row: "2 of 3 · Laptop busy flag · Mac slot taken"
+      const row = (e) => (e.state === 'running' ? runRow('jobs', state, byEntry.get(e), now) : runRow('queue', state, byEntry.get(e), now, [isGroup(e) ? 'gate' : '', e.class, waitWords(e, nameOf, now)].filter(Boolean).join(' · ')));
+      queueList.set(groupsOf(queued, row), grouped);
+      queueEmpty.set(queued.length || gone.length ? '' : win.all.length === 0 ? 'No jobs recorded yet.' : active ? `No live job matches ${describe(f, nameOf)}.` : 'No job is running or waiting.', active);
+      const waitingNow = waitLine(waitFigures(queued.filter((e) => e.state !== 'running'), now).all);
+      setText(queueFigures, waitingNow ? `Waiting: ${waitingNow}` : '');
+      setHidden(queueFigures, !waitingNow);
+      // the entries whose dispatcher is gone: greyed, apart, never a running or waiting job in a filter, a group or a count
+      const goneRows = sortEntries(gone, 'newest', { now, nameOf }).map((e) => runRow('gone', state, byEntry.get(e), now));
+      setHidden(goneBlock.el, goneRows.length === 0);
+      syncList(goneList, goneRows, (r) => r.key, create, refresh);
+    } else {
+      historyList.set(groupsOf(past, (e) => runRow('jobs', state, byEntry.get(e), now)), grouped);
+      const total = win.finished.length;
+      historyEmpty.set(past.length ? '' : total === 0 ? 'No jobs recorded yet.' : active ? `No job matches ${describe(f, nameOf)}.` : 'No finished job yet.', active && total > 0);
+    }
+  }
   return { el, update };
 }
 
-// "machine Laptop, class win-run, outcome failed, text “core”": what the filters say, for an empty result.
+// "7 jobs · wait p90 6m": what a group header says besides its name (the p90 needs 5 waits: under that, the count only).
+function groupFigures(entries, now) {
+  const jobs = entries.filter((e) => !isGroup(e)).length;
+  const gates = entries.length - jobs;
+  const w = waitFigures(entries, now).all;
+  const wait = w.p90Ms === null ? '' : `wait p90 ${coarse(w.p90Ms / 1000) || '0s'}`; // under 5 waits there is no p90 worth showing (steer-model.js P90_MIN_JOBS)
+  return [jobs ? plural(jobs, 'job') : '', gates ? plural(gates, 'gate') : '', wait].filter(Boolean).join(' · ');
+}
+
+// The empty result of a tab: the words, and "Clear the filters" when filters made it empty. set('') hides it.
+function emptyBox(host) {
+  const clear = h('button', { class: 'link', type: 'button', text: 'Clear the filters' });
+  clear.addEventListener('click', () => host.setJobsFilter({ ...NO_FILTER }));
+  const text = h('p', { class: 'muted jempty' });
+  const el = h('div', { class: 'jempty-box' }, text, clear);
+  return {
+    el,
+    set(message, canClear) {
+      setHidden(el, !message);
+      setText(text, message);
+      setHidden(clear, !canClear);
+    },
+  };
+}
+
+// "state failed, machine Laptop, class win-run, text “core”": what the filters say, for an empty result.
 function describe(f, nameOf) {
-  return [f.m ? `machine ${nameOf(f.m)}` : '', f.c ? `class ${f.c}` : '', f.p ? `project ${f.p}` : '', f.o ? `outcome ${f.o}` : '', f.q ? `text “${f.q}”` : ''].filter(Boolean).join(', ');
+  return [f.st ? `state ${f.st}` : '', f.m ? `machine ${nameOf(f.m)}` : '', f.b ? `branch ${f.b}` : '', f.c ? `class ${f.c}` : '', f.p ? `project ${f.p}` : '', f.w ? `wave ${f.w}` : '', f.o ? `outcome ${f.o}` : '', f.q ? `text “${f.q}”` : ''].filter(Boolean).join(', ');
 }
