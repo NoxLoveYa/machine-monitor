@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { normalizeState } from '../public/model.js';
 import { bellOf, deriveAll, deriveAlerts, FAILURE_EXPIRES_MS, groupAlerts, HOLD_MAX_MS, idOf, needsYou, NOTE_EXPIRES_MS, trackAlerts, unreadOf } from '../public/notify-model.js';
+import { buildList } from '../public/list-model.js';
 import { createNotifyStore } from '../public/notify-store.js';
 import { dayOf } from '../public/steer-model.js';
 
@@ -84,6 +85,23 @@ test('the gate-repeats alert names a branch pane only when there is one: gates a
   assert.equal(csv.target, 'jobs');
   // a job of the branch makes the pane
   assert.equal(repeat([...gates(), entry('l1', 0, { state: 'done', outcome: 'ok', exit: 0, projectId: 'app' })], lone).target, 'project:app/docs');
+});
+
+test('the gate-repeats alert takes its project from a gate of the worktree: a later job of another project there does not steal it', () => {
+  const gate = (id, over = {}) => entry(id, 0, { kind: 'group', class: 'gate', state: 'done', outcome: 'ok', exit: 0, attempts: [], ranOn: null, times: { requested: NOW, ended: NOW }, updated: NOW - 80 * MIN, projectId: 'A', worktree: '', ...over });
+  const leaf = (id, over = {}) => entry(id, 0, { state: 'done', outcome: 'ok', exit: 0, projectId: 'A', worktree: '', ...over });
+  const projects = { projects: [{ id: 'A', name: 'A', patterns: [], worktrees: [] }, { id: 'B', name: 'B', patterns: [], worktrees: [] }] };
+  // the history.csv counts by worktree alone: "" is shared by both projects
+  const state = stateOf([...['g1', 'g2', 'g3', 'g4', 'g5'].map((id) => gate(id)), leaf('ja', { updated: NOW - 80 * MIN }), leaf('jb', { projectId: 'B', updated: NOW - MIN })], MACHINES(), projects);
+  const alert = deriveAlerts(state, NOW).find((a) => a.kind === 'gate-repeats');
+  assert.equal(alert.target, 'project:A/main');
+  assert.deepEqual(alert.items, ['project:A/main']);
+  const rows = buildList(state, NOW, { alertItems: new Set(alert.items) }).sections.find((s) => s.id === 'projects').rows.map((r) => r.sel);
+  assert.deepEqual(rows, ['project:A/main']);
+  // no gate names a project: the newest entry of the worktree does
+  const bare = ['g1', 'g2', 'g3', 'g4'].map((id) => gate(id, { projectId: undefined }));
+  const fallback = deriveAlerts(stateOf([...bare, leaf('ja', { updated: NOW - 80 * MIN }), leaf('jb', { projectId: 'B', updated: NOW - MIN })], MACHINES(), projects), NOW).find((a) => a.kind === 'gate-repeats');
+  assert.equal(fallback.target, 'project:B/main');
 });
 
 test('1: a failure alert that was read is not in the bell and not in "Needs you"', () => {

@@ -321,7 +321,7 @@ export function dayOf(ms, tz) {
 }
 
 // A gate is a group entry, or a job of class `gate` that no group holds. The class pattern is the same as the history collector's default.
-const isGate = (e) => isGroup(e) || (!e.parent && /^gate/i.test(e.class || ''));
+export const isGate = (e) => isGroup(e) || (!e.parent && /^gate/i.test(e.class || ''));
 
 // Gates per worktree and day: [{ day, worktree, n, source: 'history' | 'journal', flagged }], newest day first. A day the history.csv
 // covers is counted from it (it holds every finished job of the day, the journal only the last 100) plus the gates the journal still has
