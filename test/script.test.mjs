@@ -124,10 +124,10 @@ async function allBuiltInSections(os) {
 // The script a Windows remote receives on stdin: one line of gzip + base64.
 const fromStdin = (stdin) => gunzipSync(Buffer.from(stdin.trim(), 'base64')).toString('utf8');
 
-test('Windows over ssh: the command line is a short fixed stub whatever the script; the script travels on stdin, whole', async () => {
+test('Windows over ssh: the command line is a short stub whatever the script; the script travels on stdin, whole', async () => {
   const script = combine('windows', await allBuiltInSections('windows'), 'abcdef012345');
   const plan = remotePlan('windows', script, 8000);
-  assert.ok(plan.command.length < 2000, `${plan.command.length} characters`);
+  assert.ok(plan.command.length < 1300, `${plan.command.length} characters`);
   assert.equal(plan.command, remotePlan('windows', 'Get-Date', 8000).command, 'the same stub for every script');
   assert.match(plan.command, /^powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand [A-Za-z0-9+/=]+$/);
   assert.match(plan.stdin, /^[A-Za-z0-9+/=]+\n$/, 'one line');
@@ -135,7 +135,7 @@ test('Windows over ssh: the command line is a short fixed stub whatever the scri
   // Random text does not compress: far past what cmd.exe accepts (8191), and still delivered.
   const noise = randomBytes(9000).toString('base64');
   const big = remotePlan('windows', noise, 8000);
-  assert.ok(big.command.length < 2000);
+  assert.ok(big.command.length < 1300);
   assert.ok(fromStdin(big.stdin).endsWith(noise));
   assert.equal(remotePlan('linux', noise).stdin, undefined, 'POSIX needs no stdin');
 });
@@ -155,18 +155,19 @@ test('the Windows stub starts a read watchdog before it reads stdin, with a boun
   const stubOf = (command) => Buffer.from(/-EncodedCommand ([A-Za-z0-9+/=]+)$/.exec(command)[1], 'base64').toString('utf16le');
   // one-shot: the poll's watchdog (timeout 8000 -> 10 s) plus a margin of 10 s
   const one = stubOf(remotePlan('windows', 'Get-Date', 8000).command);
-  const watchdog = one.indexOf("AddScript('Start-Sleep 20;if(!$env:MMR){taskkill /pid '+$PID+' /t /f}').BeginInvoke()");
+  const watchdog = one.indexOf("AddScript('Start-Sleep 20;if(![AppDomain]::CurrentDomain.GetData(''m'')){taskkill /pid '+$PID+' /t /f}').BeginInvoke()");
   const read = one.indexOf('[Console]::In.ReadLine()');
-  const done = one.indexOf('$env:MMR=1');
+  const done = one.indexOf("[AppDomain]::CurrentDomain.SetData('m',1)");
   assert.ok(watchdog > 0 && read > watchdog, `watchdog starts before the read: ${one}`);
   assert.ok(done > read, 'the flag is set once the read returned');
-  assert.ok(one.indexOf('$env:MMR=""') < watchdog, 'an inherited flag does not disarm it');
-  assert.ok(one.endsWith('Invoke-Expression $r.ReadToEnd()'));
+  assert.doesNotMatch(one, /\$env:/, 'the flag is no environment variable: every child the script starts would inherit it');
+  assert.ok(one.endsWith('iex $r.ReadToEnd()'));
   assert.match(stubOf(remotePlan('windows', 'Get-Date', 1500).command), /Start-Sleep 14;/, 'bound follows the timeout: ceil(1.5)+2+10');
-  // persistent session: a fixed bound for the first line
-  assert.match(stubOf(streamPlan('windows', '"x"').command), /Start-Sleep 30;if\(!\$env:MMR\)/);
+  // persistent session: the same bound, from the machine's timeout
+  assert.match(stubOf(streamPlan('windows', '"x"', 8000).command), /Start-Sleep 20;if\(!\[AppDomain\]/);
+  assert.match(stubOf(streamPlan('windows', '"x"', 1500).command), /Start-Sleep 14;/);
   // stays far below cmd.exe's 8191 characters
-  assert.ok(remotePlan('windows', 'x', 8000).command.length < 2000);
+  assert.ok(remotePlan('windows', 'x', 8000).command.length < 1300);
 });
 
 test('the one-shot watchdog leaves no sleep behind once the script is done', { skip: process.platform === 'win32' && 'POSIX only' }, async () => {

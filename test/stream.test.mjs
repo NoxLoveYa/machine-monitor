@@ -39,9 +39,15 @@ test('streamScript (POSIX): a loop with a guard per section, the frame marker, a
 test('streamScript (Windows): the loop, the guards, the frame marker, a runspace that ends the process when stdin ends', () => {
   const text = streamScript('windows', [{ id: 'health.0', script: '"H"', every: [1] }, { id: 'gpu.1', script: '"G"', every: [4] }], 15000, 'n0nce');
   assert.match(text, /\$w=\[PowerShell\]::Create\(\);\$null=\$w\.AddScript\('\[void\]\[Console\]::In\.Read\(\);taskkill/);
-  assert.match(text, /\$i=0\nwhile\(\$true\)\{\n/);
+  assert.match(text, /\$i=0;\$t=\[Diagnostics\.Stopwatch\]::StartNew\(\)\nwhile\(\$t\.Elapsed\.TotalSeconds -lt 3600\)\{\n/, 'a session lives 1 h at most');
   assert.match(text, /if\(\(\$i % 4\) -eq 0\)\{/);
-  assert.match(text, /'@@mm:n0nce:frame@@'\n\[Console\]::Out\.Flush\(\)\n\$i\+\+\nStart-Sleep -Seconds 15\n\}\n$/);
+  assert.match(text, /\$mw=\$false;try\{Add-Type /, 'the WriteFile type is compiled once, before the loop');
+  assert.match(
+    text,
+    /GetBytes\('@@mm:n0nce:frame@@'\+\[char\]10\);\$n=0;if\(!\[M\.W\]::WriteFile\([^\n]*\{taskkill \/pid \$PID \/t \/f\}\}else\{\[Console\]::Out\.WriteLine\('@@mm:n0nce:frame@@'\)[^\n]*\n\$i\+\+\nStart-Sleep -Seconds 15\n\}\n\[Environment\]::Exit\(0\)\n$/,
+    'a failed write of the frame marker ends the process tree',
+  );
+  assert.match(streamScript('windows', [{ id: 'a.0', script: '"A"', every: [1] }], 15000, 'n0nce', 8000, 90), /-lt 90\)\{/);
   const plan = streamPlan('windows', text);
   assert.equal(plan.keepStdin, true, 'standard input stays open: its end is the signal to stop');
   assert.match(plan.command, /^powershell /);

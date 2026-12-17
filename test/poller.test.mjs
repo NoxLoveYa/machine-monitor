@@ -251,7 +251,7 @@ test('Windows over ssh: a collector with a script far past the old 8191 characte
   // The fake remote receives exactly what ssh would: the command line and stdin. It answers from the script it was sent.
   const runner = async (machine, script) => {
     const { args, stdin } = commandFor(machine, script);
-    assert.ok(args.at(-1).length < 1200, 'the command line stays a small fixed stub');
+    assert.ok(args.at(-1).length < 1300, 'the command line stays a short stub');
     const sent = gunzipSync(Buffer.from(stdin.trim(), 'base64')).toString('utf8');
     assert.ok(sent.includes(noise), 'the whole script is delivered');
     const nonce = /@@mm:(\w+):begin/.exec(sent)[1];
