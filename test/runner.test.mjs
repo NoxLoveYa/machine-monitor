@@ -192,7 +192,7 @@ test('killTree leaves a process alone that has already exited and closed its out
 });
 
 // What the remote machine does with a ssh command: cmd.exe /c <command>, with the plan's stdin.
-function runWindowsRemote(plan, limitMs = 60000) {
+function runWindowsRemote(plan, limitMs = 60000, { silentStdin = false } = {}) {
   return new Promise((resolve) => {
     const started = Date.now();
     const cmd = path.join(process.env.SystemRoot, 'System32', 'cmd.exe');
@@ -204,7 +204,7 @@ function runWindowsRemote(plan, limitMs = 60000) {
     child.stdout.setEncoding('utf8');
     child.stdout.on('data', (d) => (stdout += d));
     child.stdin.on('error', () => {});
-    child.stdin.end(plan.stdin);
+    if (!silentStdin) child.stdin.end(plan.stdin); // silentStdin: the stdin of a stalled sshd, open and empty
     child.on('close', (code) => {
       clearTimeout(guard);
       resolve({ code, stdout, err: err.replace(/<Objs[\s\S]*?<\/Objs>/g, ''), ms: Date.now() - started });
@@ -219,10 +219,17 @@ test('Windows over ssh (cmd /c, PowerShell 5.1): a script far beyond the 8191 ch
   const accents = 'éü€ ok'; // non-ASCII text must survive the gzip and UTF-8 round trip
   const script = combine('windows', [{ id: 'big.0', script: `$x='${noise}'\n$x.Length\n$x.Substring(0,12)\n'${accents}'` }], 'abcdef012345');
   const plan = remotePlan('windows', script, 8000);
-  assert.ok(plan.command.length < 1200);
+  assert.ok(plan.command.length < 2000);
   const r = await runWindowsRemote(plan);
   assert.equal(r.code, 0, r.stdout + r.err);
   assert.deepEqual(splitSections(r.stdout, 'abcdef012345')['big.0'], { text: `${noise.length}\n${noise.slice(0, 12)}\n${accents}`, complete: true });
+});
+
+test('Windows over ssh (cmd /c, PowerShell 5.1): the stub ends itself when its stdin line never arrives', { skip: !isWindows && 'Windows only' }, async () => {
+  // timeout 1000 -> read bound 3 + 10 = 13 s; the guard (taskkill of the tree) is at 40 s
+  const r = await runWindowsRemote(remotePlan('windows', "'never'", 1000), 40000, { silentStdin: true });
+  assert.ok(r.ms >= 10000 && r.ms < 30000, `took ${r.ms} ms: ended by the stub's own bound, not by the guard`);
+  assert.doesNotMatch(r.stdout, /never/);
 });
 
 test('Windows over ssh (cmd /c, PowerShell 5.1): the watchdog ends a remote command that outlives its timeout', { skip: !isWindows && 'Windows only' }, async () => {

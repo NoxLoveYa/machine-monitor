@@ -71,12 +71,25 @@ const watchdogSeconds = (timeoutMs) => Math.ceil(timeoutMs / 1000) + 2;
 // Windows OpenSSH runs the remote command through `cmd.exe /c`, which refuses more than 8191 characters. So the command is
 // a small fixed stub and the script itself (gzip, base64, one line) is sent on ssh's stdin: there is no length limit.
 // The stub reads one line, so it does not depend on the end-of-file reaching the remote process.
-const WINDOWS_STUB = [
-  '$s=[Console]::In.ReadLine()',
-  '$m=New-Object IO.MemoryStream(,[Convert]::FromBase64String($s))',
-  '$r=New-Object IO.StreamReader((New-Object IO.Compression.GZipStream($m,[IO.Compression.CompressionMode]::Decompress)),[Text.Encoding]::UTF8)',
-  'Invoke-Expression $r.ReadToEnd()',
-].join(';');
+// The script's own watchdog only starts after that read, so the stub carries one of its own for the read: a second runspace that
+// ends the process tree after `readSeconds` unless the read has completed (it then sees $env:MMR, set right after ReadLine). Without
+// it a stdin line that never arrives (a stalled sshd) leaves the PowerShell and its sshd session running for ever.
+const windowsStub = (readSeconds) =>
+  [
+    '$env:MMR=""',
+    `$d=[PowerShell]::Create();$null=$d.AddScript('Start-Sleep ${readSeconds};if(!$env:MMR){taskkill /pid '+$PID+' /t /f}').BeginInvoke()`,
+    '$s=[Console]::In.ReadLine()',
+    '$env:MMR=1',
+    '$m=New-Object IO.MemoryStream(,[Convert]::FromBase64String($s))',
+    '$r=New-Object IO.StreamReader((New-Object IO.Compression.GZipStream($m,[IO.Compression.CompressionMode]::Decompress)),[Text.Encoding]::UTF8)',
+    'Invoke-Expression $r.ReadToEnd()',
+  ].join(';');
+
+// The ssh command that runs the stub. Its read bound is the poll's watchdog plus a margin; a persistent session gets a fixed one.
+const stubCommand = (readSeconds) =>
+  `powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ${Buffer.from(windowsStub(readSeconds), 'utf16le').toString('base64')}`;
+const STUB_READ_MARGIN_SECONDS = 10;
+const STREAM_READ_SECONDS = 30;
 
 // The script as the remote shell runs it, with a watchdog that ends the remote command when the poll's timeout has passed
 // (ssh -T has no SIGHUP: killing the local ssh would leave the remote command running).
@@ -98,9 +111,8 @@ export function remoteScript(os, script, timeoutMs) {
 export function remotePlan(os, script, timeoutMs = 8000) {
   const full = remoteScript(os, script, timeoutMs);
   if (os === 'windows') {
-    const stub = Buffer.from(WINDOWS_STUB, 'utf16le').toString('base64');
     return {
-      command: `powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ${stub}`,
+      command: stubCommand(watchdogSeconds(timeoutMs) + STUB_READ_MARGIN_SECONDS),
       stdin: `${gzipSync(Buffer.from(full, 'utf8')).toString('base64')}\n`,
     };
   }
@@ -146,12 +158,11 @@ export function streamScript(os, sections, intervalMs, nonce, timeoutMs = 8000) 
 }
 
 // What ssh runs and sends for a persistent session: { command, stdin, keepStdin }. The same stub and encoding as remotePlan, without
-// the watchdog of one poll; on Windows the script line is written and standard input stays open (see streamScript).
+// the watchdog of one poll (the stub's read bound is a fixed 30 s); on Windows the script line is written and standard input stays open (see streamScript).
 export function streamPlan(os, script) {
   if (os === 'windows') {
-    const stub = Buffer.from(WINDOWS_STUB, 'utf16le').toString('base64');
     return {
-      command: `powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ${stub}`,
+      command: stubCommand(STREAM_READ_SECONDS),
       stdin: `${gzipSync(Buffer.from(script, 'utf8')).toString('base64')}\n`,
       keepStdin: true,
     };

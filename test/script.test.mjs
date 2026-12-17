@@ -4,7 +4,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { gunzipSync } from 'node:zlib';
 import { randomBytes } from 'node:crypto';
 import { quotePs, quoteSh, pathArg, isToken, helpers } from '../src/quote.mjs';
-import { combine, splitSections, minify, encodePowerShell, remoteCommand, remotePlan, remoteScript, localCommand } from '../src/script.mjs';
+import { combine, splitSections, minify, encodePowerShell, remoteCommand, remotePlan, remoteScript, localCommand, streamPlan } from '../src/script.mjs';
 import { sshArgs, commandFor, sshReason } from '../src/runner.mjs';
 import { systemExecutable } from '../src/executables.mjs';
 import { loadCollectors } from '../src/collectors.mjs';
@@ -127,7 +127,7 @@ const fromStdin = (stdin) => gunzipSync(Buffer.from(stdin.trim(), 'base64')).toS
 test('Windows over ssh: the command line is a short fixed stub whatever the script; the script travels on stdin, whole', async () => {
   const script = combine('windows', await allBuiltInSections('windows'), 'abcdef012345');
   const plan = remotePlan('windows', script, 8000);
-  assert.ok(plan.command.length < 1200, `${plan.command.length} characters`);
+  assert.ok(plan.command.length < 2000, `${plan.command.length} characters`);
   assert.equal(plan.command, remotePlan('windows', 'Get-Date', 8000).command, 'the same stub for every script');
   assert.match(plan.command, /^powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand [A-Za-z0-9+/=]+$/);
   assert.match(plan.stdin, /^[A-Za-z0-9+/=]+\n$/, 'one line');
@@ -135,7 +135,7 @@ test('Windows over ssh: the command line is a short fixed stub whatever the scri
   // Random text does not compress: far past what cmd.exe accepts (8191), and still delivered.
   const noise = randomBytes(9000).toString('base64');
   const big = remotePlan('windows', noise, 8000);
-  assert.ok(big.command.length < 1200);
+  assert.ok(big.command.length < 2000);
   assert.ok(fromStdin(big.stdin).endsWith(noise));
   assert.equal(remotePlan('linux', noise).stdin, undefined, 'POSIX needs no stdin');
 });
@@ -149,6 +149,24 @@ test('a remote script starts with a watchdog that ends the remote command after 
   assert.ok(decode(remoteCommand('macos', 'echo hi', 1500)).startsWith('( sleep 4 & s=$!;'), 'seconds are rounded up, plus 2');
   const win = fromStdin(remotePlan('windows', 'Get-Date', 8000).stdin);
   assert.match(win, /^\$w=\[PowerShell\]::Create\(\);\$null=\$w\.AddScript\('Start-Sleep 10;taskkill \/pid '\+\$PID\+' \/t \/f'\)\.BeginInvoke\(\)\nGet-Date$/);
+});
+
+test('the Windows stub starts a read watchdog before it reads stdin, with a bound; the read clears it (no leak when stdin stalls)', () => {
+  const stubOf = (command) => Buffer.from(/-EncodedCommand ([A-Za-z0-9+/=]+)$/.exec(command)[1], 'base64').toString('utf16le');
+  // one-shot: the poll's watchdog (timeout 8000 -> 10 s) plus a margin of 10 s
+  const one = stubOf(remotePlan('windows', 'Get-Date', 8000).command);
+  const watchdog = one.indexOf("AddScript('Start-Sleep 20;if(!$env:MMR){taskkill /pid '+$PID+' /t /f}').BeginInvoke()");
+  const read = one.indexOf('[Console]::In.ReadLine()');
+  const done = one.indexOf('$env:MMR=1');
+  assert.ok(watchdog > 0 && read > watchdog, `watchdog starts before the read: ${one}`);
+  assert.ok(done > read, 'the flag is set once the read returned');
+  assert.ok(one.indexOf('$env:MMR=""') < watchdog, 'an inherited flag does not disarm it');
+  assert.ok(one.endsWith('Invoke-Expression $r.ReadToEnd()'));
+  assert.match(stubOf(remotePlan('windows', 'Get-Date', 1500).command), /Start-Sleep 14;/, 'bound follows the timeout: ceil(1.5)+2+10');
+  // persistent session: a fixed bound for the first line
+  assert.match(stubOf(streamPlan('windows', '"x"').command), /Start-Sleep 30;if\(!\$env:MMR\)/);
+  // stays far below cmd.exe's 8191 characters
+  assert.ok(remotePlan('windows', 'x', 8000).command.length < 2000);
 });
 
 test('the one-shot watchdog leaves no sleep behind once the script is done', { skip: process.platform === 'win32' && 'POSIX only' }, async () => {
