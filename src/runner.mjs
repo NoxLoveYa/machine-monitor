@@ -164,7 +164,7 @@ export function stream(machine, { script, nonce, intervalMs }, { signal, onFrame
       let command;
       if (machine.transport === 'local') command = { ...localCommand(machine.os, script), keepStdin: false };
       else {
-        const plan = streamPlan(machine.os, script);
+        const plan = streamPlan(machine.os, script, machine.timeoutMs);
         command = { file: systemExecutable('ssh', { sshPath: machine.sshPath }), args: sshArgs(machine, plan.command), stdin: plan.stdin, keepStdin: plan.keepStdin };
       }
       file = command.file;

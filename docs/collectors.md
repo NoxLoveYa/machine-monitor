@@ -47,8 +47,10 @@ Rules for a safe script:
 3. Do not write, delete, start, stop or claim anything.
 4. Keep the output small. Text only.
 5. Keep the script short: all scripts of a machine run as one command, every poll. Over ssh to a **Windows** machine the
-   script is sent gzip-compressed on ssh's standard input (the command line is a small fixed stub, so the remote
-   `cmd.exe` limit of 8191 characters does not apply). Over ssh to Linux and macOS it is base64 in the command line, which
+   script is sent gzip-compressed on ssh's standard input (the command line is a small stub, so the remote
+   `cmd.exe` limit of 8191 characters does not apply). The stub starts its own watchdog before it reads that line and ends
+   its process tree if the line has not arrived within the poll's timeout plus about 12 s (30 s for a persistent session):
+   a stalled remote sshd must not leave a PowerShell waiting for ever. Over ssh to Linux and macOS it is base64 in the command line, which
    those systems allow to be much longer. A **local** Windows machine passes the script (compressed when over about 4.5 KB of
    text) in the command line, which Windows limits to 32 KB. With every built-in collector (and the optional parts of `processes` and `progress-log` on) the combined Windows script is
    about 9 KB of text, which a local machine sends compressed.

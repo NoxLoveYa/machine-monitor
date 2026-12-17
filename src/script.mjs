@@ -69,14 +69,28 @@ export function localCommand(os, script, resolve = systemExecutable) {
 const watchdogSeconds = (timeoutMs) => Math.ceil(timeoutMs / 1000) + 2;
 
 // Windows OpenSSH runs the remote command through `cmd.exe /c`, which refuses more than 8191 characters. So the command is
-// a small fixed stub and the script itself (gzip, base64, one line) is sent on ssh's stdin: there is no length limit.
+// a short stub (its length depends only on the read bound's digits) and the script itself (gzip, base64, one line) is sent on
+// ssh's stdin: there is no length limit.
 // The stub reads one line, so it does not depend on the end-of-file reaching the remote process.
-const WINDOWS_STUB = [
-  '$s=[Console]::In.ReadLine()',
-  '$m=New-Object IO.MemoryStream(,[Convert]::FromBase64String($s))',
-  '$r=New-Object IO.StreamReader((New-Object IO.Compression.GZipStream($m,[IO.Compression.CompressionMode]::Decompress)),[Text.Encoding]::UTF8)',
-  'Invoke-Expression $r.ReadToEnd()',
-].join(';');
+// The script's own watchdog only starts after that read, so the stub carries one of its own for the read: a second runspace that
+// ends the process tree after `readSeconds` unless the read has completed (it then sees the AppDomain flag 'm', set right after
+// ReadLine; an AppDomain value, unlike an environment variable, is not inherited by the processes the script starts). Without
+// it a stdin line that never arrives (a stalled sshd) leaves the PowerShell and its sshd session running for ever.
+const windowsStub = (readSeconds) =>
+  [
+    `$d=[PowerShell]::Create();$null=$d.AddScript('Start-Sleep ${readSeconds};if(![AppDomain]::CurrentDomain.GetData(''m'')){taskkill /pid '+$PID+' /t /f}').BeginInvoke()`,
+    '$s=[Console]::In.ReadLine()',
+    `[AppDomain]::CurrentDomain.SetData('m',1)`,
+    '$m=New-Object IO.MemoryStream(,[Convert]::FromBase64String($s))',
+    '$r=New-Object IO.StreamReader((New-Object IO.Compression.GZipStream($m,[IO.Compression.CompressionMode]::Decompress)),[Text.Encoding]::UTF8)',
+    'iex $r.ReadToEnd()',
+  ].join(';');
+
+// The ssh command that runs the stub. Its read bound (`readSeconds`) is the poll's watchdog plus a margin, for a poll and a session alike.
+export const stubCommand = (readSeconds) =>
+  `powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ${Buffer.from(windowsStub(readSeconds), 'utf16le').toString('base64')}`;
+const STUB_READ_MARGIN_SECONDS = 10;
+const stubReadSeconds = (timeoutMs) => watchdogSeconds(timeoutMs) + STUB_READ_MARGIN_SECONDS;
 
 // The script as the remote shell runs it, with a watchdog that ends the remote command when the poll's timeout has passed
 // (ssh -T has no SIGHUP: killing the local ssh would leave the remote command running).
@@ -98,9 +112,8 @@ export function remoteScript(os, script, timeoutMs) {
 export function remotePlan(os, script, timeoutMs = 8000) {
   const full = remoteScript(os, script, timeoutMs);
   if (os === 'windows') {
-    const stub = Buffer.from(WINDOWS_STUB, 'utf16le').toString('base64');
     return {
-      command: `powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ${stub}`,
+      command: stubCommand(stubReadSeconds(timeoutMs)),
       stdin: `${gzipSync(Buffer.from(full, 'utf8')).toString('base64')}\n`,
     };
   }
@@ -117,9 +130,13 @@ export const remoteCommand = (os, script, timeoutMs) => remotePlan(os, script, t
 // stream stays open). A section that hangs does not wait for either: POSIX starts a watchdog at the top of every frame that ends the
 // process group (and the session with it) `watchdogSeconds(timeoutMs)` later, unless the frame is done first; Windows has the
 // runspace, which ends the process tree the moment the connection closes, whatever the main thread is doing.
+// Two more ends for Windows, for a stdin handle that something else holds open (so no end of file ever reaches the runspace): the frame
+// marker is written so that a write that fails (the reader of standard output is gone) ends the process tree; and the session
+// ends by itself after `maxSeconds` (the monitor reconnects).
 export const frameMarker = (nonce) => `@@mm:${nonce}:frame@@`;
+export const STREAM_MAX_SECONDS = 3600;
 
-export function streamScript(os, sections, intervalMs, nonce, timeoutMs = 8000) {
+export function streamScript(os, sections, intervalMs, nonce, timeoutMs = 8000, maxSeconds = STREAM_MAX_SECONDS) {
   const seconds = Math.max(1, Math.round(intervalMs / 1000));
   const due = (s, test) => s.every.map((k) => test(k)).join(os === 'windows' ? ' -or ' : ' || ');
   const parts = [];
@@ -128,13 +145,25 @@ export function streamScript(os, sections, intervalMs, nonce, timeoutMs = 8000) 
       `$ErrorActionPreference='SilentlyContinue';$ProgressPreference='SilentlyContinue'`,
       `try{[Console]::OutputEncoding=New-Object Text.UTF8Encoding $false}catch{}`,
       `$w=[PowerShell]::Create();$null=$w.AddScript('[void][Console]::In.Read();taskkill /pid '+$PID+' /t /f').BeginInvoke()`,
-      `$i=0`,
-      `while($true){`,
+      `$mw=$false;try{Add-Type -ErrorAction Stop -Name W -Namespace M -MemberDefinition '[DllImport("kernel32.dll")]public static extern IntPtr GetStdHandle(int n);[DllImport("kernel32.dll")]public static extern bool WriteFile(IntPtr h,byte[] b,int n,out int w,IntPtr o);';$mw=$true}catch{}`,
+      `$i=0;$t=[Diagnostics.Stopwatch]::StartNew()`,
+      `while($t.Elapsed.TotalSeconds -lt ${maxSeconds}){`,
     );
     for (const s of sections) {
       parts.push(`if(${due(s, (k) => `($i % ${k}) -eq 0`)}){`, `'${marker(nonce, 'begin', s.id)}'`, `try{ & {`, minify(s.script), `} }catch{}`, `'${marker(nonce, 'end', s.id)}'`, `}`);
     }
-    parts.push(`'${frameMarker(nonce)}'`, `[Console]::Out.Flush()`, `$i++`, `Start-Sleep -Seconds ${seconds}`, `}`);
+    // The frame marker goes out through WriteFile: .NET's console stream swallows a broken pipe (a write to a reader that is gone
+    // returns as if it had worked), WriteFile reports it. Without the type (Add-Type needs the compiler) the .NET write is the fallback.
+    // [Environment]::Exit: the runspace that waits for the end of standard input is still blocked in its read.
+    const mark = frameMarker(nonce);
+    parts.push(
+      `[Console]::Out.Flush()`,
+      `try{if($mw){$b=[Text.Encoding]::UTF8.GetBytes('${mark}'+[char]10);$n=0;if(![M.W]::WriteFile([M.W]::GetStdHandle(-11),$b,$b.Length,[ref]$n,[IntPtr]::Zero)){taskkill /pid $PID /t /f}}else{[Console]::Out.WriteLine('${mark}');[Console]::Out.Flush()}}catch{taskkill /pid $PID /t /f}`,
+      `$i++`,
+      `Start-Sleep -Seconds ${seconds}`,
+      `}`,
+      `[Environment]::Exit(0)`,
+    );
   } else {
     parts.push(`i=0`, `while :; do`, `( sleep ${watchdogSeconds(timeoutMs)} & s=$!; trap 'kill $s 2>/dev/null; exit 0' TERM; wait $s; kill -KILL 0 ) >/dev/null 2>&1 & w=$!`);
     for (const s of sections) {
@@ -146,12 +175,11 @@ export function streamScript(os, sections, intervalMs, nonce, timeoutMs = 8000) 
 }
 
 // What ssh runs and sends for a persistent session: { command, stdin, keepStdin }. The same stub and encoding as remotePlan, without
-// the watchdog of one poll; on Windows the script line is written and standard input stays open (see streamScript).
-export function streamPlan(os, script) {
+// the watchdog of one poll (the stub's read bound is the same as a poll's); on Windows the script line is written and standard input stays open (see streamScript).
+export function streamPlan(os, script, timeoutMs = 8000) {
   if (os === 'windows') {
-    const stub = Buffer.from(WINDOWS_STUB, 'utf16le').toString('base64');
     return {
-      command: `powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ${stub}`,
+      command: stubCommand(stubReadSeconds(timeoutMs)),
       stdin: `${gzipSync(Buffer.from(script, 'utf8')).toString('base64')}\n`,
       keepStdin: true,
     };

@@ -6,7 +6,8 @@ import { randomBytes } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import { run, killAll, killTree } from '../src/runner.mjs';
-import { combine, remotePlan, splitSections } from '../src/script.mjs';
+import { gzipSync } from 'node:zlib';
+import { combine, newNonce, remotePlan, splitFrames, splitSections, streamPlan, streamScript, stubCommand } from '../src/script.mjs';
 import { systemExecutable } from '../src/executables.mjs';
 import * as heavy from '../collectors/openchamber-heavy.mjs';
 import { helpers } from '../src/quote.mjs';
@@ -192,7 +193,7 @@ test('killTree leaves a process alone that has already exited and closed its out
 });
 
 // What the remote machine does with a ssh command: cmd.exe /c <command>, with the plan's stdin.
-function runWindowsRemote(plan, limitMs = 60000) {
+function runWindowsRemote(plan, limitMs = 60000, { silentStdin = false } = {}) {
   return new Promise((resolve) => {
     const started = Date.now();
     const cmd = path.join(process.env.SystemRoot, 'System32', 'cmd.exe');
@@ -204,7 +205,7 @@ function runWindowsRemote(plan, limitMs = 60000) {
     child.stdout.setEncoding('utf8');
     child.stdout.on('data', (d) => (stdout += d));
     child.stdin.on('error', () => {});
-    child.stdin.end(plan.stdin);
+    if (!silentStdin) child.stdin.end(plan.stdin); // silentStdin: the stdin of a stalled sshd, open and empty
     child.on('close', (code) => {
       clearTimeout(guard);
       resolve({ code, stdout, err: err.replace(/<Objs[\s\S]*?<\/Objs>/g, ''), ms: Date.now() - started });
@@ -219,10 +220,81 @@ test('Windows over ssh (cmd /c, PowerShell 5.1): a script far beyond the 8191 ch
   const accents = 'éü€ ok'; // non-ASCII text must survive the gzip and UTF-8 round trip
   const script = combine('windows', [{ id: 'big.0', script: `$x='${noise}'\n$x.Length\n$x.Substring(0,12)\n'${accents}'` }], 'abcdef012345');
   const plan = remotePlan('windows', script, 8000);
-  assert.ok(plan.command.length < 1200);
+  assert.ok(plan.command.length < 1300);
   const r = await runWindowsRemote(plan);
   assert.equal(r.code, 0, r.stdout + r.err);
   assert.deepEqual(splitSections(r.stdout, 'abcdef012345')['big.0'], { text: `${noise.length}\n${noise.slice(0, 12)}\n${accents}`, complete: true });
+});
+
+test('Windows over ssh (cmd /c, PowerShell 5.1): the stub ends itself when its stdin line never arrives', { skip: !isWindows && 'Windows only' }, async () => {
+  // timeout 1000 -> read bound 3 + 10 = 13 s; the guard (taskkill of the tree) is at 40 s
+  const r = await runWindowsRemote(remotePlan('windows', "'never'", 1000), 40000, { silentStdin: true });
+  assert.ok(r.ms >= 10000 && r.ms < 30000, `took ${r.ms} ms: ended by the stub's own bound, not by the guard`);
+  assert.doesNotMatch(r.stdout, /never/);
+});
+
+test('Windows over ssh (cmd /c, PowerShell 5.1): the stub is disarmed by the read: a script that outlives the read bound still runs to its end', { skip: !isWindows && 'Windows only' }, async () => {
+  // read bound 2 s, the script sleeps 5 s: a watchdog that stayed armed would end the process at 2 s
+  const plan = { command: stubCommand(2), stdin: `${gzipSync(Buffer.from("Start-Sleep 5; 'alive'", 'utf8')).toString('base64')}\n` };
+  const r = await runWindowsRemote(plan, 60000);
+  assert.equal(r.code, 0, r.stdout + r.err);
+  assert.match(r.stdout, /alive/);
+  assert.ok(r.ms >= 5000, `took ${r.ms} ms`);
+});
+
+// A session whose stdin handle is held open by something else never sees the end of file: it must still end by itself.
+function startWindowsSession(script) {
+  const plan = streamPlan('windows', script);
+  const cmd = path.join(process.env.SystemRoot, 'System32', 'cmd.exe');
+  const child = spawn(cmd, ['/d', '/s', '/c', plan.command], { windowsVerbatimArguments: true, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
+  child.stdin.on('error', () => {});
+  child.stdin.write(plan.stdin); // and stays open
+  return child;
+}
+
+// Resolves true when the process exits, false after limitMs.
+const exitsWithin = (child, limitMs) => new Promise((resolve) => {
+  const guard = setTimeout(() => resolve(false), limitMs);
+  child.on('exit', () => {
+    clearTimeout(guard);
+    resolve(true);
+  });
+});
+
+const killWindowsTree = (child) => {
+  if (child.exitCode === null) execFileSync(systemExecutable('taskkill'), ['/pid', String(child.pid), '/t', '/f'], { windowsHide: true, stdio: 'ignore' });
+};
+
+test('Windows session (cmd /c): the process ends when the reader of its standard output is gone, though standard input stays open', { skip: !isWindows && 'Windows only' }, async () => {
+  const nonce = newNonce();
+  const child = startWindowsSession(streamScript('windows', [{ id: 'a.0', script: '"A"', every: [1] }], 1000, nonce));
+  const exited = exitsWithin(child, 40000);
+  try {
+    await new Promise((resolve) => {
+      let buffer = '';
+      child.stdout.on('data', (d) => {
+        buffer += d;
+        if (splitFrames(buffer, nonce).frames.length) resolve();
+      });
+    });
+    child.stdout.destroy(); // the reader goes, standard input is still held open
+    assert.equal(await exited, true, 'the process ended within 40 s of the failed write of a frame marker');
+  } finally {
+    killWindowsTree(child);
+  }
+});
+
+test('Windows session (cmd /c): the process ends by itself after its maximum lifetime, standard input still open', { skip: !isWindows && 'Windows only' }, async () => {
+  const nonce = newNonce();
+  const child = startWindowsSession(streamScript('windows', [{ id: 'a.0', script: '"A"', every: [1] }], 1000, nonce, 8000, 4));
+  child.stdout.resume();
+  const started = Date.now();
+  try {
+    assert.equal(await exitsWithin(child, 40000), true, 'the process ended within 40 s though standard input and output stayed open');
+    assert.ok(Date.now() - started >= 4000, 'not before its lifetime of 4 s');
+  } finally {
+    killWindowsTree(child);
+  }
 });
 
 test('Windows over ssh (cmd /c, PowerShell 5.1): the watchdog ends a remote command that outlives its timeout', { skip: !isWindows && 'Windows only' }, async () => {
