@@ -16,6 +16,7 @@ mod motion;
 mod mute;
 mod notice;
 mod now;
+mod palette;
 mod problem;
 mod settings;
 mod shell;
@@ -87,6 +88,7 @@ pub(crate) struct State {
     figures: figures::FiguresState,
     settings: settings::SettingsState,
     config: problem::ProblemState,
+    palette: palette::PaletteState,
     input: input::InputState,
     models: Models,
 }
@@ -211,6 +213,7 @@ impl App {
                 figures: figures::FiguresState::default(),
                 settings: settings::SettingsState::default(),
                 config: problem::ProblemState::default(),
+                palette: palette::PaletteState::default(),
                 input: input::InputState::default(),
                 models: Models::default(),
             }),
@@ -235,6 +238,7 @@ impl App {
         app.wire_mute(window);
         app.wire_figures(window);
         app.wire_settings(window);
+        app.wire_palette(window);
         app.refresh_reduced_motion();
         app.refresh();
         app
@@ -328,6 +332,7 @@ impl App {
         }
         self.refresh_stage();
         self.refresh_menu();
+        self.refresh_palette();
         self.update_clock();
     }
 

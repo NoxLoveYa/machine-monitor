@@ -28,7 +28,7 @@ impl AlertsState {
 
 impl Alert {
     /// Nobody read it, and it is one that counts: the engine leaves the quiet ones out of `counts.unread`.
-    fn calls(&self) -> bool {
+    pub(super) fn calls(&self) -> bool {
         self.unread && self.tone != Tone::Quiet
     }
 }
@@ -46,7 +46,7 @@ impl State {
     }
 
     /// The ones not read first, and in both parts the newest first.
-    fn sorted_alerts(&self) -> Vec<&Alert> {
+    pub(super) fn sorted_alerts(&self) -> Vec<&Alert> {
         let mut all: Vec<&Alert> = self.view.iter().flat_map(|v| &v.alerts).collect();
         all.sort_by(|a, b| {
             let unread = b.calls().cmp(&a.calls());
@@ -56,7 +56,7 @@ impl State {
     }
 
     /// What it is about beyond its title: the project, and why it failed.
-    fn about(&self, alert: &Alert) -> String {
+    pub(super) fn about(&self, alert: &Alert) -> String {
         let text = if is_clock(&alert.text) {
             ""
         } else {

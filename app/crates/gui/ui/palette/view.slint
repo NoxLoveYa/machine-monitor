@@ -1,0 +1,401 @@
+import {
+    Curve, FocusMode, Ground, H3, Icon, KeyScope, Label, OnOpened, ScrollArea, Search, Soft, Tokens, Words,
+} from "@nuk/nuk.slint";
+import { Mark } from "../jobs/mark.slint";
+import { KeyCap } from "keys.slint";
+import { PalettePart, PaletteRow, PaletteUi } from "state.slint";
+
+// A title whose found letters are lit and underlined. It is cut at the end like any other text.
+component Found inherits Rectangle {
+    in property <[PalettePart]> parts;
+    property <bool> any-marked: root.parts.length > 1 || (root.parts.length == 1 && root.parts[0].marked);
+    property <bool> too-long: whole.preferred-width > root.width + 0.5px;
+    // The room of an ellipsis.
+    property <length> dots: 14px;
+
+    height: 20px;
+
+    whole := Words {
+        visible: false;
+        width: 0px;
+        text: root.parts[0].rest;
+        font-weight: Tokens.weight-strong;
+        accessible-role: none;
+    }
+
+    for part[i] in root.parts: Rectangle {
+        property <length> room: root.width - self.x;
+        // The next part has no room, so the ellipsis stands here.
+        property <bool> last: root.too-long && self.x + own.preferred-width > root.width - root.dots;
+
+        x: whole.preferred-width - rest.preferred-width;
+        width: max(0px, min(words.preferred-width, self.room));
+        visible: self.x == 0px || !root.too-long || self.room > root.dots;
+
+        rest := Words {
+            visible: false;
+            width: 0px;
+            text: part.rest;
+            font-weight: Tokens.weight-strong;
+            accessible-role: none;
+        }
+
+        own := Words {
+            visible: false;
+            width: 0px;
+            text: part.text;
+            font-weight: Tokens.weight-strong;
+            accessible-role: none;
+        }
+
+        words := Words {
+            width: parent.width;
+            text: parent.last && i < root.parts.length - 1 ? part.text + "…" : part.text;
+            color: part.marked || !root.any-marked ? Tokens.ink : Tokens.soft;
+            font-weight: Tokens.weight-strong;
+            overflow: elide;
+            accessible-role: none;
+        }
+
+        if part.marked: Rectangle {
+            y: parent.height - 2px;
+            height: 2px;
+            border-radius: 1px;
+            background: Tokens.ink;
+        }
+    }
+}
+
+component Line inherits Rectangle {
+    in property <PaletteRow> entry;
+    in property <int> index;
+    in property <bool> current;
+    callback clicked();
+    callback pointed();
+
+    accessible-role: list-item;
+    accessible-label: root.entry.title + ". " + root.entry.kind + (root.entry.sub != "" ? ". " + root.entry.sub : "")
+        + (root.entry.keys != "" ? ". " + root.entry.keys : "");
+    accessible-item-selectable: true;
+    accessible-item-selected: root.current;
+    accessible-item-index: root.index;
+    accessible-action-default => { root.clicked(); }
+    border-radius: 9px;
+    background: root.current ? Tokens.pop-tone : transparent;
+
+    TouchArea {
+        clicked => { root.clicked(); }
+        // Only a pointer that moves chooses: the list can also move under one that rests.
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.move) { root.pointed(); }
+        }
+    }
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 14px;
+
+        Icon {
+            cross-axis-self-alignment: center;
+            glyph: root.entry.icon;
+            tint: root.current ? Tokens.ink : Tokens.soft;
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 1px;
+
+            Found {
+                min-width: 0px;
+                parts: root.entry.parts;
+            }
+
+            if root.entry.sub != "": Label {
+                min-width: 0px;
+                preferred-width: 0px;
+                text: root.entry.sub;
+                overflow: elide;
+                accessible-role: none;
+            }
+        }
+
+        if root.entry.keys != "": KeyCap {
+            cross-axis-self-alignment: center;
+            text: root.entry.keys;
+            lifted: root.current;
+        }
+
+        if root.entry.has-mark: Mark {
+            cross-axis-self-alignment: center;
+            picture: root.entry.mark;
+        }
+
+        Label {
+            cross-axis-self-alignment: center;
+            width: 56px;
+            horizontal-alignment: right;
+            text: root.entry.kind;
+            accessible-role: none;
+        }
+    }
+}
+
+component Hint inherits HorizontalLayout {
+    in property <string> keys;
+    in property <string> text;
+
+    spacing: 7px;
+
+    KeyCap {
+        cross-axis-self-alignment: center;
+        text: root.keys;
+    }
+
+    Label {
+        text: root.text;
+        accessible-role: none;
+    }
+}
+
+// One field over everything that finds what there is and what can be done. The focus stays in the field: the arrows move
+// what is chosen, Enter takes it, Esc or a click beside it closes.
+export component Palette inherits Rectangle {
+    property <bool> open: PaletteUi.open;
+    property <bool> up;
+    property <length> line: 50px;
+    property <length> heading: 32px;
+    property <int> count: PaletteUi.rows.length;
+    property <length> list-height: root.count == 0 ? 0px : root.top(root.count - 1) + root.line;
+
+    pure function top(i: int) -> length { i * root.line + PaletteUi.rows[i].groups * root.heading }
+
+    function show() {
+        root.up = true;
+        popup.show();
+        FocusMode.opened += 1;
+        FocusMode.dialogs += 1;
+    }
+    function hide() {
+        if (root.up) {
+            root.up = false;
+            popup.close();
+            FocusMode.dialogs -= 1;
+            // The field is gone without a word.
+            FocusMode.typing = false;
+        }
+    }
+    // First it goes, and the focus with it to where it was: what is picked may move it on.
+    function pick(i: int) {
+        if (i >= 0 && i < root.count) {
+            root.hide();
+            PaletteUi.picked(i);
+        }
+    }
+    function move(by: int) {
+        if (root.count > 0) { PaletteUi.current = mod(PaletteUi.current + by, root.count); }
+    }
+
+    width: 0px;
+    height: 0px;
+    changed open => {
+        if (root.open && !root.up) { root.show(); }
+        if (!root.open) { root.hide(); }
+    }
+
+    popup := PopupWindow {
+        x: -root.absolute-position.x;
+        y: -root.absolute-position.y;
+        width: Tokens.window-width;
+        height: Tokens.window-height;
+        close-policy: no-auto-close;
+
+        veil := Rectangle {
+            property <bool> here;
+            min-width: Tokens.window-width;
+            min-height: Tokens.window-height;
+            background: self.here ? Tokens.veil : Tokens.veil.with-alpha(0);
+            animate background { duration: Tokens.dur-fast; easing: Curve.ease-out; }
+
+            OnOpened {
+                opened => {
+                    veil.here = true;
+                    field.focus();
+                }
+            }
+
+            TouchArea {
+                clicked => { PaletteUi.closed(); }
+            }
+
+            KeyScope {
+                focus-on-tab-navigation: false;
+                focus-on-click: false;
+                // Before the field, which has a use for some of them.
+                capture-key-pressed(event) => {
+                    if (event.text == Key.DownArrow || event.text == Key.Tab) { root.move(1); return accept; }
+                    if (event.text == Key.UpArrow || event.text == Key.Backtab) { root.move(-1); return accept; }
+                    if (event.text == Key.PageDown) {
+                        PaletteUi.current = max(0, min(root.count - 1, PaletteUi.current + 6));
+                        return accept;
+                    }
+                    if (event.text == Key.PageUp) {
+                        PaletteUi.current = max(0, PaletteUi.current - 6);
+                        return accept;
+                    }
+                    if (event.text == "\n") {
+                        if (!event.repeat) { root.pick(PaletteUi.current); }
+                        return accept;
+                    }
+                    if (event.text == Key.Escape || (event.text == "k" && event.modifiers.control && !event.modifiers.alt)) {
+                        if (!event.repeat) { PaletteUi.closed(); }
+                        return accept;
+                    }
+                    return reject;
+                }
+
+                sheet := Rectangle {
+                    property <length> most: veil.height - 2 * self.y;
+
+                    // Its field stays where it is when the list gets shorter.
+                    y: Tokens.low ? 28px : 92px;
+                    width: min(640px, veil.width - 2 * Tokens.gutter);
+                    height: min(self.most, body.preferred-height);
+                    border-radius: Tokens.radius-sheet;
+                    background: Tokens.pop;
+                    drop-shadow-offset-y: 18px;
+                    drop-shadow-blur: 50px;
+                    drop-shadow-color: Tokens.shadow;
+                    accessible-role: groupbox;
+                    accessible-label: "Find and do";
+
+                    // A click on it is not beside it.
+                    TouchArea { }
+
+                    body := VerticalLayout {
+                        padding: 12px;
+                        padding-bottom: 0px;
+
+                        field := Search {
+                            width: sheet.width - 24px;
+                            hint: "Find a page, machine, project, job or action";
+                            on: Ground.pop;
+                            text <=> PaletteUi.search;
+                            edited(text) => {
+                                PaletteUi.searched(text);
+                                results.content-y = 0px;
+                            }
+                        }
+
+                        Rectangle { height: 8px; }
+
+                        if root.count == 0: VerticalLayout {
+                            padding-top: 34px;
+                            padding-bottom: 42px;
+                            spacing: 4px;
+
+                            H3 {
+                                horizontal-alignment: center;
+                                text: "Nothing like \"" + PaletteUi.search + "\"";
+                                overflow: elide;
+                                accessible-live-region: AccessibleLiveness.polite;
+                            }
+
+                            Soft {
+                                horizontal-alignment: center;
+                                text: "Fewer letters may find it.";
+                            }
+                        }
+
+                        // The bar lies beside the rows, in the padding.
+                        area := Rectangle {
+                            vertical-stretch: 1;
+                            preferred-height: root.list-height;
+                            min-height: 0px;
+
+                            results := ScrollArea {
+                                x: 0px;
+                                y: 0px;
+                                width: parent.width + 10px;
+                                height: parent.height;
+                                property <int> current: PaletteUi.current;
+                                changed current => {
+                                    // The first one comes with its heading.
+                                    if (self.current == 0) { self.content-y = 0px; }
+                                    if (self.current > 0 && self.current < root.count) {
+                                        self.reveal(root.top(self.current), root.line);
+                                    }
+                                }
+                                content-height: root.list-height;
+                                tint: Tokens.pop-tone;
+
+                                Rectangle {
+                                    x: 0px;
+                                    y: 0px;
+                                    width: area.width;
+                                    height: root.list-height;
+                                    accessible-role: list;
+                                    accessible-label: "Results";
+                                    accessible-item-count: root.count;
+
+                                    for row[i] in PaletteUi.rows: Rectangle {
+                                        y: root.top(i) - (row.group != "" ? root.heading : 0px);
+                                        height: root.line + (row.group != "" ? root.heading : 0px);
+
+                                        if row.group != "": Label {
+                                            x: 12px;
+                                            y: 0px;
+                                            height: root.heading;
+                                            text: row.group;
+                                            font-weight: Tokens.weight-strong;
+                                        }
+
+                                        // Only what is in view exists.
+                                        if self.y + self.height > -results.content-y && self.y < results.visible-height - results.content-y: Line {
+                                            y: parent.height - self.height;
+                                            height: root.line;
+                                            entry: row;
+                                            index: i;
+                                            current: i == PaletteUi.current;
+                                            clicked => { root.pick(i); }
+                                            pointed => { PaletteUi.current = i; }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            height: 48px;
+                            padding-left: 12px;
+                            spacing: 18px;
+                            alignment: start;
+
+                            if root.count > 0: Hint { keys: "↑ ↓"; text: "Choose"; }
+
+                            if root.count > 0: Hint {
+                                keys: "Enter";
+                                text: PaletteUi.rows[PaletteUi.current].kind == "Action" ? "Do it" : "Open";
+                            }
+
+                            Hint { keys: "Esc"; text: "Close"; }
+                        }
+                    }
+
+                    // The focus stays in the field, so what is chosen is said here.
+                    Rectangle {
+                        x: 0px;
+                        y: 0px;
+                        width: 1px;
+                        height: 1px;
+                        accessible-role: AccessibleRole.text;
+                        accessible-live-region: AccessibleLiveness.polite;
+                        accessible-label: root.count > 0 && PaletteUi.current < root.count
+                            ? PaletteUi.rows[PaletteUi.current].title + ". " + PaletteUi.rows[PaletteUi.current].kind : "";
+                    }
+                }
+            }
+        }
+    }
+}

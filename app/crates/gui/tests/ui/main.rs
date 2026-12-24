@@ -9,6 +9,7 @@ mod jobs;
 mod link;
 mod menus;
 mod now;
+mod palette;
 mod rest;
 mod settings;
 mod shots;

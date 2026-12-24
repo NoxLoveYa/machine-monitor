@@ -13,6 +13,8 @@ import { JobsUi } from "jobs/state.slint";
 import { JobsScreen } from "jobs/view.slint";
 import { NowUi } from "now/state.slint";
 import { NowScreen } from "now/view.slint";
+import { PaletteUi } from "palette/state.slint";
+import { Palette } from "palette/view.slint";
 import { SettingsUi } from "settings/state.slint";
 import { LicencesScreen, SettingsScreen } from "settings/view.slint";
 import { StageUi } from "stage/state.slint";
@@ -22,7 +24,7 @@ import { StartScreen } from "start/view.slint";
 import { AppUi, Glyphs, Screen } from "state.slint";
 import { Mono } from "type.slint";
 
-export { AppUi, Glyphs, Screen, NowUi, StageUi, JobsUi, JobUi, LogUi, AlertsUi, MuteUi, FiguresUi, SettingsUi, ProblemUi, Mono }
+export { AppUi, Glyphs, Screen, NowUi, StageUi, JobsUi, JobUi, LogUi, AlertsUi, MuteUi, FiguresUi, SettingsUi, ProblemUi, PaletteUi, Mono }
 export { CardMenu, Covers, FocusMode, Frame, Icons, MenuRow, ResizeEdge, Shell, Tokens }
 
 export component MainWindow inherits Window {
@@ -87,6 +89,10 @@ export component MainWindow inherits Window {
             if (event.text == Key.Escape) {
                 // A held Esc goes one step back only.
                 if (!event.repeat) { Shell.escape(); }
+                return accept;
+            }
+            if (event.text == "k" && event.modifiers.control && !event.modifiers.alt && !event.modifiers.shift) {
+                if (!event.repeat) { PaletteUi.called(); }
                 return accept;
             }
             return reject;
@@ -240,6 +246,8 @@ export component MainWindow inherits Window {
     MuteDialog { }
 
     ErrorsDialog { }
+
+    Palette { }
 
     // Without a native frame the window has this line; the OS rounds the corners. Maximised, it would sit off the
     // edge.

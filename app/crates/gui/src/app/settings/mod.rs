@@ -64,9 +64,7 @@ impl App {
         ui.set_version(env!("CARGO_PKG_VERSION").into());
         on!(self, ui, on_theme_picked, |a, i| {
             let theme = usize::try_from(i).ok().and_then(|i| THEMES.get(i));
-            a.state.borrow_mut().settings.light = false;
-            a.change(|s| s.theme = theme.copied().unwrap_or_default());
-            a.apply_theme();
+            a.pick_theme(theme.copied().unwrap_or_default());
         });
         on!(self, ui, on_autostart_toggled, |a, on| {
             a.change(|s| s.start_with_windows = on);
@@ -104,6 +102,12 @@ impl App {
     /// Light, whatever the setting says, until a theme is picked (`--light`).
     pub fn start_light(&self) {
         self.state.borrow_mut().settings.light = true;
+        self.apply_theme();
+    }
+
+    pub(super) fn pick_theme(&self, theme: Theme) {
+        self.state.borrow_mut().settings.light = false;
+        self.change(|s| s.theme = theme);
         self.apply_theme();
     }
 

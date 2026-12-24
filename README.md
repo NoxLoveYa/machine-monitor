@@ -12,6 +12,8 @@ or over SSH.
 - **Now** draws every machine with its jobs, **Jobs** lists and filters them, **Figures** says how long jobs waited and
   what was lost, and the bell holds the alerts. A job opens with its timeline and log.
 - **Ctrl+Alt+M** shows and hides the window. Closing the window only hides it; **Quit** in the tray menu ends the app.
+- **Ctrl+K** finds pages, machines, projects and jobs by a few letters, and does what the app can do: mark alerts read,
+  mute, change the theme, open the config folder, hide the window, quit.
 - A failed job or a machine that stops answering raises a Windows notice while the window is not in front.
 - Settings: the key, the theme, start with Windows, notices.
 

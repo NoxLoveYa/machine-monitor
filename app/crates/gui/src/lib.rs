@@ -143,6 +143,7 @@ pub fn run(launch: Launch) -> Result<(), Box<dyn Error>> {
     });
     let host = host::Native {
         put_away: desktop::put_away,
+        quit: desktop::quit,
     };
     let app = App::new(&window, wire.clone(), Rc::new(host));
     hook_window(&window, &app);

@@ -1,7 +1,7 @@
 //! Pictures of every screen for the eye, into the folder `MM_SHOTS` names. Without it they check that the screens draw.
 
 use gui::{
-    FocusMode, NowUi, Screen,
+    FocusMode, NowUi, PaletteUi, Screen,
     protocol::{Message, Notice, Problem, Tone},
 };
 use slint::{
@@ -13,7 +13,7 @@ use slint::{
 };
 
 use crate::support::{
-    Ctx, choose, press, resize, right_click, samples,
+    Ctx, choose, press, press_text, resize, right_click, samples,
     settings::{ALT, CTRL, Kept, hold, letter, release},
     settle, shot,
     spoken::{
@@ -232,6 +232,32 @@ fn config_errors() {
     resize(760, 520);
     settle();
     page(&c, "config-errors-dialog-760x520-dark");
+}
+
+#[test]
+fn palette() {
+    let mut view = samples::busy();
+    view.jobs[0].title = "cargo test --workspace --all-features --no-fail-fast -- --nocapture --test-threads=1 the_long_way_round".into();
+    let c = Ctx::with(view);
+    c.app.open_palette();
+    settle();
+    both(&c, "palette-empty");
+    for (search, name) in [
+        ("cargo", "cargo"),
+        ("ct api", "letters"),
+        ("zzz", "nothing"),
+        ("threads", "long"),
+    ] {
+        c.window.global::<PaletteUi<'_>>().set_search("".into());
+        press_text(&c, search);
+        both(&c, &format!("palette-{name}"));
+        c.app.open_palette();
+    }
+    resize(760, 520);
+    settle();
+    page(&c, "palette-760x520-dark");
+    press_text(&c, "cargo test");
+    page(&c, "palette-cargo-760x520-dark");
 }
 
 #[test]

@@ -60,7 +60,7 @@ impl App {
         self.state.borrow().any_problem().is_some_and(so)
     }
 
-    fn show_errors(&self, on: bool) {
+    pub(super) fn show_errors(&self, on: bool) {
         self.state.borrow_mut().config.open = on;
         if let Some(window) = self.window.upgrade() {
             self.refresh_problem(&window);
