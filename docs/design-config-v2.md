@@ -1,9 +1,8 @@
 # Design: config v2 (projects, presets, machine commands, hot reload)
 
-Status: implemented. What it describes is in the README: [Config](../README.md#config) (v2 schema, projects and presets, [version 1 files](../README.md#version-1-files), [hot reload](../README.md#hot-reload)) and [Commands](../README.md#commands) (`add`, `remove`, `list`, `expand`, `migrate`, `--profile`). This document keeps the reasoning, the build plan and the rejected options.
+Status: implemented. What it describes is in [config.md](config.md) (v2 schema, projects and presets, [version 1 files](config.md#version-1-files), [hot reload](config.md#hot-reload)) and the [README](../README.md#commands) (`add`, `remove`, `list`, `expand`, `migrate`, `--profile`). This document keeps the reasoning and the rejected options.
 
-Scope: config schema, expansion, CLI, reload, `/api/state`. Grouping and visuals in the page belong to a
-separate UX design; this doc fixes only the data the page gets.
+Scope: config schema, expansion, CLI, reload, and the data the engine hands to the app.
 
 ## Recommendation
 
@@ -14,15 +13,15 @@ separate UX design; this doc fixes only the data the page gets.
   `root + folder* + relative path`; the root comes from the machine, the project or `defaults.roots[os]`.
 - **Short machines.** `{ "id": "mac", "os": "macos", "ssh": "alice@mac" }` is a full entry: it gets `defaults.collectors`
   and every project. `add`, `remove`, `list`, `expand` edit and show the file.
-- **Hot reload by `fs.watchFile` (2 s).** An invalid file keeps the running config; the error shows in `/api/state`.
-- **Jobs carry `projectId` and `worktree`.** `/api/state` gains `config` and `projects`; machines gain `projects`.
+- **Hot reload by `fs.watchFile` (2 s).** An invalid file keeps the running config; the error shows in the engine's state.
+- **Jobs carry `projectId` and `worktree`.** The engine's state gains `config` and `projects`; machines gain `projects`.
 - **Profiles are files.** `--profile app` = `<default config folder>/app.json`. No `extends`.
 
 ## Requirements
 
 Brief: (1) add/remove a machine with one command or one short entry, applied without restart, invalid file kept out;
 (2) a reusable project concept for all machines, per-machine path overrides, presets, several profiles; (3) v1 loads, or
-migrates with a backup; (4) project info in the API for cross-machine grouping; (5) README "Security notes" stay true;
+migrates with a backup; (4) project info in the data for cross-machine grouping; (5) the [security rules](security.md) stay true;
 `add` never writes `known_hosts`.
 
 Code: option values reach scripts only through `pathArg`/`globArg`/`quote`; patterns through `compile()` (ReDoS
@@ -36,11 +35,11 @@ per project keeps estimates apart; annotations reach jobs by `project` label; ss
 | Field | Meaning |
 |---|---|
 | `version` | `2`. Absent or `1`: v1 (section 3). Other values: error. |
-| `port`, `sshPath`, `collectorPaths` | As v1. |
+| `sshPath`, `collectorPaths` | As v1. |
 | `defaults.collectors` | Entries every machine starts from. Default `["health", "processes"]` (as v1). |
 | `defaults.roots` | `{ windows?, macos?, linux? }`: folder holding project checkouts, per OS. |
 | `projects` | Optional list (below). |
-| `machines` | List; may be empty in v2 (the page says "no machines"). |
+| `machines` | List; may be empty in v2 (the app says that no machine is watched). |
 
 ### Project
 
@@ -76,7 +75,6 @@ removes the entry of that name, including a default or preset entry.
 ```json
 {
   "version": 2,
-  "port": 8787,
   "defaults": {
     "collectors": ["health", "processes", { "id": "top", "options": { "count": 3 } }],
     "roots": { "windows": "C:\\work", "macos": "~/work", "linux": "~/work" }
@@ -233,7 +231,7 @@ Files: default writes `<name>.v2.json` beside the source (`wx`: refuses if prese
 ## 4. CLI
 
 `--profile <name>` = `<folder of the default config>/<name>.json` (`name`: id rule). With `--config`: exit 2. All
-commands take either. Two profiles served at once need two ports (`--port 0`).
+commands take either.
 
 ```
 machine-monitor add <id> [--ssh [user@]host] [--ssh-port <n>] [--key <file>] [--os auto|windows|macos|linux]
@@ -245,7 +243,7 @@ machine-monitor migrate [--in-place] [--dry-run]
 machine-monitor init [--profile <name>]          # the starter is version 2
 ```
 
-`--ssh-port`, because `--port` stays the web port. Exit codes: 0 ok; 1 invalid config, file error, id taken or unknown,
+`--ssh-port`, not `--port`. Exit codes: 0 ok; 1 invalid config, file error, id taken or unknown,
 a bad *value* of a known option (`--os bogus`, `--ssh-port 0`, `--root` relative); 2 usage; 3 probe failed, nothing written.
 
 Exit 2 is a wrong command line only: unknown command or option, **an option the command does not take** (each command has
@@ -312,14 +310,14 @@ temp over the file (Windows: up to 5 tries 50 ms apart on `EPERM`/`EBUSY`). On a
 removed (an existing temp of another run is never deleted) and the config is untouched.
 
 A JSON syntax error reports the reason and the position (`line L, column C`), never the text V8 quotes around it: the
-message reaches `/api/state` (`config.error`) and logs.
+message reaches the app (`config.error`) and logs.
 
 ## 5. Hot reload (`src/reload.mjs`)
 
-- `serve` (not `--demo`) calls `fs.watchFile(file, { interval: 2000, persistent: false })`. Not `fs.watch`: it loses a
+- The engine (not with `--demo`) calls `fs.watchFile(file, { interval: 2000, persistent: false })`. Not `fs.watch`: it loses a
   file that an editor saves by rename, and differs per platform. One `stat` per 2 s costs nothing.
 - On change: wait 300 ms, read, parse, validate, expand with the **registry loaded at start**. A changed
-  `collectorPaths` or `port` gives a warning "â€¦ needs a restart"; the rest applies (no code is loaded at runtime).
+  `collectorPaths` gives a warning "â€¦ needs a restart"; the rest applies (no code is loaded at runtime).
 - Invalid, unreadable or deleted: the running config stays, `config.error = { at, messages }`, one console line; the
   next valid save clears it.
 - Valid: `generation += 1`, `loadedAt`, `warnings`, then `poller.apply(machines)`.
@@ -337,10 +335,10 @@ message reaches `/api/state` (`config.error`) and logs.
 most one poll per machine id is in flight. `stop()` aborts every poll. The snapshot follows the new order. Loops test
 `this.stopped || m.stopped`.
 
-`watch({ since })`: `serve` takes a stamp (`mtimeMs`, `size`) of the file before the startup read; if the file differs when
+`watch({ since })`: the engine takes a stamp (`mtimeMs`, `size`) of the file before the startup read; if the file differs when
 the watch starts, one reload is queued (a save between the read and the watch is not lost).
 
-## 6. `/api/state` additions
+## 6. What the engine's state gains
 
 ```json
 {
@@ -365,74 +363,21 @@ the watch starts, one reload is queued (a save between the read and the watch is
   for jobs of an entry with `project` that lack `projectId` (no `worktree` then).
 - Annotations: with `projectId`, a job needs the same `projectId` **and** `project` label; without it, label only (as
   today). Two projects whose worktrees are both "main" no longer share step counts.
-- `project` keeps its meaning (the text the row shows), so the current page and custom collectors keep working.
-- Page grouping key: `(projectId, worktree)`; jobs without `projectId` go to "other". The boot JSON carries the same
-  object. `--demo` adds one invented project and sets `projectId`/`worktree` on its cargo jobs.
+- `project` keeps its meaning (the text the job shows), so custom collectors keep working.
+- Grouping key: `(projectId, worktree)`; `--demo` adds one invented project and sets `projectId`/`worktree` on its cargo jobs.
 
-## 7. Security (README "Security notes" stay true)
+## 7. Security ([security.md](security.md) stays true)
 
 - **No injection:** expansion only builds option values; scripts still get them through `pathArg`/`globArg`, patterns
   through `compile()` (derived ones too), entries through `validate()`. Roots and relative paths are checked first (2.8).
 - **Read-only:** presets add read-only collectors; the probe runs two fixed scripts; the only writes are atomic, backed-up
   edits of the user's config (`add`, `remove`, `migrate`, `init`). Reload never imports modules.
 - **ssh:** the probe uses `run()`/`sshArgs()` unchanged. `add` never writes `known_hosts` and never runs the hint.
-- **Exposure:** project names and config errors reach the same audience as today; the page sets them as text only.
+- **Exposure:** project names and config errors reach the same audience as today; the app draws them as text only.
 - **Leaks:** examples and tests use `alice`, `mac`, `laptop.example`, `C:\work`, `~/work`, `app`. Write the shorthand
   with a dotless alias (`alice@mac`): the leak scan reads a user, `@` and a dotted host name as an e-mail address.
 
-## 8. Files to change
-
-- New, all pure or with injectable I/O: `src/expand.mjs` (section 2), `src/presets.mjs` (2.5), `src/migrate.mjs`
-  (section 3), `src/configfile.mjs` (profile path, raw edit, 4.4), `src/probe.mjs` (4.2), `src/reload.mjs` (section 5).
-- `src/config.mjs`: version switch, v2 fields and shorthands, calls `expand`, returns
-  `{ version, port, collectorPaths, machines, projects, warnings }`; `starterConfig` writes v2.
-- `src/poller.mjs`: per-machine `stopped`, `apply()` with memory carry-over, `projectId` stamping, snapshot `paused` and `projects`.
-- `src/normalize.mjs`: job `projectId`/`worktree`, annotation `projectId`, the annotate rule (6).
-- `collectors/processes.mjs`, `collectors/progress-log.mjs`: accept, validate and emit `projectId`/`worktree`.
-- `src/server.mjs`: `getState()` returns `{ config, projects, machines }`, spread after `generatedAt` (response and boot JSON).
-- `src/demo.mjs`: that shape, one invented project. `src/cli.mjs`: `--profile`, the commands and flags of section 4,
-  help text, reload in `serve`, warnings in `check`.
-- `public/app.js`: read the new object, show `config.error` as a text banner; grouping is the UX design's.
-- `examples/config.example.json`: the section 1 example; the old one moves to `examples/config.v1.example.json`.
-- `README.md` (Config for v2, CLI table, hot reload, security notes for `add`) and `docs/collectors.md` (job and
-  annotation fields, entry `project`).
-## 9. Build plan and tests (one coding brief per step; `node --test` green after each)
-
-1. **Job project fields** (`normalize`, `processes`, `progress-log`). Tests in `processes`, `progress-log`, `job-schema`:
-   a pattern with `projectId` sets `projectId` and `worktree` (`wt-x`; `main` without suffix), a plain one neither; a bad
-   `projectId` fails validation, and in a result is dropped; an annotation with `projectId` reaches only the job with the
-   same id and label (two "main" stay apart).
-2. **Presets + expansion**, pure. `test/expand.test.mjs`: the section 1 example expands as 2.7 (separator per OS, `~`
-   kept); each root level beats those below, no root gives pattern only plus warning; merge by name (shallow options,
-   `enabled:false` on default and preset entries, id clash and duplicate names are errors); `processes` order and
-   dedup, missing `processes` warns; OS skip vs own-entry error; derived match hits `D:\work\app\target`,
-   `D:\work\app-wt-x\src`, misses `D:\work\application\`; refused: relative root, `..` in `log`, `*` in root or folder,
-   nested quantifier in `worktree`, unknown preset or project.
-3. **Config v2 wiring**, both examples. `test/config.test.mjs`: v1 normalises exactly as today
-   (`examples/config.v1.example.json`), v1 with `projects` warns, `version: 3` errors; string ssh, inferred transport,
-   local os, contradicting `transport`; empty `machines` valid only in v2. Existing tests unchanged.
-4. **Poller `apply`.** `test/poller.test.mjs` (fake runner and sleep): unchanged keeps object and memory; changed keeps
-   memory of equal entries only; removed stops and leaves the snapshot; added starts; order follows; entry `project`
-   stamps jobs without `projectId` and never overwrites one.
-5. **Reload, API, demo, page banner.** `test/reload.test.mjs`, `test/server.test.mjs`: valid edit raises `generation`
-   and reaches the poller; bad JSON, bad value or deleted file keep the old config and set `config.error`, the next
-   valid save clears it; `port`/`collectorPaths` changes warn without import; `/api/state` and boot JSON hold
-   `config`, `projects`, `machines[].projects`, `paused`; `--demo` has its project.
-6. **File editing + CLI** (`add --no-probe`, `remove`, `list`, `expand`, `--profile`). `test/cli.test.mjs`,
-   `test/configfile.test.mjs` in temp folders: `add mac --no-probe --os macos --ssh alice@mac` writes the short entry
-   and `.bak`; taken id or bad host/user/root exit 1 with the file unchanged; `--dry-run` writes nothing; `remove`
-   backs up, unknown id exit 1, last v1 machine refused; a file changed between read and rename aborts and leaves no
-   temp file; `--profile` path, and `--profile` with `--config` or a bad name exit 2; `list`/`--json` columns.
-7. **Probe** in `add`. `test/probe.test.mjs` (fake runner): `Darwin`, `Linux`, step-2 `windows`, neither â†’ "pass --os";
-   exit 255 "Host key verification failed" â†’ hint, no second probe, exit 3, nothing written (with `--os`: written plus
-   warning); `--os` mismatch exit 1; probe arguments equal `sshArgs()`.
-8. **Migrate.** `test/migrate.test.mjs` on a three-machine v1 fixture with invented values: `app` extracted (folder,
-   worktree, presets, desktop root), mac/laptop report "gains", `expand(v2) âŠ‡ expand(v1)` per machine; unparsable
-   pattern becomes `match`, unparsable glob stays; `.v2.json` refused if present; `--in-place` makes `.v1.bak.json`
-   (then `-2`) first; `--dry-run` writes nothing; v2 input â†’ "already version 2".
-9. **Docs** (README, `docs/collectors.md`). Check: full `node --test` incl. the leak scan; by hand, `add`/`remove`
-   against a running `serve` shows the machine appear and go within 2 s.
-## 10. Risks, rejected options, open questions
+## 8. Risks, rejected options, open questions
 
 - **Derived match misses** a checkout named without a separator before it (relative `--manifest-path app/Cargo.toml`
   run from the root). Mitigation: `match` override; `expand` shows the pattern.

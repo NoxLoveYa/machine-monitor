@@ -5,8 +5,8 @@ A job journal (`job-journal/1`, see [docs/job-journal.md](../../../docs/job-jour
 (96 jobs and 4 `group` entries, the gates) and 3 live ones (2 running, 1 waiting). Every entry is one `<id>.json` file as a
 writer prints it.
 
-`expected.json` is the table of counts that the counting rules give for it. The page's model test (`test/ui-journal-model.test.mjs`)
-asserts it. A scheduler that reports the same split (a history command of its own) can assert the same table against the same
+`expected.json` is the table of counts that the counting rules give for it. No test here
+computes it: a scheduler that reports the same split (a history command of its own) can assert the same table against the same
 files, so two implementations of the rules cannot drift: change an entry only together with `expected.json`.
 
 The rules the table follows:

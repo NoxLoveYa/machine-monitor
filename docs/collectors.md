@@ -1,7 +1,7 @@
 # Writing a collector
 
 A collector is one ES module (`*.mjs`) that knows how to read one kind of information from a machine and turn it into
-rows for the page. The built-in ones are in [`collectors/`](../collectors). Yours live anywhere you like: list the folder
+jobs and facts for the app. The built-in ones are in [`collectors/`](../collectors). Yours live anywhere you like: list the folder
 in the config under `collectorPaths` and add the collector's `id` to a machine's `collectors`.
 
 A collector is code that runs inside the monitor with your account's rights. Only load collectors you have read.
@@ -73,7 +73,7 @@ such line (the `ghidra` collector prefixes them with `>`) and strip the prefix i
 
 ### `parse(stdout, options, ctx)`
 
-`stdout` is what your script printed, lines joined with `\n` (a trailing `\r` is already removed from each line). Throw an `Error` when the output is not what you expect: the machine's pane shows
+`stdout` is what your script printed, lines joined with `\n` (a trailing `\r` is already removed from each line). Throw an `Error` when the output is not what you expect: the machine's line says
 "no data: <id>" and the other collectors are not affected. `parse` may be `async`.
 
 `ctx`:
@@ -88,7 +88,7 @@ such line (the `ghidra` collector prefixes them with `>`) and strip the prefix i
 
 ### Result
 
-Return any of these (all optional). The server cleans every field and bounds sizes, so a bug cannot break the page.
+Return any of these (all optional). The engine cleans every field and bounds sizes, so a bug cannot break the app.
 
 ```js
 {
@@ -104,8 +104,8 @@ Return any of these (all optional). The server cleans every field and bounds siz
            // A value out of range or not a number is left out. No GPU: no `gpus` key.
   },
   jobs: [ /* see "The job schema" below */ ],
-  queue: { title, items: [{ n, state, label, owner }] },   // a queue section under the machines
-  notes: [{                                        // small facts in the machine's pane
+  queue: { title, items: [{ n, state, label, owner }] },   // listed in the machine's facts
+  notes: [{                                        // small facts of the machine
     id, label, value, detail,
     tone,                                          // 'blue' | 'green' | 'orange' | 'red' | 'gray'
     items: [{ label, value, sub }],                // optional short list (for example the top processes)
@@ -118,64 +118,68 @@ Several collectors can fill `health` (their keys are merged), `jobs` and `notes`
 
 ### The job schema
 
-A job is a row in the page's list (and in the pane of its machine and of its project); selecting it opens its own pane. **Every collector, built-in or yours, fills the same schema, and the page draws a row from it without knowing which collector made it**: nothing in the page looks at a collector id. Only `label` matters; every other field is optional, and the page draws what is there.
+**Every collector, built-in or yours, fills the same schema**: nothing downstream looks at a collector id. Only `label` matters;
+every other field is optional. Some fields are accepted and cleaned but not shown by the app: `summary`, `quietSec`,
+`progress.unit`, `progress.etaSeconds` and the `stats` of a section.
 
 ```js
 {
-  id,                       // stable while the job lasts: the row keeps its place and its pane stays selected (left out: a hash of machine, kind and label)
-  kind,                     // 'build' | 'test' | 'analysis' | any word: the icon of the row and the word on a running job's pane
+  id,                       // stable while the job lasts: the job stays the one that is open (left out: a hash of machine, kind and label)
+  kind,                     // 'build' | 'test' | 'analysis' | any word: decides the word for a running job ("Building", "Testing")
   label, project,           // the title; a second-line part (a project, a worktree, an input file)
-  projectId, worktree,      // which configured project (a project id) and worktree label the job belongs to; the page groups by these (see below)
+  projectId, worktree,      // which configured project (a project id) and worktree label the job belongs to; jobs are grouped by these (see below)
   summary,                  // one line about what the job is doing
-  detail,                   // another second-line part (older name for a second summary line)
-  state,                    // 'running' (default) | 'queued' | 'done' | 'failed' | 'degraded': the state word, the icon colour, the bar colour
-  elapsedSec,               // running: seconds since it started (the page keeps counting between polls)
+  detail,                   // a note on the opened job (for a failed job: why it failed)
+  state,                    // 'running' (default) | 'queued' | 'done' | 'failed' | 'degraded'
+  elapsedSec,               // running: seconds since it started (the app keeps counting between polls)
   finishedAgoSec,           // done / failed: seconds since it ended
   durationSec,              // done / failed: how long it took
-  quietSec,                 // seconds since it last wrote anything ("log quiet 5m")
+  quietSec,                 // seconds since it last wrote anything
   cpu,                      // percent of one core (400 = four cores)
   rssBytes, children,       // memory and the number of child processes
 
-  progress: {               // the bar and percent on the row and in the pane
-    done, total,            // the bar is done / total; without a positive total there is no bar, only the label
-    unit,                   // 'steps', 'units', 'files' ...: only for the reader, the bar is a ratio
-    label,                  // the line under the bar ("step 12 of ~28: build the docs")
-    estimate,               // true: the total is a guess (the bar is hatched and the percentage has a "≈"). Never invent a total: leave it out
+  progress: {               // the percent
+    done, total,            // done / total; without a positive total there is no percent, only the label
+    unit,                   // 'steps', 'units', 'files' ...
+    label,                  // said beside the state of a running job ("step 12 of ~28: build the docs")
+    estimate,               // true: the total is a guess (say so in the label). Never invent a total: leave it out
     etaSeconds,             // seconds left, when you can say
   },
 
-  stats: [                  // the facts in the job's pane, in this order
+  stats: [                  // the facts of the opened job, in this order
     { label: 'Memory', value: 123456, kind: 'bytes' },   // kind: text (default) | number | bytes | duration (seconds) | percent | time (epoch ms) | code
     { label: 'Files', value: 3, kind: 'number', unit: 'of 12' },
-    { label: 'Command', value: 'cargo test -p a', kind: 'code' },   // monospace, wrapped; long values show "Show more"
+    { label: 'Command', value: 'cargo test -p a', kind: 'code' },   // a 'code' value is the job's command
   ],
-  sections: [               // named groups in the job's pane
+  sections: [               // named groups of facts
     { title: 'Compiling now', items: [{ label: 'serde · lib', value: 41, kind: 'duration' }, 'a plain line'] },
     { title: 'Totals', stats: [{ label: 'x', value: 1 }] },    // a section may hold stats, items or both
   ],
-  log: ['the last lines', 'of a log'],                         // at most 12 lines, shown in monospace
-  history: [{ at: 1700000000000, text: 'started' }],           // timestamped events, at most 16 (at is epoch ms)
+  log: ['the last lines', 'of a log'],                         // at most 12 lines
+  history: [{ at: 1700000000000, text: 'started' }],           // the job's timeline, at most 16 events (at is epoch ms)
 
   policyText: ['cargo test', 'bash run-tests.sh'],             // optional: the command lines the machine's job policy is matched on (below)
   pids: [4242, 4250],                                          // optional: the process ids of the job, its root first (at most 64); see "Job journal" below
 }
 ```
 
-**Job policy.** A machine's `jobPolicy` (README, [Job policy](../README.md#job-policy)) matches its `allow` and `fallback` patterns on a job's `policyText`: the command line of the job's process first, then those of its parents, nearest first (at most 17 lines of 1600 characters). A collector that finds jobs among processes should fill it, as `processes` and `ghidra` do; `commandChain(tree, p)` in `src/procs.mjs` builds it from the shared snapshot. A job without `policyText` is matched on its `label` and `detail` text. The server uses the field and drops it: it is never in `/api/state`, which carries the verdict as `job.policy` (`{ state: 'warn' }` or `{ state: 'fallback', reason? }`; a collector must not set it, the server overwrites it). Where the policy applies: only to jobs, so `openchamber-heavy`, which produces only a `queue`, is never judged. The label-and-detail path (a job with no `policyText`, so no process) is what custom collectors use; the finished rows of `ghidra` take it too but are never judged, because only a running or degraded job is.
+**Job policy.** A machine's `jobPolicy` ([config](config.md#job-policy)) matches its `allow` and `fallback` patterns on a job's `policyText`: the command line of the job's process first, then those of its parents, nearest first (at most 17 lines of 1600 characters). A collector that finds jobs among processes should fill it, as `processes` and `ghidra` do; `commandChain(tree, p)` in `src/procs.mjs` builds it from the shared snapshot. A job without `policyText` is matched on its `label` and `detail` text. The engine uses the field and drops it: the app never sees it. The verdict is `job.policy` (`{ state: 'warn' }` or `{ state: 'fallback', reason? }`; a collector must not set it, the engine overwrites it). Where the policy applies: only to jobs, so `openchamber-heavy`, which produces only a `queue`, is never judged. The label-and-detail path (a job with no `policyText`, so no process) is what custom collectors use; the finished jobs of `ghidra` take it too but are never judged, because only a running or degraded job is.
 
-The page shows a row's state as the percent (or `running`) while it runs and as the state word or the time when it is waiting (`state: 'queued'`), `done`, `failed` or `degraded`. Selecting the row (a click, or the arrow keys) opens its pane, which shows what the row has itself (project, elapsed, CPU, memory, children), your `stats`, `sections`, `log` and `history`. Which job is selected survives polls and a reload: the page writes it into the address (`#sel=job:<machine id>/<job id>`, by `history.replaceState`, so no history entries) and reads it back when it loads. A job of a machine that is offline or paused is shown as "last seen …", grey, whatever its `state` was in the last report.
+The app shows a running job with its percent or elapsed time; an opened job shows its command, its facts (CPU, memory,
+children, your `stats` and `sections`), `log` and `history`. A job of a machine that does not answer or is paused reads as
+unknown, whatever its `state` was in the last report.
 
-**The server bounds everything**, so a buggy collector cannot break the page: at most 100 jobs, 30 stats, 8 sections of at most 30 stats and 20 items, 12 log lines of 240 characters, 16 history events; text is cut (200 characters; 1500 for `code`), control characters are dropped, an unknown `kind` or a number kind with a value that is not a number is shown as text, an unknown `state` is `running`, and a `progress` without a positive `total` has no bar.
+**The engine bounds everything**, so a buggy collector cannot break the app: at most 100 jobs, 30 stats, 8 sections of at most 30 stats and 20 items, 12 log lines of 240 characters, 16 history events; text is cut (200 characters; 1500 for `code`), control characters are dropped, an unknown `kind` or a number kind with a value that is not a number is shown as text, an unknown `state` is `running`, and a `progress` without a positive `total` has no percent.
 
-**Projects.** `projectId` and `worktree` are what the Projects section of the list groups by (one row, and one project pane, per `(projectId, worktree)` across all machines); `project` stays the text the row shows. A job without `projectId` is grouped by its `project` text, or goes to "Unassigned". The server drops a `projectId` that is not a valid id (lowercase letters, digits, `-`, `_`, at most 32 characters) and cuts `worktree` at 80 characters. Three things set them:
+**Projects.** `projectId` and `worktree` are what jobs are grouped by across all machines; `project` stays the text the job shows. A job without `projectId` is grouped by its `project` text, or by nothing. The engine drops a `projectId` that is not a valid id (lowercase letters, digits, `-`, `_`, at most 32 characters) and cuts `worktree` at 80 characters. Three things set them:
 
-- The built-in `processes` collector, when a project pattern that carries a `projectId` matches: `projectId` is the project's id and `worktree` is the pattern's label with the match filled in (`wt-x`; `main` when the folder has no worktree suffix). Projects in the config produce those patterns, see the README's [Projects](../README.md#projects).
+- The built-in `processes` collector, when a project pattern that carries a `projectId` matches: `projectId` is the project's id and `worktree` is the pattern's label with the match filled in (`wt-x`; `main` when the folder has no worktree suffix). Projects in the config produce those patterns, see [Projects](config.md#projects).
 - Annotations from `progress-log` (below).
 - A config entry's `project` (a project id): `{ "id": "ghidra", "project": "app", … }`. The poller gives every job of that entry that has no `projectId` of its own the entry's project, with no `worktree`. This works for your own collectors too: a collector does not need to know about projects. A `projectId` the collector sets itself is never overwritten.
 
 **Annotations** let one collector add facts to the jobs another one found. `{ project, projectId?, jobMatch?, ageSec?, progress?, stats?, sections?, log?, history? }` goes to every running job whose `project` is the same and whose "label detail" text matches `jobMatch` (a pattern); a source last written long before the job started (`ageSec` more than a minute over the job's `elapsedSec`) is ignored. **With a `projectId`, a job must have the same `projectId` and the same `project` label; without one, the label alone decides** (as before). So two projects whose main checkouts are both labelled `main` no longer share step counts. The built-in `progress-log` collector uses it to put "step N of M" from a build's log on the `processes` job of the same project.
 
-**Job journal.** A collector that reads a scheduler's job files returns them under the result key `journal`: `{ origin, entries, skipped }` (at most 230 entries). The server cleans them again, joins them with the process rows of the machines and serves them as `/api/state.journal`; the built-in `job-journal` collector does this, see [job-journal.md](job-journal.md) for the entry's fields and how an entry is linked to and folded into process rows (a collector that finds jobs among processes fills `pids`, the process ids of the job with the root first, and `ancestorPids`, the root's parents nearest first (at most 16), next to `policyText`, and `startedAt`, the monitor's clock in ms at which the row's process started: the shared snapshot's `now` minus its `elapsedSec`, worked out when you parse, which the worktree rule compares with the attempt; the server never serves any of them). The shared process snapshot (`shared._procs`) comes with its own clock, `shared._procsNow` (epoch ms): compare a row's `elapsedSec` with that, not with the time of your own section.
+**Job journal.** A collector that reads a scheduler's job files returns them under the result key `journal`: `{ origin, entries, skipped }` (at most 230 entries). The engine cleans them again, joins them with the process rows of the machines and keeps them as the state's `journal`; the built-in `job-journal` collector does this, see [job-journal.md](job-journal.md) for the entry's fields and how an entry is linked to and folded into process rows (a collector that finds jobs among processes fills `pids`, the process ids of the job with the root first, and `ancestorPids`, the root's parents nearest first (at most 16), next to `policyText`, and `startedAt`, the monitor's clock in ms at which the row's process started: the shared snapshot's `now` minus its `elapsedSec`, worked out when you parse, which the worktree rule compares with the attempt; none of them reaches the app). The shared process snapshot (`shared._procs`) comes with its own clock, `shared._procsNow` (epoch ms): compare a row's `elapsedSec` with that, not with the time of your own section.
 
 Example: [`examples/collectors/load-average.mjs`](../examples/collectors/load-average.mjs) returns a job with progress, stats, a section, a log and a history.
 
