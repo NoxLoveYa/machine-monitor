@@ -21,7 +21,8 @@ pub trait Host {
 
 /// The real thing.
 pub struct Native {
-    pub window: slint::Weak<crate::MainWindow>,
+    /// Hides the window into the tray.
+    pub put_away: fn(),
 }
 
 impl Host for Native {
@@ -36,11 +37,7 @@ impl Host for Native {
     }
 
     fn put_away(&self) {
-        // shortcut: minimises, because a hidden window needs the tray icon to come back; hide it once the platform
-        // crate is in.
-        if let Some(window) = self.window.upgrade() {
-            slint::ComponentHandle::window(&window).set_minimized(true);
-        }
+        (self.put_away)();
     }
 
     fn reduced_motion(&self) -> bool {

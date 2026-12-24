@@ -30,6 +30,7 @@ windows-sys = { version = "0.101", features = [
 [dev-dependencies]
 # Off-screen screenshots only.
 png = "0.17"
+tempfile = "3"
 
 [build-dependencies]
 slint-build = "1.19"
