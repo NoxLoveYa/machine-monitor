@@ -38,6 +38,18 @@ test('the scanner finds each kind of value, reports the line and never prints a 
   }
 });
 
+test('four numbers in the build part of a version are no address; an address in a lock file still is one', () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'mm-leak-'));
+  try {
+    const ip = ['10', '1', '2', '3'].join('.');
+    const version = ['0.4.0+sdk-1', '4', '341', '0'].join('.');
+    writeFileSync(path.join(dir, 'Cargo.lock'), `version = "${version}"\n "spirv ${version}",\nsource = "git+http://${ip}/x"\nhost ${ip}+1\nversion = "${version}" at ${ip}\n`);
+    const hits = scan(dir, { files: ['Cargo.lock'], deny: [] });
+    assert.deepEqual(hits.map((h) => h.line), [3, 4, 5]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 test('a deny-listed word in a file NAME is found too', () => {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'mm-leak-'));
   try {

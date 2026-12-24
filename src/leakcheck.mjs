@@ -22,6 +22,9 @@ export const PATTERNS = [
   ['Linux home folder', new RegExp(`/home/(?!(?:${ALLOWED_HOME_NAMES.join('|')})(?![\\w-]))[A-Za-z0-9._-]+`)],
 ];
 
+// `N.N.N+build`: the build part is cut before the IPv4 pattern looks.
+const SEMVER_BUILD = /(?<![\d.])(\d+\.\d+\.\d+)\+[0-9A-Za-z.-]+/g;
+
 const SKIP_EXT = new Set(['.jpg', '.jpeg', '.gif', '.ico', '.webp', '.woff', '.woff2']);
 const SKIP_DIRS = new Set(['.git', 'node_modules']);
 const MAX_BYTES = 1024 * 1024;
@@ -94,7 +97,9 @@ function scanText(label, text, deny, suffix = '') {
   const hits = [];
   // The name itself must be clean too (line 0).
   [label, ...text.split(/\r?\n/)].forEach((line, i) => {
-    for (const [what, re] of PATTERNS) if (re.test(line)) hits.push({ file: label, line: i, what: what + (i ? suffix : '') });
+    // `spirv 0.4.0+sdk-1.4.341.0`: four numbers in the build part of a version are no address.
+    const noBuild = line.replace(SEMVER_BUILD, '$1');
+    for (const [what, re] of PATTERNS) if (re.test(what === 'IPv4 address' ? noBuild : line)) hits.push({ file: label, line: i, what: what + (i ? suffix : '') });
     const lower = line.toLowerCase();
     deny.forEach((word, n) => {
       if (lower.includes(word)) hits.push({ file: label, line: i, what: `deny-list entry #${n + 1}${i ? suffix : ''}` });
