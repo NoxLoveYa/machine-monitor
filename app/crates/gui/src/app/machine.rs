@@ -72,10 +72,6 @@ fn gauges(machine: &Machine) -> Vec<(Gauge, Vec<Option<f64>>)> {
 
 fn facts(machine: &Machine, waiting: &[&Job]) -> Vec<Fact> {
     let mut facts = Vec::new();
-    for (i, job) in waiting.iter().enumerate() {
-        let label = if i == 0 { "Waits for it" } else { "" };
-        facts.push(fact(label, words::join(&[&job.title, &job.why])));
-    }
     let has = |label: &str| machine.facts.iter().any(|f| f.label.starts_with(label));
     if !has("Disk")
         && let Some(free) = machine.disk_free_gb
@@ -106,6 +102,11 @@ fn facts(machine: &Machine, waiting: &[&Job]) -> Vec<Fact> {
         };
         fact(&f.label, text)
     }));
+    // Last, because its screen shows them, too.
+    for (i, job) in waiting.iter().enumerate() {
+        let label = if i == 0 { "Waits for it" } else { "" };
+        facts.push(fact(label, words::join(&[&job.title, &job.why])));
+    }
     facts
 }
 

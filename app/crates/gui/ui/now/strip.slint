@@ -181,27 +181,47 @@ export component Strip inherits Rectangle {
         }
     }
 
-    // The names of the projects. One stays at the left while its cards scroll by, and never lies under the arrows.
+    // The names of the projects, every one always in sight: over its cards, and at the left or the right end while
+    // those are out of view. A click brings them.
     Rectangle {
         y: Tokens.low ? 8px : 14px;
-        width: arrows.x - 12px;
+        width: arrows.x - 16px;
         x: 0px;
         height: 24px;
         clip: true;
 
-        for part[i] in NowUi.parts: Label {
-            property <length> from: root.card-x(part.first, i);
-            property <length> to: root.card-x(part.first + part.count - 1, i) + Tokens.card-width;
-            property <length> wide: min(self.preferred-width, self.to - self.from);
-            x: max(self.from - root.place, min(Tokens.gutter, self.to - root.place - self.wide));
-            // Under the arrows it ends early, and is not there at all when only a scrap of it would be.
-            property <length> free: parent.width - self.x;
-            visible: self.free >= min(self.wide, 64px);
-            width: max(0px, min(self.wide, self.free));
-            height: 24px;
-            text: part.name;
-            font-weight: Tokens.weight-strong;
-            overflow: elide;
+        names := HorizontalLayout {
+            property <length> room: parent.width - self.x;
+            x: Tokens.gutter;
+            width: min(self.preferred-width, self.room);
+            spacing: 20px;
+
+            for part[i] in NowUi.parts: cell := Rectangle {
+                property <length> from: root.card-x(part.first, i) - root.place;
+                property <length> to: root.card-x(part.first + part.count - 1, i) + Tokens.card-width - root.place;
+                property <bool> in-view: self.from + Tokens.card-width <= root.width && self.to - Tokens.card-width >= 0px;
+                // Its place in this row is where it lies when all the ones before it are passed.
+                property <length> first: 0px;
+                property <length> last: names.room - names.width;
+                preferred-width: min(Tokens.card-width, name.preferred-width);
+                max-width: self.preferred-width;
+                min-width: min(44px, self.preferred-width);
+
+                name := Label {
+                    x: max(cell.first, min(cell.from - names.x - cell.x, cell.last));
+                    width: cell.width;
+                    height: 24px;
+                    text: part.name;
+                    color: cell.in-view || touch.has-hover ? Tokens.ink : Tokens.soft;
+                    font-weight: Tokens.weight-strong;
+                    overflow: elide;
+                    animate color { duration: Tokens.dur-fast; easing: Curve.ease-out; }
+
+                    touch := TouchArea {
+                        clicked => { root.scroll-to(cell.from + root.place - Tokens.gutter, Tokens.dur-slow); }
+                    }
+                }
+            }
         }
     }
 

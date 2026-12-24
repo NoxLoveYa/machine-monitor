@@ -1,4 +1,5 @@
-import { Label, ScrollArea, Soft, Tokens, Words } from "@nuk/nuk.slint";
+import { Label, Soft, Tokens, Words } from "@nuk/nuk.slint";
+import { Reading } from "../page.slint";
 import { Fact, Gauge, NowUi } from "state.slint";
 
 // A figure of the last five minutes: its name and its value now over the drawn line.
@@ -72,7 +73,7 @@ component FactLine inherits HorizontalLayout {
     spacing: 12px;
 
     Label {
-        width: 88px;
+        width: Tokens.narrow ? 96px : 112px;
         vertical-alignment: top;
         text: root.fact.label;
         wrap: word-wrap;
@@ -112,7 +113,8 @@ export component MachineDock inherits HorizontalLayout {
         wrap: word-wrap;
     }
 
-    ScrollArea {
+    facts := Reading {
+        name: "More about this machine";
         width: Tokens.narrow ? 270px : max(340px, min(480px, Tokens.window-width * 0.33));
 
         VerticalLayout {
@@ -121,7 +123,11 @@ export component MachineDock inherits HorizontalLayout {
             spacing: 7px;
             alignment: start;
 
-            for fact in NowUi.facts: FactLine { fact: fact; }
+            // A line shows whole or not at all: the bar at the right says that there is more.
+            for fact in NowUi.facts: FactLine {
+                fact: fact;
+                opacity: self.y >= -facts.content-y - 1px && self.y + self.height <= facts.visible-height - facts.content-y + 1px ? 1 : 0;
+            }
         }
     }
 }

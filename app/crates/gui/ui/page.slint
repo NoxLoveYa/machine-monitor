@@ -1,0 +1,111 @@
+import { FocusRing, GroupTitle, KeyScope, Label, ScrollArea, Tokens, Words } from "@nuk/nuk.slint";
+
+// What the pages of rows share: the settings, the figures, the licences.
+
+// Two columns beside each other, on a narrow window one under the other. The owner makes them and tells their heights.
+export component Columns inherits Rectangle {
+    in property <length> left-height;
+    in property <length> right-height;
+    // Between the columns when they lie under each other.
+    in property <length> between: 20px;
+    in property <float> share: 0.57;
+    out property <bool> two: !Tokens.narrow;
+    out property <length> left-width: root.two ? round((min(1120px, root.width) - 64px) * root.share / 1px) * 1px : root.width;
+    out property <length> right-x: root.two ? root.left-width + 64px : 0px;
+    out property <length> right-y: root.two ? 0px : root.left-height + root.between;
+    out property <length> right-width: root.two ? min(1120px, root.width) - root.right-x : root.left-width;
+
+    height: root.two ? max(root.left-height, root.right-height) : root.right-y + root.right-height;
+}
+
+export component Group inherits VerticalLayout {
+    in property <string> title;
+    in property <bool> first;
+
+    padding-top: root.first ? 0px : 20px;
+
+    GroupTitle { text: root.title; }
+
+    Rectangle { height: 4px; }
+
+    @children
+}
+
+// A setting: its name and a line of help at the left, its control at the right.
+export component Setting inherits Rectangle {
+    in property <string> title;
+    in property <string> help;
+
+    height: 60px;
+
+    HorizontalLayout {
+        spacing: 24px;
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 1px;
+
+            Words {
+                min-width: 0px;
+                text: root.title;
+                font-weight: Tokens.weight-strong;
+                overflow: elide;
+            }
+
+            Label {
+                min-width: 0px;
+                text: root.help;
+                overflow: elide;
+            }
+        }
+
+        HorizontalLayout {
+            horizontal-stretch: 0;
+            spacing: 12px;
+
+            @children
+        }
+    }
+}
+
+// Something to read that has no control in it: Tab leads to it, and the keys scroll it.
+export component Reading inherits ScrollArea {
+    // The height of a line: the keys go by whole ones.
+    in property <length> line: 21px;
+    in property <string> name;
+    property <length> page: max(1, floor(root.visible-height / root.line) - 2) * root.line;
+
+    function scroll(by: length) {
+        root.content-y = max(min(0px, root.visible-height - root.content-height), min(0px, root.content-y - by));
+    }
+    public function take-focus() { scope.focus(); }
+
+    vertical-stretch: 1;
+
+    scope := KeyScope {
+        // In the content, which moves: it stays on the part in view.
+        y: -root.content-y;
+        width: root.width;
+        height: root.visible-height;
+        focus-on-click: false;
+        accessible-role: AccessibleRole.region;
+        accessible-label: root.name;
+        key-pressed(event) => {
+            if (event.text == Key.DownArrow) { root.scroll(3 * root.line); return accept; }
+            if (event.text == Key.UpArrow) { root.scroll(-3 * root.line); return accept; }
+            if (event.text == Key.PageDown || event.text == " ") { root.scroll(root.page); return accept; }
+            if (event.text == Key.PageUp) { root.scroll(-root.page); return accept; }
+            if (event.text == Key.Home) { root.scroll(-root.content-height); return accept; }
+            if (event.text == Key.End) { root.scroll(root.content-height); return accept; }
+            return reject;
+        }
+
+        FocusRing {
+            shown: scope.ring;
+            offset: -6px;
+        }
+    }
+
+    @children
+}
