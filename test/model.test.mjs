@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { normalizeState, fleetOf, gpusOf, gpuSummary, groupJobs, groupSentence } from '../src/model/model.js';
-import { agoShort, degrees, watts } from '../src/model/format.js';
+import { agoShort, degrees, watts, duration } from '../src/model/format.js';
 
 const T = 1_700_000_000_000;
 
@@ -204,4 +204,16 @@ test('normalizeState: machines without a text id and jobs that are not objects a
   assert.equal(s.machines[0].queues.length, 1);
   assert.equal(groupJobs(s).length, 1);
   assert.equal(fleetOf(s, T).length, 1);
+});
+
+test('a machine that says "online" but has not reported for two intervals and the poll limit reads as offline', () => {
+  const at = (age, extra = {}) => snap([machine('a', 'A', [], { updatedAt: T - age, intervalMs: 3000, timeoutMs: 1000, ...extra })]).machines[0]; // limit: 2 x 3 s + 1 s
+  assert.equal(at(7000).status, 'online');
+  assert.deepEqual([at(9000).status, at(9000).error], ['offline', 'no update for 9s']);
+  assert.equal(at(9000, { error: 'ssh: timed out' }).error, 'ssh: timed out', 'its own reason stays');
+  assert.equal(at(9000, { paused: true }).status, 'online', 'a paused machine is not polled');
+});
+
+test('duration: hours and days', () => {
+  assert.deepEqual([duration(3 * 3600 + 5 * 60), duration(25 * 3600)], ['3h 05m', '1d 1h']);
 });

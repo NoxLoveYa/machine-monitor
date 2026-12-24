@@ -216,3 +216,11 @@ test('a live entry between two attempts is on no machine: it waits', () => {
   const state = stateOf([between]);
   assert.deepEqual(sels(buildList(state, NOW).jobs.waiting), ['run:main/job-journal/b1']);
 });
+
+test('an attempt that hit its limit or was stopped says so; an entry with an unknown outcome is named by its state', () => {
+  const attempt = (outcome, over = {}) => ({ n: 1, machine: 'builder', started: NOW - 9 * MIN, ended: NOW - 7 * MIN, outcome, link: [], ...over });
+  const step = (a) => timelineOf(entry('t', { state: 'failed', outcome: a.outcome, attempts: [a] }), (id) => id, NOW).find((s) => s.text.startsWith('Attempt'));
+  assert.deepEqual([step(attempt('limit')).text, step(attempt('limit')).tone], ['Attempt 1 on builder · 2m 00s · time limit reached', 'red']);
+  assert.equal(step(attempt('stopped', { reason: 'stopped by the user' })).text, 'Attempt 1 on builder · stopped after 2m 00s · stopped by the user');
+  assert.deepEqual(['done', 'stopped', 'failed'].map((state) => outcomeWords(entry('u', { state, outcome: 'other' }))), ['Done', 'Stopped', 'Failed']);
+});

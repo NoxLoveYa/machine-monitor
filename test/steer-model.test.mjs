@@ -395,3 +395,10 @@ test('L11: the limit and the words of the steering figures come from the config,
   }
   assert.equal(estimateWords(estimate), 'laptop wait ~20 min');
 });
+
+test('lost time: a stopped gate counts as one stop, and its jobs are not counted again', () => {
+  const gate = entry({ id: 'sg', kind: 'group', class: 'gate', outcome: 'stopped', state: 'stopped', times: { requested: NOW - 30 * MIN, started: NOW - 30 * MIN, ended: NOW - 20 * MIN }, attempts: [] });
+  const kid = entry({ id: 'sk', parent: 'sg', outcome: 'stopped', state: 'stopped', attempts: [{ n: 1, machine: 'laptop', started: NOW - 28 * MIN, ended: NOW - 20 * MIN, outcome: 'stopped', link: [] }] });
+  const l = lostTime([gate, kid]);
+  assert.deepEqual([l.stops.n, l.stops.ms, l.totalMs], [1, 10 * MIN, 10 * MIN]);
+});

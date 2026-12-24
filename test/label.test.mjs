@@ -132,3 +132,7 @@ test('17: no title (job, alert) starts with a launcher, over every label and com
   assert.ok(titles.length > 30 && deriveAlerts(state, NOW).length > 0);
   for (const title of titles) assert.doesNotMatch(title, LAUNCHED, title);
 });
+
+test('a shell flag before the script is skipped', () => {
+  assert.equal(jobTitle({ label: 'bash -l scripts/x.sh', command: 'bash -l scripts/x.sh' }), 'x.sh');
+});
