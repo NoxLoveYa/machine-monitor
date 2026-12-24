@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { normalizeState } from '../public/model.js';
-import { bellOf, deriveAll, deriveAlerts, FAILURE_EXPIRES_MS, groupAlerts, HOLD_MAX_MS, idOf, needsYou, NOTE_EXPIRES_MS, trackAlerts, unreadOf } from '../public/notify-model.js';
-import { buildList } from '../public/list-model.js';
-import { createNotifyStore } from '../public/notify-store.js';
-import { dayOf } from '../public/steer-model.js';
+import { normalizeState } from '../src/model/model.js';
+import { bellOf, deriveAll, deriveAlerts, FAILURE_EXPIRES_MS, groupAlerts, HOLD_MAX_MS, idOf, needsYou, NOTE_EXPIRES_MS, trackAlerts, unreadOf } from '../src/model/notify-model.js';
+import { buildList } from '../src/model/list-model.js';
+import { createNotifyStore } from '../src/model/notify-store.js';
+import { dayOf } from '../src/model/steer-model.js';
 
 // Alerts (public/notify-model.js, docs/ux-redesign/alerts.md): derived from the state, one per group key, with episodes and a read state
 // kept apart in the store. Invented names; the numbers in the test names are the acceptance checks of docs/ux-redesign/components-and-checks.md.

@@ -6,7 +6,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createAlertBook, targetOf } from '../src/engine/alerts.mjs';
-import { normalizeState } from '../public/model.js';
+import { normalizeState } from '../src/model/model.js';
 
 const dir = mkdtempSync(path.join(tmpdir(), 'mm-alerts-'));
 after(() => rmSync(dir, { recursive: true, force: true }));

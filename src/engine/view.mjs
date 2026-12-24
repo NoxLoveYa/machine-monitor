@@ -1,10 +1,10 @@
 // The `view` message: everything the app draws, from one state of the monitor (docs/app-protocol.md).
 
-import { awayState, bytes, coarse, degrees, OS_NAME, queueLine, watts } from '../../public/format.js';
-import { buildList, groupText, machineWaitingRows } from '../../public/list-model.js';
-import { FAILED_FRESH_SEC, finishedAge, gpusOf, groupJobs, isLive, runFailures, sinceSec, visibleJobs } from '../../public/model.js';
-import { bellOf } from '../../public/notify-model.js';
-import { fleetLede } from '../../public/overview-model.js';
+import { awayState, bytes, coarse, degrees, OS_NAME, queueLine, watts } from '../model/format.js';
+import { buildList, groupText, machineWaitingRows } from '../model/list-model.js';
+import { FAILED_FRESH_SEC, finishedAge, gpusOf, groupJobs, isLive, runFailures, sinceSec, visibleJobs } from '../model/model.js';
+import { bellOf } from '../model/notify-model.js';
+import { fleetLede } from '../model/overview-model.js';
 import { figuresOf } from './figures.mjs';
 import { describeJob, listedItems } from './jobs.mjs';
 import { targetOf } from './alerts.mjs';

@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { agoShort } from '../public/format.js';
-import { finishedAge, fleetOf, groupJobs, isStale, jobSince, jobState, lastSeen, mood, normalizeState, progressOf } from '../public/model.js';
-import { buildList, fleetText, groupFailures, groupJobRows, groupSel, machineJobRows, overviewJobRows, resolveSelection, stepRow, VIEW_SECTION } from '../public/list-model.js';
-import { deriveAlerts } from '../public/notify-model.js';
-import { hashWith, readHash, selFromHash } from '../public/url.js';
+import { agoShort } from '../src/model/format.js';
+import { finishedAge, fleetOf, groupJobs, isStale, jobSince, jobState, lastSeen, mood, normalizeState, progressOf } from '../src/model/model.js';
+import { buildList, fleetText, groupFailures, groupJobRows, groupSel, machineJobRows, overviewJobRows, resolveSelection, stepRow, VIEW_SECTION } from '../src/model/list-model.js';
+import { deriveAlerts } from '../src/model/notify-model.js';
+import { hashWith, readHash, selFromHash } from '../src/model/url.js';
 
 const T = 1_700_000_000_000;
 const machine = (id, name, jobs, extra = {}) => ({ id, name, os: 'linux', transport: 'ssh', status: 'online', updatedAt: T - 1000, health: { cpu: { pct: 10, cores: 4 } }, jobs, ...extra });

@@ -2,12 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
-import { clockShort } from '../public/format.js';
-import { badgesOf, dispatchLine, facetsOf, filterEntries, fixedSinceOf, groupEntries, isGone, longWait, machineLine, machineOf, NO_FILTER, NO_JOBS, nowhereWords, outcomeWords, placementWords, sortEntries, splitSentence, splitStats, stateFilterOf, timelineOf, waitWords, windowOf } from '../public/journal-model.js';
-import { buildList, resolveSelection, runRow } from '../public/list-model.js';
-import { groupJobs, normalizeState, runFailures, runsOf, visibleJobs } from '../public/model.js';
-import { deriveAlerts } from '../public/notify-model.js';
-import { hashWith, readJobsFilter, readSavedView, savedViewText } from '../public/url.js';
+import { clockShort } from '../src/model/format.js';
+import { badgesOf, dispatchLine, facetsOf, filterEntries, fixedSinceOf, groupEntries, isGone, longWait, machineLine, machineOf, NO_FILTER, NO_JOBS, nowhereWords, outcomeWords, placementWords, sortEntries, splitSentence, splitStats, stateFilterOf, timelineOf, waitWords, windowOf } from '../src/model/journal-model.js';
+import { buildList, resolveSelection, runRow } from '../src/model/list-model.js';
+import { groupJobs, normalizeState, runFailures, runsOf, visibleJobs } from '../src/model/model.js';
+import { deriveAlerts } from '../src/model/notify-model.js';
+import { hashWith, readJobsFilter, readSavedView, savedViewText } from '../src/model/url.js';
 
 // The journal as the page reads it (public/journal-model.js, and its place in model.js and list-model.js), on the shared 100-entry
 // fixture (test/fixtures/journal-100: invented names) and on small invented states.

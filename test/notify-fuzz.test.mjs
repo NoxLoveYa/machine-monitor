@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createNotifyStore, LOG_MAX, READ_MAX, STORE_KEY, STORE_MAX_BYTES } from '../public/notify-store.js';
+import { createNotifyStore, LOG_MAX, READ_MAX, STORE_KEY, STORE_MAX_BYTES } from '../src/model/notify-store.js';
 
 // Fuzz of the cross-tab write loop (docs/ux-redesign/alerts.md, "Where the read state lives"): 2-3 tabs share one value, every tab reads its
 // own stale view of it (another tab's write reaches it only with its event), one clock for all, and a background tab gets its event only when

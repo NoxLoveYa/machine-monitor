@@ -1,11 +1,10 @@
-import test, { afterEach } from 'node:test';
+import test from 'node:test';
 import assert from 'node:assert/strict';
 import { cleanEntry } from '../src/journal.mjs';
-import { badgesOf, filterEntries, isExpectedFail, isFailure, needWords, NO_FILTER, outcomeTone, outcomeWords, peakOverNeed, roomWords, shortOutcome, splitStats, timelineOf } from '../public/journal-model.js';
-import { buildList } from '../public/list-model.js';
-import { fleetOf, groupJobs, normalizeState, runFailures } from '../public/model.js';
-import { deriveAlerts } from '../public/notify-model.js';
-import { installDom } from './support/fake-dom.mjs';
+import { badgesOf, filterEntries, isExpectedFail, isFailure, needWords, NO_FILTER, outcomeTone, outcomeWords, peakOverNeed, roomWords, shortOutcome, splitStats, timelineOf } from '../src/model/journal-model.js';
+import { buildList } from '../src/model/list-model.js';
+import { fleetOf, groupJobs, normalizeState, runFailures } from '../src/model/model.js';
+import { deriveAlerts } from '../src/model/notify-model.js';
 
 // Fail-first runs (`expect: "fail"`) and the figures of need, room and peak: the entry cleaner, the lists and counts, the job's pane.
 // Small invented entries; the shared journal-100 fixture is not touched.
@@ -14,9 +13,6 @@ const MIN = 60_000;
 const NOW = 1_800_000_000_000;
 // What the red counters used to count, now from the alerts: the failed runs behind the open failure alerts (an alert holds one per run).
 const failures = (state) => deriveAlerts(state, NOW).filter((a) => ['job-failed', 'gate-failed', 'job-hung'].includes(a.kind)).reduce((n, a) => n + a.count, 0);
-let dom;
-afterEach(() => dom?.restore());
-
 const MACHINES = ['main', 'builder'].map((id) => ({ id, name: id[0].toUpperCase() + id.slice(1), os: 'linux', status: 'online', updatedAt: NOW - 1000, intervalMs: 3000, jobs: [], health: {} }));
 
 // An entry as /api/state serves it, finished 7 minutes ago on builder.
@@ -192,40 +188,4 @@ test('need, room and peak: the words, only for the figures the entry has', () =>
   assert.match(zero.text, /· peak 500 MB$/);
   assert.equal(zero.tone, '');
   assert.equal(peakOverNeed(passed('a', { placement: { need: { memGb: 0 } } }), att({ peakMemMb: 500 })), false);
-});
-
-async function paneOf(e) {
-  dom = installDom();
-  const { mountRun } = await import('../public/view-run.js');
-  const view = mountRun({ select() {} });
-  view.update({ entry: e, link: undefined }, { now: NOW, state: stateOf([e]) });
-  const text = (cls) => view.el.querySelector(cls).textContent;
-  const rows = Object.fromEntries(view.el.querySelectorAll('dl.why dt').map((dt, i) => [dt.textContent, view.el.querySelectorAll('dl.why dd')[i]]));
-  return { view, text, rows };
-}
-
-test('the job pane: Capacity row and attempt lines show need, room, threads and peak; an entry without them shows none', async () => {
-  const full = passed('full', { placement: { kind: 'fastest', machine: 'builder', need: { memGb: 2, threads: 16 }, room: { memGb: 14 } }, attempts: [{ n: 1, machine: 'builder', started: NOW - 9 * MIN, ended: NOW - 7 * MIN, outcome: 'ok', exit: 0, link: [], threads: 16, peakMemMb: 3277 }] });
-  const { view, rows } = await paneOf(full);
-  assert.equal(rows.Capacity.textContent, 'needs 2 GB · 16 threads · room 14 GB');
-  assert.equal(rows.Capacity.hidden, false);
-  const steps = view.el.querySelectorAll('.steps .ev').map((s) => s.textContent);
-  assert.ok(steps.some((s) => s.includes('16 threads · peak 3.2 GB (above its 2 GB need)')), steps.join('\n'));
-  dom.restore();
-
-  const bare = await paneOf(passed('bare'));
-  assert.equal(bare.rows.Capacity.hidden, true, 'a missing field shows nothing');
-  assert.equal(bare.rows.Capacity.textContent, '');
-  assert.doesNotMatch(bare.view.el.textContent, /peak|needs|room/);
-});
-
-test('the job pane: a fail-first run that passed says so in an amber banner, one that failed as expected has a grey pill', async () => {
-  const warn = await paneOf(SURPRISE);
-  assert.equal(warn.text('.pill'), 'Fail-first run passed');
-  assert.equal(warn.view.el.querySelector('.pill').dataset.tone, 'orange');
-  assert.match(warn.view.el.textContent, /did not\./);
-  dom.restore();
-  const quiet = await paneOf(EXPECTED);
-  assert.equal(quiet.text('.pill'), 'Failed as expected · exit 101');
-  assert.equal(quiet.view.el.querySelector('.pill').dataset.tone, 'gray');
 });

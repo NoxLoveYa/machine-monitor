@@ -3,11 +3,11 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { normalizeState } from '../public/model.js';
-import { buildList } from '../public/list-model.js';
-import { fleetLede, lanesOf, todayOf, waitingForOf } from '../public/overview-model.js';
-import { deriveAlerts } from '../public/notify-model.js';
-import { slotCap } from '../public/steer-model.js';
+import { normalizeState } from '../src/model/model.js';
+import { buildList } from '../src/model/list-model.js';
+import { fleetLede, lanesOf, todayOf, waitingForOf } from '../src/model/overview-model.js';
+import { deriveAlerts } from '../src/model/notify-model.js';
+import { slotCap } from '../src/model/steer-model.js';
 
 const NOW = 1_800_000_000_000;
 const MIN = 60_000;

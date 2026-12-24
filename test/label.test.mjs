@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
-import { jobChips, jobTitle, startsWithLauncher, tokenize } from '../public/label.js';
-import { buildList } from '../public/list-model.js';
-import { deriveAlerts } from '../public/notify-model.js';
-import { buildIndex } from '../public/palette.js';
-import { normalizeState } from '../public/model.js';
+import { jobChips, jobTitle, startsWithLauncher, tokenize } from '../src/model/label.js';
+import { buildList } from '../src/model/list-model.js';
+import { deriveAlerts } from '../src/model/notify-model.js';
+import { buildIndex } from '../src/model/palette.js';
+import { normalizeState } from '../src/model/model.js';
 
 // Readable job titles (docs/ux-redesign/layout.md, "Job titles"): the launcher goes, the script or test name stays.
 

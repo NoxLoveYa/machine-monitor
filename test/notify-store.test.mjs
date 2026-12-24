@@ -1,6 +1,6 @@
 import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
-import { LOG_MAX, LOG_MAX_AGE_MS, mergeLog, mergeRead, pruneLog, STORE_KEY, STORE_MAX_BYTES, createNotifyStore } from '../public/notify-store.js';
+import { LOG_MAX, LOG_MAX_AGE_MS, mergeLog, mergeRead, pruneLog, STORE_KEY, STORE_MAX_BYTES, createNotifyStore } from '../src/model/notify-store.js';
 
 // The alert state of this browser (public/notify-store.js): read marks, the History log, the open episodes, in one localStorage value.
 

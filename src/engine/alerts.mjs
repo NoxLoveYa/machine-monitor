@@ -3,8 +3,8 @@
 
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { createAlertSession } from '../../public/notify-session.js';
-import { createNotifyStore } from '../../public/notify-store.js';
+import { createAlertSession } from '../model/notify-session.js';
+import { createNotifyStore } from '../model/notify-store.js';
 import { renameWithRetry } from '../configfile.mjs';
 
 const SAVE_EVERY_MS = 5000; // some open episodes move at every look: they need not be on disk that often

@@ -1,19 +1,15 @@
-import test, { afterEach } from 'node:test';
+import test from 'node:test';
 import assert from 'node:assert/strict';
-import { badgesOf, commandKey, fixedSinceOf, fixedWords, splitStats, statsOf } from '../public/journal-model.js';
-import { buildList, resolveSelection } from '../public/list-model.js';
-import { fleetOf, groupJobs, mood, normalizeState, runFailures, runsOf } from '../public/model.js';
-import { deriveAlerts } from '../public/notify-model.js';
-import { installDom } from './support/fake-dom.mjs';
+import { badgesOf, commandKey, fixedSinceOf, fixedWords, splitStats, statsOf } from '../src/model/journal-model.js';
+import { buildList, resolveSelection } from '../src/model/list-model.js';
+import { fleetOf, groupJobs, mood, normalizeState, runFailures, runsOf } from '../src/model/model.js';
+import { deriveAlerts } from '../src/model/notify-model.js';
 
 // "Fixed since": a failure that a later run of the same command in the same worktree (and project) passed has no alert and is no
 // part of the red counts, and stays in Recently finished with a neutral badge. Small invented entries; the journal-100 fixture is not touched.
 
 const MIN = 60_000;
 const NOW = 1_800_000_000_000;
-let dom;
-afterEach(() => dom?.restore());
-
 const MACHINES = ['main', 'builder'].map((id) => ({ id, name: id[0].toUpperCase() + id.slice(1), os: 'linux', status: 'online', updatedAt: NOW - 1000, intervalMs: 3000, jobs: [], health: {} }));
 
 // A finished entry as /api/state serves it. `ago`: minutes since it ended. Failed by default; `passed` ends ok.
@@ -213,25 +209,4 @@ test('the totals agree everywhere: one fixed and one open failure', () => {
   // splitStats alone keeps the plain counting rules (the shared fixture's table); the page passes the fixed map
   assert.equal(splitStats(state.journal.entries).machines.builder.failures, 2);
   assert.equal(splitStats(state.journal.entries, 100, fixedSinceOf(state.journal.entries)).machines.builder.failures, 1);
-});
-
-test('the job pane: a fixed failure has a grey pill, a note and a link to the run that passed', async () => {
-  const bad = entry('bad', 30);
-  const good = passed('good', 5);
-  const state = stateOf([bad, good]);
-  dom = installDom();
-  const { mountRun } = await import('../public/view-run.js');
-  const picked = [];
-  const view = mountRun({ select: (row) => picked.push(row.sel) });
-  view.update({ entry: bad, link: undefined, fixedBy: good }, { now: NOW, state });
-  assert.equal(view.el.querySelector('.pill').textContent, 'Failed · exit 101');
-  assert.equal(view.el.querySelector('.pill').dataset.tone, 'gray');
-  assert.match(view.el.querySelector('.banner').textContent, /^fixed since .+ · a later run of the same command/);
-  const dd = view.el.querySelectorAll('dl.why dd')[view.el.querySelectorAll('dl.why dt').findIndex((dt) => dt.textContent === 'Fixed by')];
-  assert.equal(dd.hidden, false);
-  dd.firstChild.click?.();
-  assert.deepEqual(picked, [sel('good')]);
-  view.update({ entry: good, link: undefined, fixedBy: null }, { now: NOW, state });
-  assert.equal(dd.hidden, true);
-  assert.equal(view.el.querySelector('.pill').dataset.tone, 'green');
 });

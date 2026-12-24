@@ -177,21 +177,21 @@ test('an option the command does not take is a usage error (exit 2) and nothing 
   const before = text(file);
   const ok = ['--no-probe', '--os', 'macos', '--ssh', 'alice@mac'];
   const cases = [
-    ['add', 'mac', ...ok, '--port', '2222'], // the web port, not the ssh port
+    ['add', 'mac', ...ok, '--history'],
     ['add', 'mac', ...ok, '--json'],
     ['add', 'mac', ...ok, '--in-place'],
     ['remove', 'desk', '--ssh', 'alice@mac'],
     ['remove', 'desk', '--name', 'x'],
     ['list', '--dry-run'],
-    ['list', '--port', '1'],
+    ['list', '--history'],
     ['expand', '--json'],
     ['migrate', '--ssh', 'alice@mac'],
     ['migrate', '--json'],
-    ['init', '--port', '1'],
-    ['check', '--lan'],
-    ['serve', '--dry-run'],
-    ['serve', '--json'],
-    ['leakcheck', '--port', '1'],
+    ['init', '--dry-run'],
+    ['check', '--demo'],
+    ['engine', '--dry-run'],
+    ['engine', '--json'],
+    ['leakcheck', '--json'],
   ];
   for (const argv of cases) {
     const r = await run([...argv, '--config', file]);
@@ -201,6 +201,19 @@ test('an option the command does not take is a usage error (exit 2) and nothing 
   assert.equal(text(file), before);
   assert.equal(existsSync(`${file}.bak`), false);
   noTemp();
+});
+
+test('no command says what there is; the web page\'s command and options are gone', async () => {
+  for (const argv of [[], ['--help']]) {
+    const r = await run(argv);
+    assert.equal(r.code, 0, argv.join(' '));
+    assert.match(r.out, /Usage: machine-monitor <init\|check/);
+    assert.doesNotMatch(r.out, /serve|--port|--lan|--no-browser/);
+  }
+  const serve = await run(['serve']);
+  assert.equal(serve.code, 2);
+  assert.match(serve.err, /unknown command "serve"/);
+  for (const option of ['--port=1', '--lan', '--no-browser']) assert.equal((await run([option])).code, 2, option);
 });
 
 test('the options a command takes still work, with the global --config and --profile', async () => {

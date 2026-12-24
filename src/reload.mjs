@@ -1,6 +1,6 @@
 // Hot reload: watches the config file and applies a valid change to the running poller. An invalid file (or a deleted one) keeps the
 // running config and shows up as `config.error` in /api/state; the next valid save clears it. No collector code is loaded here: the
-// registry from the start is used, so a changed collectorPaths or port only produces a warning.
+// registry from the start is used, so a changed collectorPaths only produces a warning.
 
 import { watchFile, unwatchFile, statSync } from 'node:fs';
 import { ConfigError, validateConfig } from './config.mjs';
@@ -42,7 +42,7 @@ export function watchConfig(file, changed, { interval = 2000, debounceMs = 300, 
 
 // config: the config the poller started with (validateConfig's result). `poller.apply(machines)` receives every valid change.
 export function createReloader({ file, registry, poller, config, log = () => {}, now = Date.now }) {
-  const started = { port: config.port, collectorPaths: JSON.stringify(config.collectorPaths) };
+  const started = { collectorPaths: JSON.stringify(config.collectorPaths) };
   const state = { version: config.version, generation: 1, loadedAt: now(), error: null, warnings: config.warnings, projects: config.projects, steering: config.steering };
   let unwatch = null;
   let running = Promise.resolve();
@@ -71,7 +71,6 @@ export function createReloader({ file, registry, poller, config, log = () => {},
       return false;
     }
     const warnings = [...next.warnings];
-    if (next.port !== started.port) warnings.push('port changed in the file: needs a restart');
     if (JSON.stringify(next.collectorPaths) !== started.collectorPaths) warnings.push('collectorPaths changed in the file: needs a restart (no collector code is loaded while running)');
     Object.assign(state, { version: next.version, generation: state.generation + 1, loadedAt: now(), error: null, warnings, projects: next.projects, steering: next.steering });
     log(`config reloaded (generation ${state.generation})`);

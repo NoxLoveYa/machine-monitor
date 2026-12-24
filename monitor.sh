@@ -1,3 +1,3 @@
 #!/bin/sh
-# Starts machine-monitor. Same arguments as `node bin/machine-monitor.mjs`:  ./monitor.sh [serve|init|check] [--config f] [--port n] [--lan] [--no-browser] [--demo]
+# The command line. Same arguments as `node bin/machine-monitor.mjs`:  ./monitor.sh [init|check|add|list|...] [--config f]
 exec node "$(dirname "$0")/bin/machine-monitor.mjs" "$@"

@@ -1,15 +1,13 @@
 {
   "name": "machine-monitor",
   "version": "0.1.0",
-  "description": "A read-only live monitor for the machines you build and test on: builds, tests, analyses, queues and machine health in one local web page.",
+  "description": "A read-only live monitor for the machines you build and test on: builds, tests, analyses, queues and machine health in a Windows tray app.",
   "license": "MIT",
   "type": "module",
   "private": true,
   "bin": { "machine-monitor": "bin/machine-monitor.mjs" },
   "engines": { "node": ">=22" },
   "scripts": {
-    "start": "node bin/machine-monitor.mjs serve",
-    "demo": "node bin/machine-monitor.mjs serve --demo",
     "test": "node --test"
   }
 }

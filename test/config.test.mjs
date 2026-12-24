@@ -44,7 +44,6 @@ test('~ expands to the home folder only at the start', () => {
 
 test('a valid config is normalised: defaults, limits, expanded key path, disabled collectors dropped', () => {
   const c = validateConfig({ machines: [machine({ collectors: ['health', { id: 'top', options: { count: 2 } }, { id: 'processes', enabled: false }] }), { id: 'here', transport: 'local', os: 'windows' }] }, registry);
-  assert.equal(c.port, 8787);
   const [m, local] = c.machines;
   assert.equal(m.intervalMs, 15000, 'an ssh poll is a new login: every 15 s by default');
   assert.equal(m.timeoutMs, 8000);
@@ -113,8 +112,14 @@ test('collector problems: unknown id, wrong os, bad options', () => {
   assert.match(errorsOf({ machines: [machine({ collectors: [{ id: 'processes', options: { rules: [{ name: '(' }] } }] })] }), /invalid pattern/);
   assert.match(errorsOf({ machines: [machine({ collectors: [{ id: 'top', options: [] }] })] }), /options: must be an object/);
   assert.match(errorsOf({ machines: [] }), /machines: a non-empty list/);
-  assert.match(errorsOf({ port: 99999, machines: [machine()] }), /port/);
   assert.match(errorsOf([]), /JSON object/);
+});
+
+test('a "port" left from the web page is ignored: no error, no warning', () => {
+  for (const [version, port] of [[1, 8787], [2, 8787], [2, 'x']]) {
+    const c = validateConfig({ version, port, machines: [{ id: 'here', transport: 'local', os: 'linux' }] }, registry);
+    assert.deepEqual([c.warnings, c.port, c.machines.length], [[], undefined, 1], `version ${version}, port ${port}`);
+  }
 });
 
 test('init writes the starter config once and never overwrites it', () => {
@@ -158,7 +163,7 @@ test('the shipped version 1 example config is valid and its project pattern comp
 
 test('a version 1 file normalises as before: same machine and entry fields, version 1, no projects, no warnings', () => {
   const c = validateConfig(example('config.v1.example.json'), registry);
-  assert.deepEqual([c.version, c.projects, c.warnings, c.port, c.collectorPaths], [1, [], [], 8787, []]);
+  assert.deepEqual([c.version, c.projects, c.warnings, c.collectorPaths], [1, [], [], []]);
   const [workstation, laptop] = c.machines;
   assert.deepEqual(Object.keys(workstation), ['id', 'name', 'transport', 'os', 'paused', 'intervalMs', 'timeoutMs', 'collectors']);
   assert.deepEqual(workstation.collectors.map((e) => Object.keys(e)), Array(5).fill(['id', 'options', 'intervalMs']));

@@ -1,30 +1,24 @@
-// Command line: serve (default), init, check, add, remove, list, expand, migrate, leakcheck.
+// Command line: engine, init, check, add, remove, list, expand, migrate, leakcheck.
 
 import { parseArgs } from 'node:util';
-import { spawn } from 'node:child_process';
-import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { defaultConfigPath, initConfig, readConfigFile, validateConfig, collectorPathsOf, ConfigError } from './config.mjs';
 import { loadCollectors } from './collectors.mjs';
 import { resolveConfigFile, UsageError } from './configfile.mjs';
 import { addMachine, removeMachine, listMachines, expandMachines, migrateConfig } from './machinecmds.mjs';
-import { createReloader, fileStamp } from './reload.mjs';
 import { Poller } from './poller.mjs';
 import { killAll } from './runner.mjs';
-import { createServer, newToken } from './server.mjs';
-import { demoHistory, demoState, SCENARIOS } from './demo.mjs';
+import { SCENARIOS } from './demo.mjs';
 import { runEngine } from './engine/run.mjs';
-import { systemExecutable } from './executables.mjs';
 import { scan, scanHistory, formatHits } from './leakcheck.mjs';
 
 const HELP = `machine-monitor: a read-only live monitor for your machines
 
-Usage: machine-monitor [serve|engine|init|check|add|remove|list|expand|migrate|leakcheck] [options]
+The monitor is the Windows app. This command line sets up and checks its config.
 
-  serve      start the web page (default); a changed config file is applied within about 2 s
-  engine     the data side of the desktop app: JSON lines on stdout, commands on stdin (docs/app-protocol.md); no web
-             page, no port; ends when stdin closes
+Usage: machine-monitor <init|check|add|remove|list|expand|migrate|leakcheck|engine> [options]
+
   init       write a starter config with only this machine (never overwrites)
   check      validate the config, load the collectors and poll every machine once
   add <id>   add a machine to the config file (a backup is kept as <file>.bak)
@@ -38,29 +32,17 @@ Usage: machine-monitor [serve|engine|init|check|add|remove|list|expand|migrate|l
                --in-place  replace the file after copying the original to <name>.v1.bak.json   --dry-run  show the result, write nothing
   leakcheck  scan the repository files for private values (IP and e-mail addresses, home folders, your deny-list);
              with --history also every file version and commit message in the git history. Exit code 1 on a hit.
+  engine     the data side of the app, which starts it itself: JSON lines on stdout, commands on stdin
+             (docs/app-protocol.md); a changed config file is applied within about 2 s; ends when stdin closes
 
 Options:
   --config <file>   config file (default: ${defaultConfigPath()})
   --profile <name>  config file <name>.json beside the default one (not with --config)
-  --port <n>        port (default: from the config, else 8787; 0 = any free port)
-  --lan             listen on all interfaces; every request then needs the token printed at start
-  --no-browser      do not open the page
-  --demo            serve or engine with three invented machines (no config needed)
+  --demo            engine with three invented machines (no config needed)
   --scenario <name> with --demo: busy (default), idle, or away (one machine switched off, one not answering)
   --history         with leakcheck: scan the whole git history too
   -h, --help        this text
 `;
-
-function openBrowser(url) {
-  const [file, args] = process.platform === 'win32' ? [systemExecutable('rundll32'), ['url.dll,FileProtocolHandler', url]] : process.platform === 'darwin' ? ['open', [url]] : ['xdg-open', [url]];
-  try {
-    const child = spawn(file, args, { stdio: 'ignore', detached: true, windowsHide: true });
-    child.on('error', () => {});
-    child.unref();
-  } catch {
-    /* no browser: the URL is printed anyway */
-  }
-}
 
 async function loadAll(file) {
   const raw = readConfigFile(file);
@@ -72,71 +54,6 @@ async function loadAll(file) {
 const printWarnings = (config) => {
   for (const w of config.warnings) console.log(`warning: ${w}`);
 };
-
-function lanUrls(port, token) {
-  const urls = [];
-  for (const list of Object.values(os.networkInterfaces())) {
-    for (const a of list || []) if (a.family === 'IPv4' && !a.internal) urls.push(`http://${a.address}:${port}/?token=${token}`);
-  }
-  return urls;
-}
-
-async function serve(values) {
-  const lan = values.lan === true;
-  const token = lan ? newToken() : null;
-  let getState;
-  let getHistory;
-  let stop = () => {};
-  let port = values.port !== undefined ? Number(values.port) : undefined;
-  const scenario = scenarioOf(values);
-  if (values.demo) {
-    const startedAt = Date.now();
-    getState = () => demoState(startedAt, undefined, scenario);
-    getHistory = () => demoHistory(startedAt, undefined, scenario);
-    port ??= 8787;
-  } else {
-    const file = resolveConfigFile(values);
-    const since = fileStamp(file); // before the read: a save after this point is applied by the first watch
-    const { config, registry } = await loadAll(file);
-    printWarnings(config);
-    port ??= config.port;
-    const poller = new Poller(config.machines, registry);
-    poller.start();
-    const reloader = createReloader({ file, registry, poller, config, log: console.log });
-    reloader.watch({ since });
-    getState = () => ({ ...reloader.view(), ...poller.state() });
-    getHistory = () => poller.history();
-    stop = () => {
-      reloader.stop();
-      poller.stop();
-    };
-  }
-  if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('--port must be a whole number from 0 to 65535');
-  const server = createServer({ getState, getHistory, token });
-  await new Promise((resolve, reject) => {
-    server.once('error', (err) => reject(err.code === 'EADDRINUSE' ? new Error(`port ${port} is in use (try --port 0)`) : err));
-    server.listen(port, lan ? '0.0.0.0' : '127.0.0.1', resolve);
-  });
-  const actual = server.address().port;
-  const local = `http://127.0.0.1:${actual}/${token ? `?token=${token}` : ''}`;
-  console.log(`machine-monitor ${values.demo ? '(demo) ' : ''}is running`);
-  console.log(`  open: ${local}`);
-  if (lan) {
-    for (const u of lanUrls(actual, token)) console.log(`  lan:  ${u}`);
-    console.log('  Anyone with the token can read this page. Plain HTTP: use it on a network you trust.');
-    console.log('  The token is in the lines above and in the command line of the browser opener (use --no-browser to avoid that).');
-  }
-  console.log('  stop: Ctrl+C');
-  if (!values['no-browser']) openBrowser(local);
-  const shutdown = () => {
-    stop();
-    server.close();
-    killAll(); // the polls run in their own process group: Ctrl+C does not reach them
-    process.exit(0);
-  };
-  process.on('SIGINT', shutdown);
-  process.on('SIGTERM', shutdown);
-}
 
 function scenarioOf(values) {
   if (values.scenario !== undefined && !values.demo) throw new UsageError('--scenario needs --demo');
@@ -193,9 +110,6 @@ function leakcheck(values) {
 const OPTIONS = {
   config: { type: 'string' },
   profile: { type: 'string' },
-  port: { type: 'string' },
-  lan: { type: 'boolean' },
-  'no-browser': { type: 'boolean' },
   demo: { type: 'boolean' },
   scenario: { type: 'string' },
   history: { type: 'boolean' },
@@ -220,7 +134,6 @@ const ID_COMMANDS = { add: addMachine, remove: removeMachine, expand: expandMach
 // ignored (`add x --port 2222` writing an entry without an ssh port) is worse than a refusal.
 const GLOBAL_OPTIONS = ['config', 'profile', 'help'];
 const COMMAND_OPTIONS = {
-  serve: ['port', 'lan', 'no-browser', 'demo', 'scenario'],
   engine: ['demo', 'scenario'],
   init: [],
   check: [],
@@ -250,17 +163,13 @@ export async function main(argv, deps = {}) {
     return 2;
   }
   const { values, positionals } = parsed;
-  const command = positionals[0] || 'serve';
-  if (values.help) {
+  const command = positionals[0];
+  if (values.help || command === undefined) {
     console.log(HELP);
     return 0;
   }
   try {
     checkOptions(command, values);
-    if (command === 'serve') {
-      await serve(values);
-      return null; // keeps running
-    }
     if (command === 'engine') {
       const scenario = scenarioOf(values);
       return await runEngine({ file: scenario ? null : resolveConfigFile(values), scenario, load: loadAll }); // ends the process itself

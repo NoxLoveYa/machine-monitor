@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
-import { buildList } from '../public/list-model.js';
-import { fleetOf, groupJobs, normalizeState } from '../public/model.js';
-import { bellOf, deriveAlerts } from '../public/notify-model.js';
-import { createAlertSession } from '../public/notify-session.js';
-import { createNotifyStore } from '../public/notify-store.js';
+import { buildList } from '../src/model/list-model.js';
+import { fleetOf, groupJobs, normalizeState } from '../src/model/model.js';
+import { bellOf, deriveAlerts } from '../src/model/notify-model.js';
+import { createAlertSession } from '../src/model/notify-session.js';
+import { createNotifyStore } from '../src/model/notify-store.js';
 
 // What the list's sections hold (public/list-model.js): Running and Waiting hold the rows their counters count (check 19), no job is in
 // two sections (check 22), what is listed but not counted is "Not counted", and a live entry whose dispatcher is gone is in none of them

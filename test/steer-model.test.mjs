@@ -2,9 +2,9 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { desktopWaitWords, estimateWords, longWait, placementWords, reasonKind, setSteering, STEERING_DEFAULTS, waitReasons, waitWords } from '../public/journal-model.js';
-import { normalizeState } from '../public/model.js';
-import { countedEntries, dailyOf, dayLine, dayOf, desktopUse, failedStepOf, figureOf, gateRepeats, idleCapacity, idleOf, idleSignals, idleWords, IDLE_ALERT_MS, lostTime, producerGaps, waitFigures, waitLine } from '../public/steer-model.js';
+import { desktopWaitWords, estimateWords, longWait, placementWords, reasonKind, setSteering, STEERING_DEFAULTS, waitReasons, waitWords } from '../src/model/journal-model.js';
+import { normalizeState } from '../src/model/model.js';
+import { countedEntries, dailyOf, dayLine, dayOf, desktopUse, failedStepOf, figureOf, gateRepeats, idleCapacity, idleOf, idleSignals, idleWords, IDLE_ALERT_MS, lostTime, producerGaps, waitFigures, waitLine } from '../src/model/steer-model.js';
 
 const NOW = 1_800_000_000_000;
 const MIN = 60_000;

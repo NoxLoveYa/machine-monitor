@@ -1,9 +1,8 @@
-import test, { afterEach } from 'node:test';
+import test from 'node:test';
 import assert from 'node:assert/strict';
-import { installDom } from './support/fake-dom.mjs';
-import { fleetOf, mood, normalizeState, policyOf, policyWords } from '../public/model.js';
-import { buildList, machineJobRows, resolveSelection } from '../public/list-model.js';
-import { deriveAlerts } from '../public/notify-model.js';
+import { fleetOf, mood, normalizeState, policyOf, policyWords } from '../src/model/model.js';
+import { buildList, machineJobRows, resolveSelection } from '../src/model/list-model.js';
+import { deriveAlerts } from '../src/model/notify-model.js';
 
 // The job policy on the page (the server's `job.policy`, see src/policy.mjs): words, a corner dot, the alerts and the counts.
 
@@ -88,52 +87,4 @@ test('a warning of a machine that does not answer is not shown: its jobs are sta
 test('the machine summary counts the warnings (fallbacks are not warnings)', () => {
   const s = state([machine('main', [job('a', WARN), job('b', WARN), job('c', FALLBACK)]), machine('builder', [job('d')])]);
   assert.deepEqual(fleetOf(s, T).map((f) => f.policy), [2, 0]);
-});
-
-// --- the job pane and the machine pane
-
-let dom;
-afterEach(() => dom?.restore());
-
-async function mountJob(j, m = machine('main', [j])) {
-  dom = installDom();
-  const { mountJob: mount } = await import('../public/view-job.js');
-  const view = mount();
-  view.update({ job: j, machine: m }, { now: T, state: { projects: [] } });
-  return view;
-}
-
-test('the job pane: an amber banner for a warning, a grey one for a fallback, none otherwise', async () => {
-  const warned = await mountJob(job('w', WARN));
-  const banner = warned.el.querySelector('.banner');
-  assert.equal(banner.hidden, false);
-  assert.equal(banner.dataset.tone, 'orange');
-  assert.equal(banner.textContent, 'This build should run on another machine');
-  const fallback = await mountJob(job('f', FALLBACK));
-  assert.equal(fallback.el.querySelector('.banner').dataset.tone, 'gray');
-  assert.equal(fallback.el.querySelector('.banner').textContent, 'Runs here as a fallback — remotes offline');
-  const plain = await mountJob(job('p'));
-  assert.equal(plain.el.querySelector('.banner').hidden, true);
-});
-
-test('the notice pane is only for the config: there is no policy pane any more (its alert opens the first warned job)', async () => {
-  dom = installDom();
-  const { mountNotice } = await import('../public/view-notice.js');
-  const view = mountNotice();
-  view.update({ name: 'config-warnings' }, { now: T, state: normalizeState({ generatedAt: T, config: { version: 2, generation: 1, warnings: ['wt-* matched nothing'] }, projects: [], machines: [] }) });
-  assert.equal(view.el.querySelector('h2').textContent, 'Config warnings');
-  assert.equal(view.el.querySelector('.messages').children.length, 1);
-  assert.equal(view.el.querySelector('.jl'), null);
-});
-
-test('the machine pane says how many jobs should run elsewhere when nothing else needs the banner', async () => {
-  dom = installDom();
-  const { mountMachine } = await import('../public/view-machine.js');
-  const view = mountMachine({ select() {} });
-  const m = { ...machine('main', [job('a', WARN), job('b', WARN), job('c')]), queues: [], notes: [] };
-  const history = { get: () => ({ cpu: [], mem: [], gpu: [], n: { cpu: 0, mem: 0, gpu: 0 } }) };
-  view.update({ machine: m }, { now: T, state: state([m]), history });
-  const banner = view.el.querySelector('.banner');
-  assert.equal(banner.hidden, false);
-  assert.equal(banner.textContent, '2 jobs running here should run on another machine');
 });

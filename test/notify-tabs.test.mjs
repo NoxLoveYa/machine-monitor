@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { normalizeState } from '../public/model.js';
-import { createAlertSession } from '../public/notify-session.js';
-import { createNotifyStore, STORE_KEY } from '../public/notify-store.js';
+import { normalizeState } from '../src/model/model.js';
+import { createAlertSession } from '../src/model/notify-session.js';
+import { createNotifyStore, STORE_KEY } from '../src/model/notify-store.js';
 
 // Several tabs of one browser share one localStorage value (docs/ux-redesign/alerts.md, "Where the read state lives"). The tabs here are
 // wired as app.js wires them: every draw goes through createAlertSession, a draw that answers another tab's `storage` event writes

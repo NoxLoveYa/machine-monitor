@@ -1,12 +1,13 @@
-// The demo's scenarios: what each is for, held to what the page makes of it.
+// The demo's scenarios: what each is for, held to what the engine makes of it.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { demoState } from '../src/demo.mjs';
 import { main } from '../src/cli.mjs';
 import { normalizeResult } from '../src/normalize.mjs';
-import { groupJobs, normalizeState } from '../public/model.js';
-import { buildList } from '../public/list-model.js';
+import { groupJobs, normalizeState } from '../src/model/model.js';
+import { buildList } from '../src/model/list-model.js';
+import { buildView } from '../src/engine/view.mjs';
 
 const START = 1_700_000_000_000;
 const NOW = START + 5000;
@@ -23,7 +24,7 @@ test('busy: five projects run on three machines at once, two of them known only 
   for (const name of ['atlas-web', 'game-tools']) assert.ok(groupJobs(state).some((g) => g.type === 'label' && g.name === name), `${name} is its own group`);
   assert.deepEqual(new Set(list.jobs.running.map((x) => x.m.id)), new Set(['workstation', 'build-box', 'studio-mac']));
   assert.ok(list.counts.waiting >= 3);
-  assert.ok(list.sections.find((s) => s.id === 'recent').rows.some((r) => r.state === 'failed'));
+  assert.ok(buildView(state, NOW).jobs.some((j) => j.state === 'failed'));
 });
 
 test('idle: nothing runs, nothing waits, every machine answers', () => {
@@ -51,8 +52,8 @@ test('--scenario: an unknown name, or one without --demo, is a usage error', asy
   const say = console.error;
   console.error = () => {};
   try {
-    assert.equal(await main(['serve', '--demo', '--scenario', 'nope', '--no-browser']), 2);
-    assert.equal(await main(['serve', '--scenario', 'idle', '--no-browser']), 2);
+    assert.equal(await main(['engine', '--demo', '--scenario', 'nope']), 2);
+    assert.equal(await main(['engine', '--scenario', 'idle']), 2);
   } finally {
     console.error = say;
   }

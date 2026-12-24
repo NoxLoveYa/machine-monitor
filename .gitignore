@@ -3,7 +3,7 @@ config.json
 *.log
 .leakcheck.local
 .DS_Store
-# Screenshots may show real data: only the ones under docs/ (made with `serve --demo`) are tracked.
+# Screenshots may show real data: only the ones under docs/ (made with the demo data) are tracked.
 *.png
 *.jpg
 !docs/**/*.png

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { normalizeState, fleetOf, gpusOf, gpuSummary, groupJobs, groupSentence, createFeed, mood } from '../public/model.js';
-import { agoShort, ratioOf, pctTone, degrees, watts } from '../public/format.js';
+import { normalizeState, fleetOf, gpusOf, gpuSummary, groupJobs, groupSentence, createFeed, mood } from '../src/model/model.js';
+import { agoShort, ratioOf, pctTone, degrees, watts } from '../src/model/format.js';
 
 const T = 1_700_000_000_000;
 

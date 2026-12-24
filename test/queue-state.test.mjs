@@ -15,12 +15,12 @@ import { Poller } from '../src/poller.mjs';
 import { helpers } from '../src/quote.mjs';
 import { cleanSnapshot, normalizeSnapshot, queueStateOf } from '../src/queuestate.mjs';
 import * as journal from '../collectors/job-journal.mjs';
-import { awayState, queueLine, shownStatus } from '../public/format.js';
-import { createFeed, fleetOf, mood, normalizeState } from '../public/model.js';
-import { buildList } from '../public/list-model.js';
-import { deriveAlerts } from '../public/notify-model.js';
-import { lanesOf } from '../public/overview-model.js';
-import { idleCapacity, idleOf } from '../public/steer-model.js';
+import { awayState, queueLine, shownStatus } from '../src/model/format.js';
+import { createFeed, fleetOf, mood, normalizeState } from '../src/model/model.js';
+import { buildList } from '../src/model/list-model.js';
+import { deriveAlerts } from '../src/model/notify-model.js';
+import { lanesOf } from '../src/model/overview-model.js';
+import { idleCapacity, idleOf } from '../src/model/steer-model.js';
 import { finished } from './support/journal-fixtures.mjs';
 
 const FIXTURES = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'machines-snapshot');
