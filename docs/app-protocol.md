@@ -19,7 +19,7 @@ elapsed times itself, so a quiet moment needs no message.
 | `problem` | The engine cannot work (no config, a config error) | `title`, `text`, `path` |
 
 `tone` is one of `running`, `waiting`, `failed`, `done`, `quiet`, `warn`. A `target` is `{ "kind": "job" \| "machine" \|
-"project" \| "alerts", "id": "..." }`.
+"project" \| "alerts", "id": "..." }`. For `alerts` the `id` is the alert's own; a `job` target can be a job that `view.jobs` no longer lists (`open` still answers it).
 
 ### `view`
 
@@ -32,7 +32,7 @@ elapsed times itself, so a quiet moment needs no message.
 | `projects[]` | `id`, `name`, `known` (false: only the queue names it), `sentence`, `running`, `waiting`, `failed`, `jobs[]` (ids, in display order) |
 | `jobs[]` | Every running, waiting and recently finished one, in display order: `id`, `title`, `sub`, `kind`, `project`, `worktree`, `machine` (id or null), `state` (`running`, `waiting`, `failed`, `passed`, `cancelled`, `stale`), `tone`, `words`, `why` (why it waits or failed, short), `started`, `queued`, `ended`, `percent` (null when no total is known), `fixed` |
 | `alerts[]` | `id`, `tone`, `title`, `text`, `at`, `unread`, `target` |
-| `figures[]` | The steering figures: `id`, `title`, `sentence`, `facts[]`, `rows[]` |
+| `figures[]` | The steering figures: `id`, `title`, `sentence`, `facts[]`, `rows[]` (`label`, `value`, `tone`) |
 
 A fact is `{ "label": "...", "value": "..." }`.
 
@@ -49,5 +49,5 @@ All fields of the job in `view`, plus `command`, `facts[]`, `timeline[]` (`at`, 
 | `close` | | Stop sending `job` |
 | `visible` | `on` | `false`: the window is hidden. Poll slower, keep the notices, send no `view` until `on` is true again; then send one at once |
 | `read` | `id` or `"all"` | Mark alerts as read |
-| `mute` | `target`, `until` | Mute notices as the web page did |
+| `mute` | `target`, `until` | No `notice` for what `target` covers until `until` (Unix seconds; a past time lifts it). A job, a machine or a project covers the alerts about its jobs; `{ "kind": "alerts" }` covers all, with an `id` that one alert. Muted alerts stay listed and counted |
 | `quit` | | End |

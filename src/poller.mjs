@@ -48,6 +48,7 @@ export class Poller {
     this.sleep = wait;
     this.stopped = false;
     this.started = false;
+    this.pace = 1; // the engine polls this many times slower while the app's window is hidden
     this.samples = createSamples(); // the last 5 minutes of every machine's loads, for GET /api/history
     this.machines = machines.map((m) => this.makeState(m));
     this.lastPatches = new Map(); // machine id -> (job id -> { journalId?, foldedInto?, inWorktreeOf? }): the links of the last snapshot in which the machine answered
@@ -141,6 +142,8 @@ export class Poller {
         m.error = String(err?.message || err).slice(0, 160);
       }
       await this.sleep(Math.max(200, m.cfg.intervalMs - (this.now() - started)));
+      // one interval at a time, so that a faster pace applies within one. shortcut: a persistent session keeps its own pace
+      for (let i = 1; i < this.pace && !this.stopped && !m.stopped; i++) await this.sleep(m.cfg.intervalMs);
     }
   }
 

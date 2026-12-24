@@ -14,14 +14,17 @@ import { Poller } from './poller.mjs';
 import { killAll } from './runner.mjs';
 import { createServer, newToken } from './server.mjs';
 import { demoHistory, demoState, SCENARIOS } from './demo.mjs';
+import { runEngine } from './engine/run.mjs';
 import { systemExecutable } from './executables.mjs';
 import { scan, scanHistory, formatHits } from './leakcheck.mjs';
 
 const HELP = `machine-monitor: a read-only live monitor for your machines
 
-Usage: machine-monitor [serve|init|check|add|remove|list|expand|migrate|leakcheck] [options]
+Usage: machine-monitor [serve|engine|init|check|add|remove|list|expand|migrate|leakcheck] [options]
 
   serve      start the web page (default); a changed config file is applied within about 2 s
+  engine     the data side of the desktop app: JSON lines on stdout, commands on stdin (docs/app-protocol.md); no web
+             page, no port; ends when stdin closes
   init       write a starter config with only this machine (never overwrites)
   check      validate the config, load the collectors and poll every machine once
   add <id>   add a machine to the config file (a backup is kept as <file>.bak)
@@ -42,7 +45,7 @@ Options:
   --port <n>        port (default: from the config, else 8787; 0 = any free port)
   --lan             listen on all interfaces; every request then needs the token printed at start
   --no-browser      do not open the page
-  --demo            serve with three invented machines (no config needed)
+  --demo            serve or engine with three invented machines (no config needed)
   --scenario <name> with --demo: busy (default), idle, or away (one machine switched off, one not answering)
   --history         with leakcheck: scan the whole git history too
   -h, --help        this text
@@ -85,11 +88,9 @@ async function serve(values) {
   let getHistory;
   let stop = () => {};
   let port = values.port !== undefined ? Number(values.port) : undefined;
-  if (values.scenario !== undefined && !values.demo) throw new UsageError('--scenario needs --demo');
+  const scenario = scenarioOf(values);
   if (values.demo) {
     const startedAt = Date.now();
-    const scenario = values.scenario ?? 'busy';
-    if (!SCENARIOS.includes(scenario)) throw new UsageError(`--scenario must be one of ${SCENARIOS.join(', ')}`);
     getState = () => demoState(startedAt, undefined, scenario);
     getHistory = () => demoHistory(startedAt, undefined, scenario);
     port ??= 8787;
@@ -135,6 +136,13 @@ async function serve(values) {
   };
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
+}
+
+function scenarioOf(values) {
+  if (values.scenario !== undefined && !values.demo) throw new UsageError('--scenario needs --demo');
+  const scenario = values.scenario ?? 'busy';
+  if (!SCENARIOS.includes(scenario)) throw new UsageError(`--scenario must be one of ${SCENARIOS.join(', ')}`);
+  return values.demo ? scenario : null;
 }
 
 async function check(values) {
@@ -213,6 +221,7 @@ const ID_COMMANDS = { add: addMachine, remove: removeMachine, expand: expandMach
 const GLOBAL_OPTIONS = ['config', 'profile', 'help'];
 const COMMAND_OPTIONS = {
   serve: ['port', 'lan', 'no-browser', 'demo', 'scenario'],
+  engine: ['demo', 'scenario'],
   init: [],
   check: [],
   add: ['ssh', 'ssh-port', 'key', 'os', 'name', 'root', 'paused', 'no-probe', 'dry-run'],
@@ -251,6 +260,10 @@ export async function main(argv, deps = {}) {
     if (command === 'serve') {
       await serve(values);
       return null; // keeps running
+    }
+    if (command === 'engine') {
+      const scenario = scenarioOf(values);
+      return await runEngine({ file: scenario ? null : resolveConfigFile(values), scenario, load: loadAll }); // ends the process itself
     }
     if (command === 'init') {
       const r = initConfig(resolveConfigFile(values));

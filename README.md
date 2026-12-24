@@ -45,6 +45,7 @@ error (exit 2), not ignored.
 | Command | What it does | Options (besides `--config`, `--profile`, `-h`/`--help`) |
 |---|---|---|
 | `serve` (default) | Start the web page. A changed config file is applied within about 2 s (see [Hot reload](#hot-reload)). | `--port`, `--lan`, `--no-browser`, `--demo` |
+| `engine` | The data side of the desktop app: JSON lines on stdout, commands on stdin, no web page and no port (see [Engine](#engine)). | `--demo`, `--scenario` |
 | `init` | Write a starter config (version 2, this machine only) if there is none. Never overwrites. | none |
 | `check` | Validate the config, load the collectors, poll every machine once and print what was found, plus config warnings. Exit code 1 if a machine is offline or degraded, or a job breaks a [job policy](#job-policy). | none |
 | `add <id>` | Add a machine to the config file. Keeps the previous file as `<file>.bak`. | `--ssh [user@]host` (an ssh machine; without it: this computer), `--ssh-port <n>`, `--key <file>`, `--os auto\|windows\|macos\|linux`, `--name <text>`, `--root <path>` (folder holding the project checkouts on that machine), `--paused`, `--no-probe` (do not ask the machine for its OS; needs `--os`), `--dry-run` |
@@ -68,6 +69,22 @@ error (exit 2), not ignored.
 something. `2` wrong command line (unknown command or option, an option the command does not take, missing or extra
 arguments, `--config` together with `--profile`, `--in-place` with `--dry-run`, `--ssh-port` or `--key` without `--ssh`).
 `3` `add` could not probe the machine's OS (host key not trusted, ssh failed, a WSL login shell): nothing was written.
+
+### Engine
+
+`node bin/machine-monitor.mjs engine [--config <file>]` (or `--demo [--scenario busy|idle|away]`) is what the desktop app
+starts as a child process. The messages are in [docs/app-protocol.md](docs/app-protocol.md); recorded ones are in
+`test/fixtures/app/`.
+
+- It polls, reloads the config and keeps the history as `serve` does. It ends when stdin closes or on `{"type":"quit"}`,
+  and takes its ssh processes with it.
+- Stdout holds protocol lines only; the log is on stderr, which the app has to read. A reader of stdout that is slow gets
+  the latest `view`, not a backlog.
+- Read marks, open alerts and mutes are kept in `engine-state.json` in the folder of the default config (the web page
+  keeps its own in the browser). A file that cannot be read as such is renamed to `engine-state.json.broken`. With
+  `--demo` they are kept in memory.
+- Without a usable config it sends one `problem` line and waits: start it again once the config is there.
+- While the window is hidden it polls a quarter as often. A `persistent` machine keeps its pace.
 
 ## Config
 
