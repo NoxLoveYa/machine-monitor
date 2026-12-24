@@ -1,4 +1,4 @@
-// Demo mode: three invented machines with slowly changing numbers. Used for screenshots and for trying the page without config.
+// Demo mode: three invented machines with slowly changing numbers. Used for screenshots and for trying the app without a config.
 // Scenarios (`--scenario`): busy (the default: five projects at once, a failure, jobs that wait), idle (nothing runs or waits) and
 // away (one machine the scheduler switched off, one that does not answer).
 
@@ -26,7 +26,7 @@ function testLog(startedAt, t) {
 const INTERVAL_MS = 5000;
 const OFFSET_MS = { workstation: 0, 'build-box': 1700, 'studio-mac': 3100 }; // each machine reports at its own moment of the interval
 
-// The demo's job journal (docs/job-journal.md): what /api/state serves as `journal`, in the monitor's clock. The running test is the
+// The demo's job journal (docs/job-journal.md): what the poller's journal() returns, in the monitor's clock. The running test is the
 // `workstation` job 'b'; the finished ones are a few minutes to an hour old.
 function demoJournal(now, scenario) {
   const min = 60_000;
@@ -93,7 +93,7 @@ function demoJournal(now, scenario) {
     times: { requested: now - 15 * min, started: now - 15 * min }, attempts: [attempt(1, 'build-box', 15, null, 'running', { link: ['demo-gone'] })],
     placement: { kind: 'fastest', machine: 'build-box', preferred: 'build-box', reason: 'fastest free', skipped: [] },
   }));
-  // a gate that ran two jobs, and thirty-odd finished jobs: the history the Jobs pane splits (some away from their preferred machine,
+  // a gate that ran two jobs, and thirty-odd finished jobs: the history the figures count (some away from their preferred machine,
   // a few fallbacks to the workstation, some failures, one that was moved after an infra drop)
   const gate = entry('demo-gate', {
     kind: 'group', class: 'gate', label: 'gate on build-box', worktree: 'parser-core', times: { requested: now - 70 * min, started: now - 70 * min, ended: now - 64 * min },
@@ -131,7 +131,7 @@ function demoJournal(now, scenario) {
   };
 }
 
-// What /api/state serves: { config, projects, machines, journal }. Every machine reports every INTERVAL_MS, as a real one does: its numbers
+// The state as the poller has it: { config, projects, machines, journal }. Every machine reports every INTERVAL_MS, as a real one does: its numbers
 // (and `updatedAt`) are those of its last report and change once per interval, not at every request.
 export function demoState(startedAt, now = Date.now(), scenario = 'busy') {
   const state = snapshot(startedAt, now, scenario);
@@ -267,7 +267,7 @@ function busy(startedAt, now) {
   };
 }
 
-// What /api/history serves in the demo: the last 5 minutes, one sample per report of each machine, from the same waves as the state.
+// The poller's history() in the demo: the last 5 minutes, one sample per report of each machine, from the same waves as the state.
 export function demoHistory(startedAt, now = Date.now(), scenario = 'busy') {
   const machines = {};
   for (const m of demoState(startedAt, now, scenario).machines) {

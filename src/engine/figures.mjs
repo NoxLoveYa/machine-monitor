@@ -1,4 +1,4 @@
-// The steering figures of the page's Jobs pane (public/view-steer.js), as data: the same numbers from public/steer-model.js.
+// The figures of the app: the numbers of model/steer-model.js in words and rows.
 // A figure is { id, title, sentence, facts: [{ label, value }], rows: [{ label, value, tone }] }.
 
 import { coarse, duration } from '../model/format.js';

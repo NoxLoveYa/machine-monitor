@@ -12,7 +12,7 @@ import { checkJobPolicy, jobPolicyWarning } from './policy.mjs';
 export const LIMITS = {
   local: { interval: 3000, windowsInterval: 5000, minInterval: 1000, timeout: 10000 },
   // 15 s: every poll is a new ssh login that starts a shell (PowerShell and its queries on Windows). 5 s made 733 logins in 30 min on one
-  // machine. `persistent: true` keeps one login open instead (see README, Polling).
+  // machine. `persistent: true` keeps one login open instead (see docs/config.md, Polling).
   ssh: { interval: 15000, minInterval: 5000, timeout: 8000 },
 };
 
@@ -152,8 +152,8 @@ function validateMachine(m, i, registry, errors, seen, v2 = false) {
   return out;
 }
 
-// The optional top-level "steering" object: the words and the limit of the steering figures that belong to one setup (README, "Config").
-// Returns the keys that are set, or undefined (and pushes the problems). The page fills in the defaults.
+// The optional top-level "steering" object: the words and the limit of the steering figures that belong to one setup (docs/config.md, "Top level").
+// Returns the keys that are set, or undefined (and pushes the problems). journal-model.js setSteering fills in the defaults.
 const STEERING_KEYS = ['desktopWaitMinutes', 'dispatcherRole', 'waitEstimateLabel'];
 function validateSteering(raw, errors) {
   if (!isObj(raw)) return void errors.push('steering: must be an object');

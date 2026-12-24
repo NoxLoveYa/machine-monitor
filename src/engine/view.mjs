@@ -51,7 +51,7 @@ function machineFacts(m, gpus) {
   return factsOf(rows);
 }
 
-// history: what GET /api/history serves.
+// history: the poller's history().
 function machinesOf(state, now, { history, jobs, lanes }) {
   const controllers = new Set((state.journal?.sources ?? []).map((s) => s.machine));
   return state.machines.map((m) => {
@@ -98,7 +98,7 @@ function machinesOf(state, now, { history, jobs, lanes }) {
 function projectsOf(state, now, jobs, items) {
   const known = new Map(state.projects.map((p) => [p.id, { id: p.id, name: p.name, known: true }]));
   const other = new Map();
-  const rows = new Map(); // project id -> the rows of its branches (public/model.js groupJobs)
+  const rows = new Map(); // project id -> the rows of its branches (model.js groupJobs)
   for (const g of groupJobs(state)) {
     const id = g.type === 'project' ? g.projectId : g.type === 'label' ? `name:${g.name}` : null;
     if (id === null) continue;

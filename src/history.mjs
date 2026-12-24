@@ -1,4 +1,4 @@
-// The short past of every machine's load, kept by the server so a freshly opened page draws full charts at once: per machine a ring of
+// The short past of every machine's load, kept so the app draws full charts as soon as it starts: per machine a ring of
 // { t, cpu, mem, gpu } (t: the monitor's own clock at the end of the poll that got the report, ms; the loads in percent, null for a series it does not report) for the last
 // WINDOW_MS, from successful polls only. In memory; the count is bounded (MAX_SAMPLES per machine) whatever the poll interval is.
 

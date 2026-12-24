@@ -1,4 +1,4 @@
-// The page's model: pure functions from /api/state (v1 or v2) to what the views draw. No DOM, no clock, no globals:
+// The state model: pure functions from the poller's state (config v1 or v2) to what the engine sends. No DOM, no clock, no globals:
 // the time is always an argument, so every function here can be tested with invented data.
 
 import { agoShort, VERB } from './format.js';
@@ -7,7 +7,7 @@ import { fixedSinceOf, hasFailed, isExpectedFail, isFailure, isFixable, isGroup,
 const LIVE = new Set(['online', 'degraded']);
 const RUNNING_LIKE = new Set(['running', 'degraded', 'queued']);
 const jobKey = (machineId, jobId) => `${machineId}/${jobId}`;
-export const FAILED_FRESH_SEC = 3600; // a failure this fresh is "failed on Mac 3m ago", "attention" in the lists and the palette
+export const FAILED_FRESH_SEC = 3600; // a failure this fresh is "failed on Mac 3m ago", "attention" in the lists
 const TILE_FAILED_SEC = 900; // the red "1 failed" on a fleet tile
 const SENTENCE_CLAUSES = 3;
 const STATE_ORDER = { running: 0, degraded: 1, queued: 2, failed: 3, stopped: 4, done: 4 };
@@ -23,7 +23,7 @@ export const isLive = (m) => LIVE.has(m.status) && m.paused !== true;
 // machine that does not answer is not known to run, so it says nothing.
 export const policyOf = (m, j) => (isLive(m) && (j.state === 'running' || j.state === 'degraded') && (j.policy?.state === 'warn' || j.policy?.state === 'fallback') ? j.policy.state : '');
 export const POLICY_WARN = 'should run on another machine';
-// The words that say it, short (a list row) or whole (the banner of the job's pane).
+// The words that say it, short (a list row) or whole (the opened job).
 export const policyWords = (j, whole = false) => {
   if (j.policy.state === 'warn') return whole ? `This ${j.kind || 'job'} ${POLICY_WARN}` : POLICY_WARN;
   const reason = j.policy.reason ? (whole ? ` — ${j.policy.reason}` : `: ${j.policy.reason}`) : '';
@@ -33,14 +33,14 @@ export const policyWords = (j, whole = false) => {
 // Seconds since the snapshot was taken, for a clock that reads `now` (ms). Never negative.
 export const sinceSec = (state, now) => (now === undefined ? 0 : Math.max(0, (now - state.generatedAt) / 1000));
 
-// How long ago a finished job finished, at the page clock `now` (ms): the collector's `finishedAgoSec` is as of the machine's own
+// How long ago a finished job finished, at the clock `now` (ms): the collector's `finishedAgoSec` is as of the machine's own
 // report (`updatedAt`), so a machine that reported long ago (offline, paused) has aged jobs, whatever it says now. A machine with no
 // `updatedAt` falls back to `extra`, the time since the snapshot (see sinceSec); no `now`: the bare `finishedAgoSec`.
 export const finishedAge = (machine, job, now, extra = 0) => finite(job.finishedAgoSec, 0) + (now !== undefined && machine.updatedAt ? Math.max(0, (now - machine.updatedAt) / 1000) : extra);
 
 const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : null);
 
-// `journal` of /api/state (docs/job-journal.md) with every list a list and every object an object, so the views index into it without
+// The state's `journal` (docs/job-journal.md) with every list a list and every object an object, so its readers index into it without
 // checks. No `journal` (an older server, or no collector): no entries and no sources.
 function cleanJournal(j) {
   const o = obj(j) || {};
@@ -82,7 +82,7 @@ export const visibleJobs = (state, m) => m.jobs.filter((j) => !isMerged(j));
 export const isCoveredRow = (state, j) => Boolean(j.inWorktreeOf) && runsOf(state).some((r) => r.e.key === j.inWorktreeOf && isLiveEntry(r.e) && r.originLive && isLive(r.m));
 const countedJobs = (state, m) => visibleJobs(state, m).filter((j) => !isCoveredRow(state, j));
 
-// What an entry reads as in the job states of the page: running, queued (waiting), done, failed (infra and the time limit too), stopped.
+// What an entry reads as in the job states: running, queued (waiting), done, failed (infra and the time limit too), stopped.
 function jobStateOfEntry(e, wantedGate = false, fixed = false) {
   if (e.state === 'running') return 'running';
   if (e.state === 'queued' || e.state === 'waiting') return 'queued';
@@ -199,7 +199,7 @@ export function normalizeState(raw) {
   };
 }
 
-// What the scheduler says about a machine (`queue`: { state, reason, until? }, src/queuestate.mjs): kept when it is a state the page
+// What the scheduler says about a machine (`queue`: { state, reason, until? }, src/queuestate.mjs): kept when it is a state this
 // knows, else the machine has none.
 const QUEUE_STATES = new Set(['disabled', 'maintenance', 'invalid']);
 function cleanQueue(q) {
@@ -292,7 +292,7 @@ export function fleetOf(state, now) {
 
 const byText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
-// The selection of a group's pane (its address and its list row): the branch of a project, a label, or the unassigned jobs.
+// The id of a group: the branch of a project, a label, or the unassigned jobs.
 export function groupSel(g) {
   if (g.type === 'project') return `project:${g.projectId}/${g.worktree}`;
   return g.type === 'label' ? `label:${g.name}` : 'unassigned';
@@ -406,13 +406,13 @@ export function groupOfJob(job, projects) {
 }
 
 // How a job of a machine that is not live reads: "last seen 3m ago". Its numbers are frozen at the machine's last report, so the
-// page never calls such a job "running".
+// app never calls such a job "running".
 export function lastSeen(machine, now) {
   return machine.updatedAt ? `last seen ${agoShort(Math.max(0, (now - machine.updatedAt) / 1000))}` : 'not seen yet';
 }
 
-// What the page may claim about a job: its own state, except 'stale' for a job that was running, degraded or queued on a machine
-// that is not live (offline, paused, connecting): its numbers are the last report's, so the page never calls it running.
+// What may be claimed about a job: its own state, except 'stale' for a job that was running, degraded or queued on a machine
+// that is not live (offline, paused, connecting): its numbers are the last report's, so it is never called running.
 export const jobState = (machine, job) => (!isLive(machine) && RUNNING_LIKE.has(job.state) ? 'stale' : job.state);
 // A job's progress: `ratio` 0..1 (null without a total), `pct` whole percent (null), `estimate` (the total is a guess), the
 // collector's `label`, and `etaSec` (null when the collector gave none). `since`: see jobSince.

@@ -2,7 +2,7 @@
 //
 // A scheduler writes one JSON file per job; the `job-journal` collector reads them. Here:
 //   cleanEntry       one parsed file -> an entry (the collector converts times and machine names through `opts`)
-//   normalizeJournal what a collector's `journal` result may hold (bounded again, so a custom collector cannot break the page)
+//   normalizeJournal what a collector's `journal` result may hold (bounded again, so a custom collector cannot break the app)
 //   chains           per job object: the command lines and process ids the join needs (the policy removes them from the job)
 //   joinJournal      entries <-> process rows: links, folds, the job policy's verdict (D10 of the plan), the machine a job ran on
 
@@ -163,7 +163,7 @@ export function normalizeJournal(j) {
 const chainOf = new WeakMap();
 
 // Before the policy: [{ texts, pids, ancestors, startedAt }], one per job in the same order. `startedAt`: the monitor's clock (ms) at
-// which the row's process started, worked out when its snapshot was parsed (a collector that cannot tell leaves it out). Never served.
+// which the row's process started, worked out when its snapshot was parsed (a collector that cannot tell leaves it out). Never leaves the engine.
 export const chainFacts = (jobs) => jobs.map((j) => ({ texts: j.policyText || [], pids: j.pids || [], ancestors: j.ancestorPids || [], startedAt: Number.isFinite(j.startedAt) ? j.startedAt : undefined }));
 // After the policy and any copying of the jobs: ties each job object to its facts.
 export function keepChains(jobs, facts) {
@@ -188,7 +188,7 @@ const answers = (m) => m.status === 'online' || m.status === 'degraded';
 const liveAttempt = (e) => e.attempts.findLast((a) => a.outcome === 'running' && a.ended === undefined);
 // The machine a job runs on, or ran on. A live job is on the machine of its running attempt: between two attempts (the first was
 // dropped, the next is not placed yet) it is on none. A finished job ran on the machine of its newest attempt; one with no attempt
-// (queued, a group) has none. The page's machineOf (public/journal-model.js) is the same rule.
+// (queued, a group) has none. machineOf (model/journal-model.js) is the same rule.
 const lastMachine = (e) => (liveEntry(e) ? liveAttempt(e)?.machine : e.attempts.at(-1)?.machine) ?? null;
 
 // The worktree label of a journal entry's `worktree` text, through the project's own pattern (`app-wt-docs` -> `docs`), so a journal
@@ -283,10 +283,10 @@ const nameRank = (matchers, worktree) => (matchers.some((m) => m.exact.test(work
 // Of several running entries that fit, the one named exactly wins over one named with a hash, then the newest attempt: the last
 // job started there is the likeliest parent of a process that is running now.
 // An annotation only says where the row runs; a wrong guess must cost no visibility. So the row is neither linked nor folded: it
-// stays a row of every list with its own verdict, it is not counted as a job while its entry is (the page leaves it out of the totals;
+// stays a row of every list with its own verdict, it is not counted as a job while its entry is (it is left out of the totals;
 // an entry whose origin machine does not answer is not counted, so a row of its worktree is not annotated: it counts), and it is not in the entry's
 // `links`, so the entry's live numbers stay its own process's. The entry lists it under `related`.
-// `served`: [{ out, raw }], the entries of serve() with the worktree text as the file has it (`out.worktree` is the project's label
+// `served`: [{ out, raw }], the entries of serve() (the joined form of an entry) with the worktree text as the file has it (`out.worktree` is the project's label
 // of it, like the rows'); `out` is changed in place. Either text may name the row's worktree.
 function linkByWorktree(served, ctx) {
   const { byId, patch } = ctx;

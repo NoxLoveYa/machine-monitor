@@ -1,8 +1,7 @@
-// Readable titles for jobs (docs/ux-redesign/layout.md, "Job titles"). Pure: no DOM, no clock. The producer's label is often the whole
+// Readable titles for jobs. Pure: no DOM, no clock. The producer's label is often the whole
 // command line ("powershell -NoProfile -File scripts\tests\queue.test.ps1"); the title keeps what tells jobs apart ("queue.test.ps1")
-// and drops the launcher. The full command stays in the job pane.
-//   jobTitle(e)   the title of a row, a pane heading, an alert and a palette result
-//   jobChips(e)   the one chip a row may carry
+// and drops the launcher. The full command stays with the opened job.
+//   jobTitle(e)   the title of a job and of an alert about it
 
 import { commandKey, isGroup, waitReasons } from './journal-model.js';
 
@@ -215,7 +214,7 @@ function describeTokens(stripped, raw, depth) {
 }
 
 // The short why of a row's sub-line: a placement word (fastest free, pinned, only machine, fallback, -Local) for a job that has a
-// machine, the wait's reason kind (held, full, exclusive, unreachable) for one that waits. The scheduler's own sentence is for the pane.
+// machine, the wait's reason kind (held, full, exclusive, unreachable) for one that waits. The scheduler's own sentence is for the opened job.
 const PLACEMENT_WORDS = { fastest: 'fastest free', pinned: 'pinned', only: 'only machine', fixed: 'only machine', fallback: 'fallback', owner: '-Local' };
 export function shortWhy(e, waiting = false) {
   if (waiting) {

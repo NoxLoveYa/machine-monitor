@@ -1,4 +1,4 @@
-// The app's words are plain text: the page's models write separators and marks that are taken out here (docs/app-protocol.md).
+// The app's words are plain text: the models write separators and marks that are taken out here (docs/app-protocol.md).
 
 export const plain = (text) =>
   String(text ?? '')
@@ -16,7 +16,7 @@ export const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 // Unix seconds, or null when the time is not known.
 export const secs = (ms) => (Number.isFinite(ms) ? Math.round(ms / 1000) : null);
 
-// The page's tone names as the protocol's.
+// The models' tone names as the protocol's.
 export const toneOf = (tone) => ({ red: 'failed', orange: 'warn', green: 'done' })[tone] || 'quiet';
 
 export const fact = (label, value) => ({ label, value: String(value) });

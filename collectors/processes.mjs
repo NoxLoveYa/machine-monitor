@@ -7,7 +7,7 @@
 //                     Also available in label: {name} {exe} {pid}.
 //   projectPatterns:  [{ match, label, projectId?, worktree? }]  tried on the path and command line of the job's processes; names the
 //                     project column. With `projectId` (a project id) the job also gets `projectId` and `worktree` (a label template,
-//                     default the label) so the page can group jobs of one project across machines.
+//                     default the label) so jobs of one project can be grouped across machines.
 //   viaPatterns:      [pattern]  tried on the command line of the parents (script runners only); shown as "via <name>".
 //   ignoreChildren:   [name]  processes that are not counted as children of a job.
 //   groupChildren:    false to show every matching process as its own row.

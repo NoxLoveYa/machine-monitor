@@ -1,7 +1,6 @@
-// Alerts (docs/ux-redesign/alerts.md): what needs a look, as grouped notifications with a severity. Pure: no DOM, no storage, no clock (the
+// Alerts: what needs a look, as grouped notifications with a severity. Pure: no DOM, no storage, no clock (the
 // time is an argument). `deriveAll(state, now)` works out the open alerts from the state; `trackAlerts` gives them their episodes (ids that
-// survive a flap) and says what ended and what is new. The read state is notify-store.js's. This takes over what the list's "Needs
-// attention" did: failures, machines that do not answer, config notices, dispatchers that are gone, long waits, idle capacity, policy.
+// survive a flap) and says what ended and what is new. The read state is notify-store.js's. They cover: failures, machines that do not answer, config notices, dispatchers that are gone, long waits, idle capacity, policy.
 
 import { awayState, clockShort, coarse } from './format.js';
 import { commandKey, desktopWaitMs, hasFailed, isFailPassed, isGroup, isInfra, isLiveEntry, longWait, machineOf, namer, parentKey, reasonKind, WAIT_ALERT_MS, waitSince } from './journal-model.js';
@@ -68,7 +67,7 @@ export function machineDown(m, now) {
 }
 
 // -> { open: [alert], expired: [alert], fixed: Map(key -> { sel, at }), watch, down }. `seen`: { [key]: { firstAt } } of the alerts open
-// now in the page's memory, for the conditions the data does not date (a config warning, a policy flag). `watch`: { [key]: ms } what the
+// now in the memory, for the conditions the data does not date (a config warning, a policy flag). `watch`: { [key]: ms } what the
 // last look at the data noticed and the data does not date either: when a flag was first seen (a journal that cannot be read, a dispatcher
 // that is gone: both wait before they are an alert) and when a process row's failure was first dated. The returned `watch` is the next
 // one: only what is still true. `down`: the Set of machines whose journal source did not answer, so what their journals say is missing,
@@ -129,7 +128,7 @@ export function deriveAll(state, now, seen = {}, watch = {}) {
   for (const m of state.machines) {
     for (const j of visibleJobs(state, m)) {
       if (j.state !== 'failed') continue;
-      // dated once, when the page first sees the row: a collector that runs less often than the poll moves "finished N s ago" in steps
+      // dated once, when the row is first seen: a collector that runs less often than the poll moves "finished N s ago" in steps
       const at = firstSeen(`row:${m.id}/${j.id}`, (Number.isFinite(m.updatedAt) ? m.updatedAt : state.generatedAt) - (Number.isFinite(j.finishedAgoSec) ? j.finishedAgoSec : 0) * 1000);
       const k = `fail:${j.projectId ?? ''}/${j.worktree ?? ''}/${j.label || j.id}`;
       if (!byKey.has(k)) byKey.set(k, []);
@@ -189,7 +188,7 @@ export function deriveAll(state, now, seen = {}, watch = {}) {
   }
 
   // --- a dispatcher that is gone: all of its entries are one alert
-  // The producer does not rewrite `updated` while a job runs, so it says little about how long the flag has been true: the page counts
+  // The producer does not rewrite `updated` while a job runs, so it says little about how long the flag has been true: this counts
   // that itself (`watch`). An alert after the flag has been seen for the grace period, or, when the entries have also been silent that
   // long, after one poll that saw it.
   const gone = new Map();
@@ -249,8 +248,8 @@ export function deriveAll(state, now, seen = {}, watch = {}) {
     if (r.day !== today) continue;
     const key = `repeat:${r.day}/${r.worktree}`;
     const at = undated(key);
-    // the branch pane says "Gates today": the project of the newest gate of that worktree (the history.csv counts by worktree alone), else
-    // the newest entry of any kind there when no gate names one, else the only project there is; with none to name, or no such branch pane (a gate makes none: only a job does), the Jobs pane
+    // the branch of the newest gate of that worktree (the history.csv counts by worktree alone), else of the newest entry
+    // of any kind there when no gate names one, else the only project there is; with no branch a job makes, the alerts
     const worktree = r.worktree === '(none)' ? 'main' : r.worktree;
     const here = entries.filter((e) => e.projectId && (e.worktree || '(none)') === r.worktree).sort((a, b) => (b.updated ?? 0) - (a.updated ?? 0));
     const newest = here.find(isGate) ?? here[0];
@@ -360,7 +359,7 @@ export function trackAlerts(memory, derived, now, { baseline = false } = {}) {
     ended.push(record({ ...p, key }, end, end === 'fixed' ? fix.at : lapsed ? lapsed.expiresAt : end === 'expired' ? expiresAt : now, end === 'fixed' ? fix.sel : null));
   }
   alerts.sort(byUrgency);
-  // an alert that expired without this page ever having seen it open: still History. Its times move by a few ms from one poll to the
+  // an alert that expired without ever having been seen open: still History. Its times move by a few ms from one poll to the
   // next (the journal's clock is converted anew each time), and its id with them: a record of its key that is as late stands for it.
   for (const a of derived.expired) {
     if (memory.open[a.key] || stored.has(a.id) || log.some((r) => r.key === a.key && a.lastAt <= r.lastAt + LAST_SLACK_MS)) continue;

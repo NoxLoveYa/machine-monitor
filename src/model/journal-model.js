@@ -1,9 +1,7 @@
-// The job journal as the page reads it (docs/job-journal.md): which jobs a scheduler placed where and why. Pure: no DOM, no clock (the
+// The job journal as it is read (docs/job-journal.md): which jobs a scheduler placed where and why. Pure: no DOM, no clock (the
 // time is an argument), and it imports nothing but format.js, so model.js and list-model.js can build on it.
 //   windowOf     the entries that count: the live ones and the newest 100 finished
-//   splitStats   the counts of the window: per machine (jobs, busy time, fallbacks …) and per class (preferred machine, median wait)
-//   filterEntries / facetsOf / sortEntries / groupEntries   the Jobs pane's filters, sort and groups
-//   placementWords, waitWords, timelineOf, outcomeWords   the sentences of a row and of the job pane
+//   placementWords, waitWords, timelineOf, outcomeWords   the sentences of a job
 // The counting rules are the plan's (shared with the scheduler's own history report, and tested against the same fixture): only leaf
 // entries count (a group entry is a gate), a leaf ran on the machine of its last attempt, busy time sums the attempts that ended.
 
@@ -57,8 +55,8 @@ const endedOf = (e) => num(e.times?.ended) ?? num(e.updated) ?? 0;
 export const WAIT_ALERT_MS = 10 * 60_000; // a job that has waited this long, for any reason, is a thing to look at
 const DESKTOP_WAIT_MS = 60 * 60_000; // the default: past this wait the dispatching machine should take the job (see setSteering)
 
-// The setup's own limit and words (the config's "steering" object, README): the wait after which the dispatching machine (the
-// "desktop") should take a job, what to call that machine's role, and what the producer's wait estimate is an estimate of. The page
+// The setup's own limit and words (the config's "steering" object, docs/config.md): the wait after which the dispatching machine (the
+// "desktop") should take a job, what to call that machine's role, and what the producer's wait estimate is an estimate of. The engine
 // sets them from every state it takes in; before that, and for a config without them, these defaults stand.
 export const STEERING_DEFAULTS = { desktopWaitMinutes: DESKTOP_WAIT_MS / 60_000, dispatcherRole: 'desktop', waitEstimateLabel: 'laptop wait' };
 let steering = { ...STEERING_DEFAULTS };
@@ -105,10 +103,6 @@ export function windowOf(entries, keep = KEEP) {
   return { live, finished, all: [...live, ...finished] };
 }
 
-// --- the Jobs pane's filters: machine (m), class (c), project (p), outcome (o), text (q), state (st), branch (b), wave (w)
-
-// --- the Jobs pane's sort (s) and groups (g)
-
 // --- words
 
 const KIND_WORDS = { fastest: 'fastest free', only: 'only machine for this class', pinned: 'pinned to a machine', fallback: 'fallback', owner: 'this machine was asked for', direct: 'direct run, no placement', fixed: 'work only this machine does' };
@@ -128,7 +122,7 @@ export function placementWords(e) {
 // "Laptop busy flag · Mac slot taken": the machines passed over and why.
 export const skippedWords = (e, nameOf) => (e.placement?.skipped || []).map((s) => `${nameOf(s.machine)} ${s.why}`.trim()).join(' · ');
 
-// A wait in words: "2 of 3 · Laptop busy flag · Mac unreachable since 14:02, 12m". `now`: the page clock (ms).
+// A wait in words: "2 of 3 · Laptop busy flag · Mac unreachable since 14:02, 12m". `now`: the clock (ms).
 export function waitWords(e, nameOf, now) {
   const w = e.wait;
   if (!w) return '';

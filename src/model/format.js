@@ -1,4 +1,4 @@
-// Text formatting for the page. Pure: no DOM, no globals.
+// Text formatting for the app. Pure: no DOM, no globals.
 
 export function duration(sec) {
   if (!Number.isFinite(sec) || sec < 0) return '';
@@ -66,8 +66,8 @@ export function agoShort(sec) {
   return `${Math.floor(sec / 86400)}d ago`;
 }
 
-// The words of the page, one per concept (docs/ux-redesign/layout.md, "One name, one place"). A job the scheduler holds back is
-// "waiting": the word "queued" is the data's, never the page's. A machine that does not answer is "not answering".
+// One word per concept. A job the scheduler holds back is
+// "waiting": the word "queued" is the data's, never shown. A machine that does not answer is "not answering".
 const STATE_WORDS = { queued: 'waiting', waiting: 'waiting' };
 export const stateWord = (state) => STATE_WORDS[state] ?? String(state);
 // The scheduler's word about a machine (`queue`, from machines.json: src/queuestate.mjs): 'disabled' or 'maintenance' when it places no
@@ -82,7 +82,7 @@ function whenWords(ms, now = Date.now()) {
   return `${day} ${t}`;
 }
 
-// The card's one line for a scheduler state: "disabled until Tue 14:00: builder rebuild", "maintenance until 06:30: weekly restart",
+// The one line for a scheduler state: "disabled until Tue 14:00: builder rebuild", "maintenance until 06:30: weekly restart",
 // "invalid config: Root is required". '' for a machine with no `queue`.
 export function queueLine(q, now = Date.now()) {
   if (!q) return '';

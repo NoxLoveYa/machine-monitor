@@ -1,8 +1,7 @@
-// What the Overview pane says, as data (docs/ux-redesign/layout.md, "The Overview pane"). Pure: the time is an argument, no DOM.
+// The lede and the lanes of the machines, as data. Pure: the time is an argument.
 //   fleetLede   one sentence from the counters, then at most two steering facts: a machine that does not answer, idle capacity while
 //               jobs wait, a full machine while jobs wait. It carries no red: the alerts carry the red.
 //   lanesOf     one line per machine: CPU, MEM, running and free slots, waiting for it (at most four figures)
-//   todayOf     one line from steer-model.js: the day's jobs and busy time, wait p90, the time lost
 
 import { awayState, coarse, queueLine } from './format.js';
 import { fleetOf, lastSeen } from './model.js';
@@ -59,7 +58,7 @@ export function lanesOf(state, now, { waitingFor = waitingForOf(state), idle = i
   });
 }
 
-// The sentence at the top of the pane -> { hi, lo }: `hi` the counters in words, `lo` the steering facts ('' when there are none).
+// The sentence at the top -> { hi, lo }: `hi` the counters in words, `lo` the steering facts ('' when there are none).
 export function fleetLede({ running, waiting, lanes = [] }) {
   const facts = [];
   const down = lanes.filter((l) => l.down);

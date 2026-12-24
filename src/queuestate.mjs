@@ -62,7 +62,7 @@ export function cleanSnapshot(raw, nameToId = (n) => n) {
   return { at: Number.isFinite(raw.at) ? raw.at : null, machines };
 }
 
-// Bounds a collector's `queueMachines` result again (src/normalize.mjs), so a custom collector cannot break the page.
+// Bounds a collector's `queueMachines` result again (src/normalize.mjs), so a custom collector cannot break the app.
 export function normalizeSnapshot(q) {
   if (!isObj(q) || !Array.isArray(q.machines)) return undefined;
   const seen = new Set();

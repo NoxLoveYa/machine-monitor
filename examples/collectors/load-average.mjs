@@ -26,7 +26,7 @@ export function parse(stdout) {
       tone: one > 8 ? 'orange' : undefined,
     }],
   };
-  // A job row for a busy machine. Every field except `label` is optional; the page draws what is there and nothing else.
+  // A job row for a busy machine. Every field except `label` is optional; the app shows what is there and nothing else.
   if (one >= 4) {
     result.jobs = [{
       id: 'load-average',                       // stable while the job lasts, so the row keeps its place and stays expanded

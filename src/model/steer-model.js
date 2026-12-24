@@ -1,7 +1,7 @@
 // What the owner needs to steer build and test throughput, worked out of the job journal (docs/job-journal.md, "Steering figures"):
 // as few runs as keep quality, as many at once as fit, the dispatching machine (the "desktop") only when a job would otherwise wait over
-// its limit (an hour by default, journal-model.js setSteering). Pure: no DOM, no clock (the time is an argument); it imports the journal
-// model, the page model (runsOf, for countedEntries) and the text formatters.
+// its limit (an hour by default, journal-model.js setSteering). Pure: no clock (the time is an argument); it imports the journal
+// model, the state model (runsOf, for countedEntries) and the text formatters.
 //   countedEntries the entries the figures count: a waiting entry whose dispatcher is gone or silent waits for nobody
 //   waitFigures    total wait, median, p90 and the jobs that waited over 5 min, per class and per machine
 //   idleCapacity   machines that have room while jobs wait, for how long, and why the scheduler says it holds them

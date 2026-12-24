@@ -93,7 +93,7 @@ export function aggregate(lines, { days = DEFAULT_DAYS, gate = /^gate/i, cut = f
 const count = (v) => (Number.isInteger(v) && v >= 0 ? v : 0);
 const table = (o) => Object.fromEntries(Object.entries(o && typeof o === 'object' ? o : {}).slice(0, MAX_NAMES).map(([k, v]) => [String(k).slice(0, 80), { n: count(v?.n), sec: count(v?.sec) }]));
 
-// What a collector's `history` result may hold, bounded again so that a custom collector cannot break the page.
+// What a collector's `history` result may hold, bounded again so that a custom collector cannot break the app.
 export function normalizeHistory(h) {
   const days = (Array.isArray(h?.days) ? h.days : []).slice(0, MAX_DAYS).filter((d) => d && typeof d.day === 'string' && /^\d{4}-\d\d-\d\d$/.test(d.day)).map((d) => ({
     day: d.day,

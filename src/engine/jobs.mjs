@@ -1,5 +1,5 @@
 // The jobs as the app lists them: which ones, in which order, and what each says. Which job counts, its state and its words are the
-// page's models' (public/); this only puts them in the protocol's fields.
+// models' (model/); this only puts them in the protocol's fields.
 
 import { bytes, duration, formatCores, formatStat, stateWord, VERB } from '../model/format.js';
 import { dispatcherWords, fixedWords, isExpectedFail, isFailPassed, isGroup, isInfra, isLiveEntry, needWords, outcomeWords, parentKey, placementWords, roomWords, skippedWords, timelineOf, waitReasons, waitSince } from '../model/journal-model.js';
@@ -21,7 +21,7 @@ function everyItem(state) {
   return [...state.machines.flatMap((m) => visibleJobs(state, m).map((j) => ({ m, j }))), ...runsOf(state).map(asItem)];
 }
 
-// The items the view lists, in display order: running, waiting, not seen, finished. `list` is the page's buildList of the same moment.
+// The items the view lists, in display order: running, waiting, not seen, finished. `list` is buildList of the same moment.
 export function listedItems(state, now, list = buildList(state, now)) {
   const counted = [...list.jobs.running, ...list.jobs.waiting];
   const seen = new Set(counted.map(idOf));

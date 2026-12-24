@@ -9,7 +9,7 @@ const MAX_OUTPUT = 4 * 1024 * 1024;
 
 // ssh must not do anything the user's ~/.ssh/config would add: no forwarding, no tunnels, no local command, no shared master
 // connection, no known_hosts writes. A host has to be in known_hosts already (connect once by hand).
-// LogLevel=ERROR (not -q) keeps ssh's own error lines on stderr so the card can show why a connection failed.
+// LogLevel=ERROR (not -q) keeps ssh's own error lines on stderr so the app can show why a connection failed.
 export function sshArgs(machine, remote) {
   const s = machine.ssh;
   const args = [
@@ -205,7 +205,7 @@ export function stream(machine, { script, nonce, intervalMs }, { signal, onFrame
   });
 }
 
-// The reason shown in the card for a non-zero exit. ssh exits with 255 when it cannot connect or log in: its last stderr line says why.
+// The reason shown for a non-zero exit. ssh exits with 255 when it cannot connect or log in: its last stderr line says why.
 export function sshReason(machine, code, stderr) {
   const lines = String(stderr).split('\n').map((l) => l.trim()).filter(Boolean);
   if (machine.transport === 'ssh' && code === 255) {

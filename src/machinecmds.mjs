@@ -27,7 +27,7 @@ function machinesOf(raw) {
   return raw.machines || [];
 }
 
-// Loads the collectors the raw config names and validates it. The returned config is the same one `serve` would run.
+// Loads the collectors the raw config names and validates it. The returned config is the same one the engine would run.
 async function validated(raw) {
   const { registry, problems } = await loadCollectors(collectorPathsOf(raw));
   if (problems.length) throw new ConfigError(problems);

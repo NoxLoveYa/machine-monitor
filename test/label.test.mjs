@@ -6,7 +6,7 @@ import { buildView } from '../src/engine/view.mjs';
 import { deriveAlerts } from './support/alerts.mjs';
 import { normalizeState } from '../src/model/model.js';
 
-// Readable job titles (docs/ux-redesign/layout.md, "Job titles"): the launcher goes, the script or test name stays.
+// Readable job titles: the launcher goes, the script or test name stays.
 
 const LAUNCHED = /^(?:powershell|pwsh|bash -c|cmd \/c|node )/i;
 

@@ -1,5 +1,5 @@
 // Hot reload: watches the config file and applies a valid change to the running poller. An invalid file (or a deleted one) keeps the
-// running config and shows up as `config.error` in /api/state; the next valid save clears it. No collector code is loaded here: the
+// running config and shows up as `config.error` in the state; the next valid save clears it. No collector code is loaded here: the
 // registry from the start is used, so a changed collectorPaths only produces a warning.
 
 import { watchFile, unwatchFile, statSync } from 'node:fs';
@@ -47,7 +47,7 @@ export function createReloader({ file, registry, poller, config, log = () => {},
   let unwatch = null;
   let running = Promise.resolve();
 
-  // The `config` and `projects` parts of /api/state.
+  // The `config` and `projects` parts of the state.
   function view() {
     return {
       config: { version: state.version, generation: state.generation, loadedAt: state.loadedAt, error: state.error, warnings: clip(state.warnings), ...(state.steering ? { steering: state.steering } : {}) },

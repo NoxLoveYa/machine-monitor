@@ -1,5 +1,5 @@
-// The engine's alerts: which were read, the open episodes and the mutes, kept in one small JSON file (the web page keeps its own in
-// the browser). What is an alert, and when it is news, are the page's rules (public/notify-*.js).
+// The engine's alerts: which were read, the open episodes and the mutes, kept in one small JSON file.
+// What is an alert, and when it is news, are the rules of model/notify-*.js.
 
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';

@@ -49,7 +49,7 @@ export class Poller {
     this.stopped = false;
     this.started = false;
     this.pace = 1; // the engine polls this many times slower while the app's window is hidden
-    this.samples = createSamples(); // the last 5 minutes of every machine's loads, for GET /api/history
+    this.samples = createSamples(); // the last 5 minutes of every machine's loads, for history()
     this.machines = machines.map((m) => this.makeState(m));
     this.lastPatches = new Map(); // machine id -> (job id -> { journalId?, foldedInto?, inWorktreeOf? }): the links of the last snapshot in which the machine answered
   }
@@ -70,7 +70,7 @@ export class Poller {
       // `key` is the section id: the same collector may appear twice on a machine (two flag files), so the id alone is not unique.
       collectors: m.collectors.map((c, i) => ({ ...c, key: `${c.id}.${i}`, mod: this.registry.get(c.id).mod, lastRun: 0, result: null, memory: {} })),
       view: { health: {}, jobs: [], queues: [], notes: [] },
-      journals: [], // what the entry's job-journal collectors read (src/journal.mjs); served by journal(), not as part of the machine
+      journals: [], // what the entry's job-journal collectors read (src/journal.mjs); returned by journal(), not as part of the machine
     };
   }
 
@@ -341,19 +341,19 @@ export class Poller {
     return out;
   }
 
-  // What GET /api/state serves as `journal`: { entries, sources } (docs/job-journal.md). Entries are joined with the process rows of
+  // The journal: { entries, sources } (docs/job-journal.md). Entries are joined with the process rows of
   // the machines that answer; the rows themselves are marked by snapshot().
   journal(join = joinJournal(this.machines)) {
     return { entries: join.entries, sources: join.sources };
   }
 
-  // What GET /api/state serves of the machines: { machines, journal }. The join is worked out once for both.
+  // The state's part about the machines: { machines, journal }. The join is worked out once for both.
   state() {
     const join = joinJournal(this.machines);
     return { machines: this.snapshot(join), journal: this.journal(join) };
   }
 
-  // What GET /api/history serves: { generatedAt, machines: { id: [[t, cpu, mem, gpu], …] } } for the last 5 minutes.
+  // The history: { generatedAt, machines: { id: [[t, cpu, mem, gpu], …] } } for the last 5 minutes.
   history() {
     const now = this.now();
     return { generatedAt: now, windowS: WINDOW_MS / 1000, machines: this.samples.export(now) };
@@ -419,7 +419,7 @@ export class Poller {
         updatedAt: m.updatedAt,
         ageMs: m.updatedAt ? t - m.updatedAt : null,
         intervalMs: m.cfg.intervalMs,
-        // the waits a hidden window added are not silence: the staleness rule (public/model.js) must not count them
+        // the waits a hidden window added are not silence: the staleness rule (model/model.js) must not count them
         timeoutMs: m.cfg.timeoutMs + ((m.paced || 1) - 1) * m.cfg.intervalMs,
         collectorErrors: m.collectorErrors,
         ...(queue ? { queue } : {}),

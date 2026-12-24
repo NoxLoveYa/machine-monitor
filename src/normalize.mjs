@@ -1,4 +1,4 @@
-// Cleans what a collector's parse() returns, so a buggy collector cannot break the page or the API.
+// Cleans what a collector's parse() returns, so a buggy collector cannot break the engine or the app.
 
 import { createHash } from 'node:crypto';
 import { compile } from './template.mjs';
@@ -12,7 +12,7 @@ const TONES = new Set(['blue', 'green', 'orange', 'red', 'gray']);
 // A project id that does not follow the id rule is dropped, not repaired.
 const projectId = (v) => (typeof v === 'string' && ID.test(v) ? v : undefined);
 
-// A job without an id gets one from its content, so the page keeps the same row from poll to poll.
+// A job without an id gets one from its content, so it stays the same job from poll to poll.
 const stableId = (machine, kind, label) => `job-${createHash('sha1').update([machine, kind, label].join('\0')).digest('hex').slice(0, 10)}`;
 
 const list = (v, max, f) => (Array.isArray(v) ? v.slice(0, max).map(f).filter((x) => x !== undefined && x !== null) : undefined);
@@ -95,7 +95,7 @@ function job(j, machine) {
     cpu: num(j.cpu),
     rssBytes: num(j.rssBytes),
     children: num(j.children),
-    // Internal: the command lines the job policy is matched on (src/policy.mjs removes it before the job is served).
+    // Internal: the command lines the job policy is matched on (src/policy.mjs removes it before the job leaves the engine).
     policyText: list(j.policyText, 17, (t) => str(t, 1600)),
     // Internal: the process ids of the job, its root first (src/journal.mjs folds a dispatcher into its job by them; removed with policyText).
     pids: list(j.pids, 64, (p) => (Number.isInteger(p) && p >= 0 ? p : undefined)),
@@ -163,7 +163,7 @@ function health(h) {
   return out;
 }
 
-// Two jobs with the same id would share one row on the page: the later ones get a counter, bumped past any id already taken
+// Two jobs with the same id would be one job to the app: the later ones get a counter, bumped past any id already taken
 // (['x', 'x', 'x-2'] -> x, x-2, x-2-2).
 function uniqueIds(jobs) {
   const seen = new Map();
@@ -188,7 +188,7 @@ export function normalizeResult(r, machine = '') {
   if (Array.isArray(r.annotations)) out.annotations = r.annotations.slice(0, 20).map(annotation);
   if (r.journal && typeof r.journal === 'object') out.journal = normalizeJournal(r.journal, machine);
   if (r.history && typeof r.history === 'object') out.history = normalizeHistory(r.history);
-  const queueMachines = normalizeSnapshot(r.queueMachines); // the scheduler's machines snapshot (src/queuestate.mjs); read by the poller, never served as is
+  const queueMachines = normalizeSnapshot(r.queueMachines); // the scheduler's machines snapshot (src/queuestate.mjs); read by the poller, never passed on as is
   if (queueMachines) out.queueMachines = queueMachines;
   return out;
 }

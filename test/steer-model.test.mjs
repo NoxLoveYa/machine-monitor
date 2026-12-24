@@ -1,4 +1,4 @@
-// The steering figures (public/steer-model.js): wait, idle capacity, lost time, repeats, the desktop decision. Invented names.
+// The steering figures (src/model/steer-model.js): wait, idle capacity, lost time, repeats, the desktop decision. Invented names.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -11,7 +11,7 @@ const MIN = 60_000;
 const nameOf = (k) => ({ laptop: 'Laptop', mac: 'Mac', desk: 'Desktop' })[k] ?? k;
 let seq = 0;
 
-// An entry as the page holds it (src/journal.mjs serves it): times in ms, every list a list.
+// An entry as the models hold it (src/journal.mjs joins it): times in ms, every list a list.
 function entry(over = {}) {
   const id = over.id ?? `e${++seq}`;
   return {
