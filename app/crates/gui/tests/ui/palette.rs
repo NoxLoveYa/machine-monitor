@@ -163,7 +163,7 @@ fn a_screen_reader_hears_the_results() {
     c.named(Groupbox, "Find and do");
     let job = c.named(
         ListItem,
-        "cargo test api-server. Job. 39 %, Testing, 94 of 240 tests, Workstation",
+        "cargo test api-server. Job. 40 %, Testing, 96 of 240 tests, Workstation",
     );
     // What is chosen is said, because the focus stays in the field.
     render();
