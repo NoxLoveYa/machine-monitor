@@ -1,6 +1,7 @@
 // The job journal as it is read (docs/job-journal.md): which jobs a scheduler placed where and why. Pure: no DOM, no clock (the
 // time is an argument), and it imports nothing but format.js, so model.js and list-model.js can build on it.
 //   windowOf     the entries that count: the live ones and the newest 100 finished
+//   splitStats   how the jobs of that window were split over the machines, and per class
 //   placementWords, waitWords, timelineOf, outcomeWords   the sentences of a job
 // The counting rules are the plan's (shared with the scheduler's own history report, and tested against the same fixture): only leaf
 // entries count (a group entry is a gate), a leaf ran on the machine of its last attempt, busy time sums the attempts that ended.
@@ -101,6 +102,86 @@ export function windowOf(entries, keep = KEEP) {
   const live = entries.filter(isLiveEntry);
   const finished = entries.filter((e) => !isLiveEntry(e)).sort((a, b) => endedOf(b) - endedOf(a)).slice(0, keep);
   return { live, finished, all: [...live, ...finished] };
+}
+
+const medianOf = (list) => {
+  if (!list.length) return null;
+  const s = [...list].sort((a, b) => a - b);
+  const mid = s.length >> 1;
+  return s.length % 2 ? s[mid] : Math.floor((s[mid - 1] + s[mid]) / 2);
+};
+const bump = (o, k, n = 1) => {
+  o[k] = (o[k] || 0) + n;
+};
+// A live entry whose dispatcher process is gone: nothing updates it, so it is neither running nor waiting (the same test as model.js).
+const isGone = (e) => isLiveEntry(e) && (e.dispatcherGone === true || e.ownerAlive === false);
+
+// The figures of a window of entries. -> { window: { finished, live, groups, waiting, nowhere: { jobs, infra } }, gone,
+//   machines: { name: { jobs, busyMs, infraMs, fallbacks, owner, failures, infra, byClass: { class: busyMs }, classJobs: { class: n } } },
+//   classes:  { name: { preferred, total, ranThere, elsewhere: { machine: n }, fallbacks, failures, nowhere, medianWaitMs } } }
+// Every entry of the window is in exactly one count: a gate (groups), a live job on no machine yet (waiting), a finished job that ran
+// on no machine (nowhere), or a job of a machine (machines[..].jobs), so finished + live = groups + waiting + nowhere.jobs + the jobs of the machines.
+export function splitStats(entries, keep = KEEP) {
+  const w = windowOf(entries, keep);
+  const machines = {};
+  const classes = {};
+  const waits = {};
+  const nowhere = { jobs: 0, infra: 0 };
+  let waiting = 0;
+  const machine = (name) => (machines[name] ??= { jobs: 0, busyMs: 0, infraMs: 0, fallbacks: 0, owner: 0, failures: 0, infra: 0, byClass: {}, classJobs: {} });
+  const klass = (name) => (classes[name] ??= { preferred: null, total: 0, ranThere: 0, elsewhere: {}, fallbacks: 0, failures: 0, nowhere: 0, medianWaitMs: null });
+  for (const e of w.all) {
+    if (isGroup(e)) continue;
+    const cls = e.class || 'other';
+    for (const a of e.attempts) {
+      const start = num(a.started);
+      const end = num(a.ended);
+      if (!a.machine || start === undefined || end === undefined) continue; // a live attempt adds no busy time
+      const ms = Math.max(0, end - start);
+      const m = machine(a.machine);
+      m.busyMs += ms;
+      if (a.outcome === 'infra') m.infraMs += ms;
+      bump(m.byClass, cls, ms);
+    }
+    const on = machineOf(e);
+    if (!on) {
+      // it is on no machine: a live one waits for a place; a finished one ran nowhere (an infra failure that never got a machine)
+      if (isLiveEntry(e)) waiting++;
+      else {
+        nowhere.jobs++;
+        if (isInfra(e)) nowhere.infra++;
+        klass(cls).nowhere++;
+      }
+      continue;
+    }
+    const m = machine(on);
+    m.jobs++;
+    bump(m.classJobs, cls);
+    if (e.placement?.kind === 'fallback') m.fallbacks++;
+    if (e.placement?.kind === 'owner') m.owner++;
+    if (isFailure(e)) m.failures++;
+    if (isInfra(e)) m.infra++;
+    const c = klass(cls);
+    c.preferred ??= e.placement?.preferred || null; // the newest entry that knows it (the window is newest first)
+    c.total++;
+    if (e.placement?.kind === 'fallback') c.fallbacks++;
+    if (isFailure(e)) c.failures++;
+    const waited = num(e.times?.started) !== undefined && num(e.times?.requested) !== undefined ? e.times.started - e.times.requested : undefined;
+    if (waited !== undefined) (waits[cls] ??= []).push(waited);
+  }
+  // where each class ran, against its preferred machine (known once every entry has been seen), and the median wait
+  for (const [name, c] of Object.entries(classes)) {
+    for (const e of w.all) {
+      if (isGroup(e) || (e.class || 'other') !== name) continue;
+      const on = machineOf(e);
+      if (!on) continue;
+      if (c.preferred && on === c.preferred) c.ranThere++;
+      else bump(c.elsewhere, on);
+    }
+    c.medianWaitMs = medianOf(waits[name] || []);
+  }
+  // `gone`: the live entries whose dispatcher is gone (they are in `window.live` and in the machines' counts, but nothing runs them)
+  return { window: { finished: w.finished.length, live: w.live.length, groups: w.all.filter(isGroup).length, waiting, nowhere }, gone: w.live.filter(isGone).length, machines, classes };
 }
 
 // --- words
