@@ -40,6 +40,7 @@ MinVersion=10.0
 DisableProgramGroupPage=yes
 DisableReadyPage=yes
 WizardStyle=modern
+SetupIconFile=..\assets\icon.ico
 UninstallDisplayIcon={app}\{#AppExe}
 OutputDir=output
 OutputBaseFilename=machine-monitor-{#AppVersion}-windows-x64-setup
