@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
@@ -63,12 +63,26 @@ test('local Linux/macOS: a timeout frees the poll at once and kills the shell an
   assert.equal(await gone(sleeper), true, 'the background process is gone');
 });
 
-test('local Windows: a timeout frees the poll at once and the process tree is gone', { skip: !isWindows && 'Windows only' }, async () => {
-  const started = Date.now();
+test('local Windows: a timeout frees the poll at once and the process tree is gone', { skip: !isWindows && 'Windows only' }, async (t) => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'mm-run-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const started = path.join(dir, 'started');
+  // The poll's clock stands until the test moves it: powershell can take as long as it likes to start, however loaded the machine.
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   // powershell prints its pid, then starts a child powershell that sleeps: taskkill /t must take both.
-  const script = '$PID; $c = Start-Process -PassThru -NoNewWindow powershell -ArgumentList "-NoProfile","-Command","Start-Sleep 30"; $c.Id; Start-Sleep 30';
-  const r = await run(localWindows(4000), script);
-  assert.ok(Date.now() - started < 9000, `took ${Date.now() - started} ms`);
+  const script = `$PID; $c = Start-Process -PassThru -NoNewWindow powershell -ArgumentList "-NoProfile","-Command","Start-Sleep 90"; $c.Id; Set-Content -LiteralPath '${started}' x; Start-Sleep 90`;
+  let settled = false;
+  const pending = run(localWindows(4000), script).finally(() => (settled = true));
+  // a look more after the file is there: by then what was written to the pipe before it has been read
+  for (let seen = 0; seen < 2 && !settled; seen += existsSync(started)) await new Promise((resolve) => { const i = setInterval(() => resolve(clearInterval(i)), 50); });
+  t.mock.timers.tick(3999);
+  await new Promise(setImmediate);
+  assert.equal(settled, false, 'not before its time');
+  t.mock.timers.tick(1);
+  await new Promise(setImmediate);
+  assert.equal(settled, true, 'at once: it does not wait for what keeps the pipes open');
+  t.mock.timers.reset();
+  const r = await pending;
   assert.equal(r.ok, false);
   assert.match(r.error, /timed out after 4 s/);
   const pids = r.stdout.split(/\r?\n/).map((l) => Number(l.trim())).filter((n) => n > 4);
