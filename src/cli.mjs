@@ -13,7 +13,7 @@ import { createReloader, fileStamp } from './reload.mjs';
 import { Poller } from './poller.mjs';
 import { killAll } from './runner.mjs';
 import { createServer, newToken } from './server.mjs';
-import { demoHistory, demoState } from './demo.mjs';
+import { demoHistory, demoState, SCENARIOS } from './demo.mjs';
 import { systemExecutable } from './executables.mjs';
 import { scan, scanHistory, formatHits } from './leakcheck.mjs';
 
@@ -43,6 +43,7 @@ Options:
   --lan             listen on all interfaces; every request then needs the token printed at start
   --no-browser      do not open the page
   --demo            serve with three invented machines (no config needed)
+  --scenario <name> with --demo: busy (default), idle, or away (one machine switched off, one not answering)
   --history         with leakcheck: scan the whole git history too
   -h, --help        this text
 `;
@@ -84,10 +85,13 @@ async function serve(values) {
   let getHistory;
   let stop = () => {};
   let port = values.port !== undefined ? Number(values.port) : undefined;
+  if (values.scenario !== undefined && !values.demo) throw new UsageError('--scenario needs --demo');
   if (values.demo) {
     const startedAt = Date.now();
-    getState = () => demoState(startedAt);
-    getHistory = () => demoHistory(startedAt);
+    const scenario = values.scenario ?? 'busy';
+    if (!SCENARIOS.includes(scenario)) throw new UsageError(`--scenario must be one of ${SCENARIOS.join(', ')}`);
+    getState = () => demoState(startedAt, undefined, scenario);
+    getHistory = () => demoHistory(startedAt, undefined, scenario);
     port ??= 8787;
   } else {
     const file = resolveConfigFile(values);
@@ -185,6 +189,7 @@ const OPTIONS = {
   lan: { type: 'boolean' },
   'no-browser': { type: 'boolean' },
   demo: { type: 'boolean' },
+  scenario: { type: 'string' },
   history: { type: 'boolean' },
   ssh: { type: 'string' },
   'ssh-port': { type: 'string' },
@@ -207,7 +212,7 @@ const ID_COMMANDS = { add: addMachine, remove: removeMachine, expand: expandMach
 // ignored (`add x --port 2222` writing an entry without an ssh port) is worse than a refusal.
 const GLOBAL_OPTIONS = ['config', 'profile', 'help'];
 const COMMAND_OPTIONS = {
-  serve: ['port', 'lan', 'no-browser', 'demo'],
+  serve: ['port', 'lan', 'no-browser', 'demo', 'scenario'],
   init: [],
   check: [],
   add: ['ssh', 'ssh-port', 'key', 'os', 'name', 'root', 'paused', 'no-probe', 'dry-run'],

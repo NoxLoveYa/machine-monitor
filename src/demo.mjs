@@ -1,19 +1,34 @@
 // Demo mode: three invented machines with slowly changing numbers. Used for screenshots and for trying the page without config.
+// Scenarios (`--scenario`): busy (the default: five projects at once, a failure, jobs that wait), idle (nothing runs or waits) and
+// away (one machine the scheduler switched off, one that does not answer).
 
 import { sampleOf, WINDOW_MS } from './history.mjs';
 
 const GB = 1024 ** 3;
 const wave = (t, period, lo, hi, phase = 0) => lo + ((Math.sin((t / period) * 2 * Math.PI + phase) + 1) / 2) * (hi - lo);
 
-// The one invented project of the demo: its cargo jobs are its two worktrees.
+export const SCENARIOS = ['busy', 'idle', 'away'];
+
+// The one project of the demo's config: its cargo jobs are its two worktrees. The others (atlas-web, game-tools) are known only from the
+// job journal, and the two Ghidra files only from their process.
 const PROJECT = { id: 'workspace', name: 'Workspace' };
+
+// The lines a test run has written after `t` seconds: one more every three seconds, the last 24 kept.
+const TESTS = ['routes::health_is_public', 'routes::unknown_path_is_404', 'auth::expired_token_is_refused', 'auth::token_survives_restart', 'retry::backs_off_twice', 'retry::gives_up_after_five', 'store::writes_are_atomic', 'store::reads_during_compaction', 'limits::burst_is_smoothed', 'limits::per_key_counters'];
+function testLog(startedAt, t) {
+  const done = Math.min(236, 96 + Math.floor(t / 3));
+  return Array.from({ length: 24 }, (_, i) => {
+    const n = done - 23 + i;
+    return `${new Date(startedAt + (n - 96) * 3000).toISOString().slice(11, 19)} INFO  test ${TESTS[n % TESTS.length]} ... ok`;
+  });
+}
 
 const INTERVAL_MS = 5000;
 const OFFSET_MS = { workstation: 0, 'build-box': 1700, 'studio-mac': 3100 }; // each machine reports at its own moment of the interval
 
 // The demo's job journal (docs/job-journal.md): what /api/state serves as `journal`, in the monitor's clock. The running test is the
 // `workstation` job 'b'; the finished ones are a few minutes to an hour old.
-function demoJournal(now) {
+function demoJournal(now, scenario) {
   const min = 60_000;
   const attempt = (n, machine, startedAgo, endedAgo, outcome, extra = {}) => ({
     n, machine, started: now - startedAgo * min, ended: endedAgo === null ? undefined : now - endedAgo * min, outcome, exit: undefined, reason: undefined, runId: `20260102-0${n}${machine.length}-${n}a1f`, log: undefined, link: [`20260102-0${n}${machine.length}-${n}a1f`], ...extra,
@@ -47,6 +62,30 @@ function demoJournal(now) {
       attempts: [attempt(1, 'studio-mac', 54, 53, 'infra', { exit: 3, reason: 'push failed' }), attempt(2, 'build-box', 53, 50, 'ok', { exit: 0 })],
     }),
   ];
+  // the projects the config does not name: the journal carries only their name, so each is its own group
+  const elsewhere = (project, worktree) => ({ project, projectId: undefined, worktree });
+  const on = (machine, status, jobId, ago, id) => ({
+    ranOn: machine, ranOnStatus: status, times: { requested: now - (ago + 1) * min, started: now - ago * min },
+    placement: { kind: 'fastest', machine, preferred: machine, reason: 'fastest free', skipped: [] }, attempts: [attempt(1, machine, ago, null, 'running', { link: [id] })], links: [{ machine, jobId }],
+  });
+  entries.push(
+    entry('demo-web', { ...live, ...elsewhere('atlas-web', 'checkout-flow'), label: 'npm run build', command: 'npm run build -- --mode production', kind: 'build', class: 'portable', ...on('build-box', 'degraded', 'w', 4, 'demo-web') }),
+    entry('demo-bench', { ...live, ...elsewhere('game-tools', 'mesh-packer'), label: 'cargo bench -p mesh-packer', kind: 'bench', class: 'portable', ...on('build-box', 'degraded', 'x', 11, 'demo-bench') }),
+    entry('demo-render', { ...live, ...elsewhere('game-tools', 'turntable'), label: 'render turntable', command: 'blender -b turntable.blend -a', kind: 'render', class: 'portable', ...on('studio-mac', 'online', 'r', 16, 'demo-render') }),
+    entry('demo-wait-web', {
+      ...elsewhere('atlas-web', 'checkout-flow'), state: 'waiting', label: 'npm run e2e', kind: 'test', class: 'portable', exit: null, outcome: null, ranOn: null, ranOnStatus: null, updated: now - 3000, ownerAlive: true, originAlive: true,
+      wait: { since: now - 7 * min, position: 1, of: 1, machines: [{ machine: 'studio-mac', why: 'slot taken' }] }, placement: null, times: { requested: now - 7 * min }, attempts: [],
+    }),
+    entry('demo-wait-game', {
+      ...elsewhere('game-tools', 'mesh-packer'), state: 'waiting', label: 'cargo test -p mesh-packer', kind: 'test', class: 'win-run', exit: null, outcome: null, ranOn: null, ranOnStatus: null, updated: now - 3000, ownerAlive: true, originAlive: true,
+      wait: { since: now - 40_000, position: 2, of: 2, machines: [{ machine: 'build-box', why: 'slot taken' }] }, placement: null, times: { requested: now - 40_000 }, attempts: [],
+    }),
+    entry('demo-web-failed', {
+      ...elsewhere('atlas-web', 'main'), label: 'npm test', command: 'npm test -- --ci', state: 'failed', exit: 1, outcome: 'failed', class: 'portable', ranOn: 'studio-mac', ranOnStatus: 'online',
+      placement: { kind: 'fastest', machine: 'studio-mac', preferred: 'studio-mac', reason: 'fastest free', skipped: [] },
+      times: { requested: now - 9 * min, started: now - 8 * min, ended: now - 6 * min }, updated: now - 6 * min, attempts: [attempt(1, 'studio-mac', 8, 6, 'failed', { exit: 1, reason: '2 tests failed' })],
+    }),
+  );
   // a job whose dispatcher died: still `running` on the build box, nobody updates it any more
   entries.push(entry('demo-gone', {
     ...live, label: 'cargo test -p scheduler', class: 'win-run', ranOn: 'build-box', ranOnStatus: 'degraded', updated: now - 14 * min, ownerAlive: false, originAlive: false, dispatcherGone: true,
@@ -83,26 +122,50 @@ function demoJournal(now) {
       attempts: [attempt(1, on, ago + took, ago, failed ? 'failed' : 'ok', { exit: failed ? 101 : 0, runId: `demo-h${i}-run`, link: [`demo-h${i}-run`] })],
     }));
   }
+  const shown = scenario === 'idle' ? entries.filter((e) => !['running', 'waiting'].includes(e.state)) : entries;
+  if (scenario === 'away') for (const e of shown) if (e.ranOn === 'build-box') e.ranOnStatus = 'offline';
   return {
-    entries,
-    sources: [{ machine: 'workstation', name: 'job-journal', ok: true, entries: entries.length, live: 3, skipped: { unknownSchema: 0, bad: 0, big: 0, more: 0 } }],
+    entries: shown,
+    sources: [{ machine: 'workstation', name: 'job-journal', ok: true, entries: shown.length, live: shown.filter((e) => ['running', 'waiting'].includes(e.state)).length, skipped: { unknownSchema: 0, bad: 0, big: 0, more: 0 } }],
   };
 }
 
 // What /api/state serves: { config, projects, machines, journal }. Every machine reports every INTERVAL_MS, as a real one does: its numbers
 // (and `updatedAt`) are those of its last report and change once per interval, not at every request.
-export function demoState(startedAt, now = Date.now()) {
-  const state = snapshot(startedAt, now);
-  state.journal = demoJournal(now);
+export function demoState(startedAt, now = Date.now(), scenario = 'busy') {
+  const state = snapshot(startedAt, now, scenario);
+  state.journal = demoJournal(now, scenario);
   state.machines = state.machines.map((m) => {
+    if (m.status === 'offline') return m;
     const at = now - ((((now - OFFSET_MS[m.id]) % INTERVAL_MS) + INTERVAL_MS) % INTERVAL_MS);
-    return { ...snapshot(startedAt, at).machines.find((x) => x.id === m.id), updatedAt: at, ageMs: now - at };
+    return { ...snapshot(startedAt, at, scenario).machines.find((x) => x.id === m.id), updatedAt: at, ageMs: now - at };
   });
   return state;
 }
 
-// Everything at the moment `now`, every machine as if it had just reported.
-function snapshot(startedAt, now) {
+// Everything at the moment `now`, every machine as if it had just reported, as the scenario has it.
+function snapshot(startedAt, now, scenario = 'busy') {
+  const state = busy(startedAt, now);
+  const [workstation, buildBox, mac] = state.machines;
+  if (scenario === 'idle') {
+    for (const m of state.machines) {
+      m.jobs = m.jobs.filter((j) => j.state === 'done' || j.state === 'failed');
+      m.queues = [];
+      m.notes = [];
+      m.health.cpu.pct = 1 + m.health.cpu.pct / 14;
+      for (const g of m.health.gpus ?? []) Object.assign(g, { util: Math.round(g.util / 40), powerW: 21, temp: 38 });
+    }
+    Object.assign(buildBox, { status: 'online', error: null });
+  } else if (scenario === 'away') {
+    // the build box stopped answering 14 minutes before the demo started; the scheduler was told to leave the Mac alone
+    Object.assign(buildBox, { status: 'offline', error: 'ssh: connect timed out', updatedAt: startedAt - 14 * 60_000, ageMs: now - startedAt + 14 * 60_000 });
+    Object.assign(mac, { queue: { state: 'disabled', reason: 'travelling with it', until: startedAt + 26 * 3_600_000 }, jobs: mac.jobs.filter((j) => j.state === 'failed') });
+    workstation.queues = [];
+  }
+  return state;
+}
+
+function busy(startedAt, now) {
   const t = (now - startedAt) / 1000;
   const base = (id, name, os, transport, projects = []) => ({ id, name, os, transport, paused: false, projects, status: 'online', error: null, updatedAt: now, ageMs: 0, intervalMs: INTERVAL_MS, collectorErrors: {} });
   const workstation = {
@@ -130,7 +193,10 @@ function snapshot(startedAt, now) {
         ],
         sections: [{ title: 'Compiling now (6 rustc in parallel, longest first)', items: [{ label: 'regex_syntax · lib · ed. 2021 · opt 0', value: 41, kind: 'duration' }, { label: 'parser_core · lib · ed. 2021 · opt 0', value: 23, kind: 'duration' }, { label: 'serde_derive · proc-macro · ed. 2021 · opt 0', value: 9, kind: 'duration' }] }],
       },
-      { id: 'b', kind: 'test', label: 'cargo test', project: 'api-server', projectId: PROJECT.id, worktree: 'api-server', journalId: 'workstation/job-journal/demo-run', state: 'running', elapsedSec: 71 + t, cpu: wave(t, 13, 90, 260), rssBytes: 0.9 * GB, children: 5 },
+      { id: 'b', kind: 'test', label: 'cargo test', project: 'api-server', projectId: PROJECT.id, worktree: 'api-server', journalId: 'workstation/job-journal/demo-run', state: 'running', elapsedSec: 71 + t, cpu: wave(t, 13, 90, 260), rssBytes: 0.9 * GB, children: 5,
+        progress: { done: Math.min(236, 96 + Math.floor(t / 3)), total: 240, unit: 'tests', label: `${Math.min(236, 96 + Math.floor(t / 3))} of 240 tests` },
+        log: testLog(startedAt, t),
+      },
       {
         id: 'c', kind: 'analysis', label: 'Ghidra · sample-app', project: 'sample-app.exe', detail: 'DecompilerSwitchAnalyzer · found 214 switch tables', state: 'running', elapsedSec: 1130 + t, cpu: wave(t, 19, 95, 130), rssBytes: 11.8 * GB,
         progress: { label: 'phase 4 · DecompilerSwitchAnalyzer' },
@@ -159,9 +225,14 @@ function snapshot(startedAt, now) {
       cpu: { pct: wave(t, 29, 82, 97, 1), cores: 8 },
       mem: { total: 32 * GB, used: wave(t, 37, 21.2, 23.4) * GB },
       disks: [{ name: '/', total: 512 * GB, free: 233 * GB }, { name: '/srv/cache', total: 1000 * GB, free: 640 * GB }],
-      power: { source: 'ac', percent: null, charging: false, mode: 'performance', sleepDisabled: false },
+      power: { source: 'ac', percent: 96, charging: false, mode: 'performance', sleepDisabled: false }, // a laptop on its charger
     },
-    jobs: [],
+    jobs: [
+      { id: 'w', kind: 'build', label: 'npm run build', project: 'atlas-web', journalId: 'workstation/job-journal/demo-web', state: 'running', elapsedSec: 240 + t, cpu: wave(t, 15, 210, 340), rssBytes: 1.7 * GB, children: 9,
+        progress: { done: 71, total: 100, unit: '%', label: 'bundling the checkout page', etaSeconds: 95 } },
+      { id: 'x', kind: 'bench', label: 'cargo bench', project: 'game-tools', journalId: 'workstation/job-journal/demo-bench', state: 'running', elapsedSec: 660 + t, cpu: wave(t, 23, 300, 420), rssBytes: 0.6 * GB, children: 2,
+        progress: { label: 'warming up pack_large' } },
+    ],
     queues: [],
     notes: [
       { id: 'flag', label: 'Busy flag', value: 'busy', detail: 'nightly benchmark run', tone: 'orange' },
@@ -178,7 +249,11 @@ function snapshot(startedAt, now) {
       power: { source: 'ac', percent: 83, charging: false, mode: 'Automatic', sleepDisabled: true },
     },
     jobs: [
-      { id: 'h', kind: 'analysis', label: 'Ghidra · app-bundle-old', detail: 'out of memory (Java heap space)', state: 'failed', finishedAgoSec: 240, durationSec: 2520 },
+      { id: 'h', kind: 'analysis', label: 'Ghidra · app-bundle-old', detail: 'out of memory (Java heap space)', state: 'failed', finishedAgoSec: 240, durationSec: 2520,
+        stats: [{ label: 'Peak memory', value: 7.9 * GB, kind: 'bytes' }, { label: 'Heap limit', value: 8 * GB, kind: 'bytes' }, { label: 'Exit code', value: 1, kind: 'number' }],
+        log: ['2026-01-02 02:22:10 INFO  (AutoAnalysisManager) analysis started', '2026-01-02 02:41:57 INFO  (DecompilerSwitchAnalyzer) found 96 switch tables', '2026-01-02 02:58:03 WARN  (DecompInterface) heap at 91 %', '2026-01-02 03:03:46 WARN  (DecompInterface) heap at 98 %', '2026-01-02 03:04:09 ERROR (AutoAnalysisManager) java.lang.OutOfMemoryError: Java heap space', '2026-01-02 03:04:10 ERROR (HeadlessAnalyzer) analysis failed'] },
+      { id: 'r', kind: 'render', label: 'render turntable', project: 'game-tools', journalId: 'workstation/job-journal/demo-render', state: 'running', elapsedSec: 960 + t, cpu: wave(t, 27, 480, 610), rssBytes: 4.2 * GB, children: 1,
+        progress: { done: Math.min(238, 83 + Math.floor(t / 9)), total: 240, unit: 'frames', label: `frame ${Math.min(238, 83 + Math.floor(t / 9))} of 240`, etaSeconds: 1320 } },
       { id: 'g', kind: 'analysis', label: 'Ghidra · app-bundle', project: 'app-bundle.exe', detail: 'PEFunctionsThatDoNotReturn · no-return names loaded', state: 'running', elapsedSec: 507 + t, cpu: wave(t, 21, 98, 112), rssBytes: 6.7 * GB, quietSec: 12 },
     ],
     queues: [],
@@ -192,12 +267,12 @@ function snapshot(startedAt, now) {
 }
 
 // What /api/history serves in the demo: the last 5 minutes, one sample per report of each machine, from the same waves as the state.
-export function demoHistory(startedAt, now = Date.now()) {
+export function demoHistory(startedAt, now = Date.now(), scenario = 'busy') {
   const machines = {};
-  for (const m of demoState(startedAt, now).machines) {
+  for (const m of demoState(startedAt, now, scenario).machines) {
     const rows = [];
     for (let at = m.updatedAt; at > now - WINDOW_MS; at -= m.intervalMs) {
-      const past = snapshot(startedAt, at).machines.find((x) => x.id === m.id); // the machine's report at that time
+      const past = snapshot(startedAt, at, scenario).machines.find((x) => x.id === m.id); // the machine's report at that time
       const s = sampleOf(past.health);
       rows.unshift([at, s.cpu, s.mem, s.gpu]);
     }
