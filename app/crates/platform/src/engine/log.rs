@@ -154,6 +154,9 @@ mod tests {
             );
             assert_eq!(log.drain(output.as_bytes()), error);
         }
-        assert_eq!(log.drain(&b"killed\n\nNode.js v22.0.0\n"[..]), "Node.js v22.0.0");
+        assert_eq!(
+            log.drain(&b"killed\n\nNode.js v22.0.0\n"[..]),
+            "Node.js v22.0.0"
+        );
     }
 }
