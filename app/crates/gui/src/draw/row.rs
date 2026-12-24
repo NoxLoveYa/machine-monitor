@@ -74,12 +74,39 @@ impl Row {
             Glow::Running(Some(_)) => (self.hue, 0.10),
             Glow::Running(None) => (self.hue, 0.55),
             Glow::Waiting => (self.hue, 0.04),
-            Glow::Failed => (hues::EMBER, 0.85),
+            Glow::Failed => (hues::EMBER, 0.60),
             Glow::Over => (self.hue, 0.0),
         }
     }
 
+    /// On a light card a key without light is light, too.
+    fn on_paper(&self, brightness: f32) -> Color {
+        match self.glow {
+            Glow::Running(_) => {
+                let on = ((brightness - AHEAD) / (0.9 - AHEAD)).clamp(0.0, 1.0);
+                super::mix(hues::PAPER, self.hue, on)
+            }
+            Glow::Waiting => super::mix(hues::PAPER_WAITING, self.hue, 0.10),
+            Glow::Failed => hues::FAILED,
+            Glow::Over => hues::PAPER,
+        }
+    }
+
     pub fn draw(&self, canvas: &mut Canvas, rect: Rect, phase: f32) {
+        self.keys(canvas, rect, |i, count| {
+            let brightness = self.brightness(i, count, phase);
+            self.color().map(|v| v * brightness)
+        });
+    }
+
+    /// The same on a light card, where the light stands still.
+    pub fn draw_on_paper(&self, canvas: &mut Canvas, rect: Rect) {
+        self.keys(canvas, rect, |i, count| {
+            self.on_paper(self.brightness(i, count, 0.0))
+        });
+    }
+
+    fn keys(&self, canvas: &mut Canvas, rect: Rect, color: impl Fn(usize, usize) -> Color) {
         let height = rect.height();
         let gap = (height * 0.16).clamp(1.0, 5.0).round();
         let count = ((rect.width() + gap) / (height * WIDE + gap))
@@ -90,8 +117,7 @@ impl Row {
         for i in 0..count {
             let left = rect.x0 + i as f32 * step;
             let key = Rect::new(left, rect.y0, step - gap, height).whole();
-            let brightness = self.brightness(i, count, phase);
-            draw_key(canvas, key, self.color().map(|v| v * brightness));
+            draw_key(canvas, key, color(i, count));
         }
     }
 }

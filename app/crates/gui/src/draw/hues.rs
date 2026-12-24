@@ -6,7 +6,7 @@ use super::Color;
 
 pub const ALL: [Color; 8] = [
     [243.0, 169.0, 59.0],  // amber
-    [240.0, 124.0, 92.0],  // coral
+    [236.0, 152.0, 120.0], // clay
     [228.0, 206.0, 98.0],  // straw
     [238.0, 130.0, 162.0], // rose
     [255.0, 140.0, 48.0],  // orange
@@ -16,12 +16,15 @@ pub const ALL: [Color; 8] = [
 ];
 
 /// The keys of a failure, and the light they give.
-pub const FAILED: Color = [214.0, 50.0, 30.0];
-pub const EMBER: Color = [255.0, 74.0, 38.0];
+pub const FAILED: Color = [170.0, 40.0, 26.0];
+pub const EMBER: Color = [226.0, 62.0, 34.0];
 /// What waits: keys that are only just lit.
 pub const WAITING: Color = [74.0, 66.0, 56.0];
 /// What is over: no light.
 pub const OVER: Color = [52.0, 48.0, 44.0];
+/// Keys without light on a light card, and those of a job that waits there.
+pub const PAPER: Color = [214.0, 208.0, 198.0];
+pub const PAPER_WAITING: Color = [184.0, 174.0, 160.0];
 /// A job of no project.
 pub const NONE: Color = [222.0, 212.0, 196.0];
 

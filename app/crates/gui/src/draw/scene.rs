@@ -154,10 +154,21 @@ pub fn place(looks: &[Look], focus: Focus, room: &Room) -> Vec<Placed> {
     placed
 }
 
+/// How much larger than usual the words and keys on a screen are: a large machine is read from further away.
+fn zoom(unit: f32, focus: Focus) -> f32 {
+    let usual = match focus {
+        Focus::All => 400.0,
+        Focus::Machine => 560.0,
+        Focus::Job => 760.0,
+    };
+    (unit / usual).clamp(1.0, 1.5)
+}
+
 fn lanes_on(body: Body, count: usize, focus: Focus, scale: f32) -> Placed {
     let room = body.room();
     let (least, most, _) = sizes(focus);
     let named = room.width() >= NAMES_FROM * scale;
+    let scale = scale * zoom(body.unit / scale, focus);
     let (text, text_gap, gap, more) = if named {
         (TEXT, TEXT_GAP, LANE_GAP, MORE)
     } else {
@@ -304,7 +315,11 @@ pub fn card(row: &Row, width: usize, height: usize, scale: f32, dark: bool, on: 
         let level = limit.level(material.sheet, color, level * material.spill);
         mix(material.sheet, color, level)
     });
-    row.draw(&mut canvas, on, 0.0);
+    if dark {
+        row.draw(&mut canvas, on, 0.0);
+    } else {
+        row.draw_on_paper(&mut canvas, on);
+    }
     canvas.image()
 }
 
