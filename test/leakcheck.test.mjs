@@ -50,6 +50,20 @@ test('four numbers in the build part of a version are no address; an address in 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('the authors in the licence texts may have an address; nothing else in that file, nor an address elsewhere', () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'mm-leak-'));
+  try {
+    const mail = `bob${'@'}site.example`, ip = ['10', '1', '2', '3'].join('.');
+    const files = ['app/crates/gui/licences/THIRD-PARTY.md', 'THIRD-PARTY.md'];
+    mkdirSync(path.join(dir, 'app/crates/gui/licences'), { recursive: true });
+    for (const f of files) writeFileSync(path.join(dir, f), `${mail}\n${ip}\n`);
+    assert.deepEqual(scan(dir, { files, deny: [] }).map((h) => `${h.file}:${h.line}`), [`${files[0]}:2`, `${files[1]}:1`, `${files[1]}:2`]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('a deny-listed word in a file NAME is found too', () => {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'mm-leak-'));
   try {
