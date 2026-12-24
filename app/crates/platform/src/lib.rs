@@ -7,6 +7,7 @@
 //! - [`engine`]: the hidden engine process.
 #![cfg(windows)]
 
+pub mod autostart;
 pub mod dialog;
 pub mod hotkey;
 pub mod paths;
