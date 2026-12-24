@@ -4,11 +4,11 @@ use gui::{Screen, SettingsUi, Tokens, prefs::Settings};
 use platform::settings::Theme;
 use slint::{
     ComponentHandle,
-    platform::Key::{Escape, Return, Tab},
+    platform::Key::{Escape, PageDown, Return, Tab},
 };
 
 use crate::support::{
-    Ctx, press, samples,
+    Ctx, press, render, samples,
     settings::{ALT, CTRL, ESC, F9, Kept, SHIFT, WIN, hold, key_note, key_text, letter, release},
     settle,
     spoken::{
@@ -251,9 +251,16 @@ fn settings_and_licences_go_with_the_keys_alone() {
     assert_eq!(c.screen(), Screen::Licences);
     assert_eq!(
         focused(&c.window),
-        "Licences",
-        "the text takes the keys that scroll"
+        "Back to Settings",
+        "its head has the focus, not a frame around the text"
     );
+    let before = render();
+    press(&c, &[PageDown]);
+    assert!(
+        render().as_bytes() != before.as_bytes(),
+        "the keys scroll it from there"
+    );
+    assert_eq!(focused(&c.window), "Back to Settings");
     press(&c, &[Escape]);
     assert_eq!(c.screen(), Screen::Settings);
     assert_eq!(focused(&c.window), "Read them");

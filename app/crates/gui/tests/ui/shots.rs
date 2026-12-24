@@ -1,24 +1,47 @@
 //! Pictures of every screen for the eye, into the folder `MM_SHOTS` names. Without it they check that the screens draw.
 
 use gui::{
-    NowUi, Screen,
+    FocusMode, NowUi, Screen,
     protocol::{Message, Notice, Problem, Tone},
 };
-use slint::{ComponentHandle, platform::Key};
+use slint::{
+    ComponentHandle,
+    platform::{
+        Key::{self, Return, Tab},
+        WindowEvent::PointerExited,
+    },
+};
 
 use crate::support::{
     Ctx, choose, press, resize, right_click, samples,
     settings::{ALT, CTRL, Kept, hold, letter, release},
     settle, shot,
-    spoken::AccessibleRole::{Button, ListItem},
+    spoken::{
+        AccessibleRole::{self, Button, ListItem, Tab as Place},
+        focused,
+    },
 };
 
-/// Leaves the keyboard ring out: a window that is used with the mouse.
+/// A picture of a window that is used with the mouse: no focus ring and no message is left from what was before.
+fn page(c: &Ctx, name: &str) {
+    let keyboard = c.window.global::<FocusMode<'_>>().get_keyboard();
+    assert!(!keyboard, "{name}: a key moved the focus last");
+    assert_eq!(c.toast(), "", "{name}: a message is left");
+    shot(name);
+}
+
 fn both(c: &Ctx, name: &str) {
-    shot(&format!("{name}-dark"));
+    page(c, &format!("{name}-dark"));
     c.dark(false);
-    shot(&format!("{name}-light"));
+    page(c, &format!("{name}-light"));
     c.dark(true);
+}
+
+/// Goes to a page with a click in the bar; the pointer leaves the window then.
+fn open(c: &Ctx, role: AccessibleRole, name: &str) {
+    c.click_on(role, name);
+    c.window.window().dispatch_event(PointerExited);
+    settle();
 }
 
 #[test]
@@ -73,16 +96,17 @@ fn job() {
 }
 
 #[test]
-fn alerts_and_figures() {
+fn alerts() {
     let c = Ctx::with(samples::busy());
-    c.app.go(Screen::Alerts);
-    settle();
+    open(&c, Button, "Alerts");
     both(&c, "alerts");
     c.show(samples::calm());
-    shot("alerts-empty-dark");
+    page(&c, "alerts-empty-dark");
     c.show(samples::busy());
     right_click(&c, c.named(ListItem, "Not read. npm test").middle());
     choose(&c, "Mute notices");
+    // The arrow keys chose it here, a click would have too.
+    c.window.global::<FocusMode<'_>>().set_keyboard(false);
     both(&c, "mute");
     press(&c, &[Key::Escape]);
     c.app.set_in_front(true);
@@ -94,17 +118,50 @@ fn alerts_and_figures() {
         ..Notice::default()
     }));
     shot("notice-dark");
-    c.app.go(Screen::Figures);
-    settle();
+}
+
+#[test]
+fn figures() {
+    let c = Ctx::with(samples::busy());
+    open(&c, Place, "Figures");
     both(&c, "figures");
+    resize(760, 520);
+    settle();
+    page(&c, "figures-760x520-dark");
+}
+
+/// The pages as the keys reach them, at both sizes.
+#[test]
+fn focus() {
+    let c = Ctx::with(samples::busy());
+    Kept::default().given_to(&c);
+    for (width, height, size) in [(1100, 720, ""), (760, 520, "-760x520")] {
+        for (from, stop, name) in [
+            (Screen::Now, "Figures", "figures"),
+            (Screen::Now, "Alerts, ", "alerts"),
+            (Screen::Now, "Settings", "settings"),
+            (Screen::Settings, "Read them", "licences"),
+        ] {
+            resize(width, height);
+            c.app.go(from);
+            settle();
+            let there = (0..20).any(|_| {
+                press(&c, &[Tab]);
+                focused(&c.window).starts_with(stop)
+            });
+            assert!(there, "{stop}");
+            press(&c, &[Return]);
+            assert_ne!(c.screen(), from);
+            shot(&format!("{name}-focus{size}-dark"));
+        }
+    }
 }
 
 #[test]
 fn settings() {
     let c = Ctx::with(samples::busy());
     let kept = Kept::default().given_to(&c);
-    c.app.go(Screen::Settings);
-    settle();
+    open(&c, Button, "Settings");
     both(&c, "settings");
     c.click_on(Button, "Key for this window");
     shot("settings-recording-empty-dark");
@@ -116,17 +173,19 @@ fn settings() {
     both(&c, "settings-key-taken");
     c.app.back();
     resize(760, 520);
-    shot("small-settings-760x520-dark");
-    c.app.go(Screen::Alerts);
-    shot("small-alerts-dark");
-    c.app.go(Screen::Figures);
-    shot("small-figures-dark");
-    c.app.go(Screen::Licences);
-    resize(1100, 720);
-    c.app.go(Screen::Settings);
     settle();
-    c.click_on(Button, "Read them");
+    open(&c, Button, "Settings");
+    page(&c, "small-settings-760x520-dark");
+    open(&c, Button, "Alerts");
+    page(&c, "small-alerts-dark");
+    resize(1100, 720);
+    settle();
+    open(&c, Button, "Settings");
+    open(&c, Button, "Read them");
     both(&c, "licences");
+    resize(760, 520);
+    settle();
+    page(&c, "small-licences-dark");
 }
 
 #[test]
