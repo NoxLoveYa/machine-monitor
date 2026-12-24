@@ -1,4 +1,4 @@
-// Daily totals from the scheduler's history.csv (one CSV row per finished job; the format is in src/jobhistory.mjs). Optional: the page
+// Daily totals from the scheduler's history.csv (one CSV row per finished job; the format is in src/jobhistory.mjs). Optional: the app
 // shows a daily view when a machine has this collector, and works without it. The journal holds the last 100 jobs, about five hours; this
 // file holds every job, so it can say what a day cost. Read-only: the script prints the last `rows` lines of the file and changes nothing.
 //

@@ -1,10 +1,10 @@
 // The `view` message: everything the app draws, from one state of the monitor (docs/app-protocol.md).
 
-import { awayState, bytes, coarse, degrees, OS_NAME, queueLine, watts } from '../../public/format.js';
-import { buildList, groupText, machineWaitingRows } from '../../public/list-model.js';
-import { FAILED_FRESH_SEC, finishedAge, gpusOf, groupJobs, isLive, runFailures, sinceSec, visibleJobs } from '../../public/model.js';
-import { bellOf } from '../../public/notify-model.js';
-import { fleetLede } from '../../public/overview-model.js';
+import { awayState, bytes, coarse, degrees, OS_NAME, queueLine, watts } from '../model/format.js';
+import { buildList, groupText, machineWaiting } from '../model/list-model.js';
+import { FAILED_FRESH_SEC, finishedAge, gpusOf, groupJobs, isLive, runFailures, sinceSec, visibleJobs } from '../model/model.js';
+import { bellOf } from '../model/notify-model.js';
+import { fleetLede } from '../model/overview-model.js';
 import { figuresOf } from './figures.mjs';
 import { describeJob, listedItems } from './jobs.mjs';
 import { targetOf } from './alerts.mjs';
@@ -51,7 +51,7 @@ function machineFacts(m, gpus) {
   return factsOf(rows);
 }
 
-// history: what GET /api/history serves.
+// history: the poller's history().
 function machinesOf(state, now, { history, jobs, lanes }) {
   const controllers = new Set((state.journal?.sources ?? []).map((s) => s.machine));
   return state.machines.map((m) => {
@@ -88,7 +88,7 @@ function machinesOf(state, now, { history, jobs, lanes }) {
       battery,
       history: { cpu: column(1), memory: column(2), gpu: column(3) },
       jobs: mine.map((j) => j.id),
-      waiting: machineWaitingRows(state, m, now).map((r) => r.sel),
+      waiting: machineWaiting(state, m),
       facts: machineFacts(m, gpus),
     };
   });
@@ -98,7 +98,7 @@ function machinesOf(state, now, { history, jobs, lanes }) {
 function projectsOf(state, now, jobs, items) {
   const known = new Map(state.projects.map((p) => [p.id, { id: p.id, name: p.name, known: true }]));
   const other = new Map();
-  const rows = new Map(); // project id -> the rows of its branches (public/model.js groupJobs)
+  const rows = new Map(); // project id -> the rows of its branches (model.js groupJobs)
   for (const g of groupJobs(state)) {
     const id = g.type === 'project' ? g.projectId : g.type === 'label' ? `name:${g.name}` : null;
     if (id === null) continue;

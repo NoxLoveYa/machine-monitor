@@ -94,21 +94,20 @@ test('error and warning lists are capped at 20 entries of 300 characters', async
   assert.ok(messages.every((m) => m.length <= 300));
 });
 
-test('a changed port or collectorPaths warns "needs a restart" and imports nothing; the rest applies', async () => {
-  const { file, folder, reloader, ids } = setup(v2([machine('a')], { port: 8787 }));
+test('a changed collectorPaths warns "needs a restart" and imports nothing; the rest applies', async () => {
+  const { file, folder, reloader, ids } = setup(v2([machine('a')]));
   const evil = path.join(folder, 'collectors');
   mkdirSync(evil);
   globalThis.__mmReloadImported = false;
   writeFileSync(path.join(evil, 'evil.mjs'), 'globalThis.__mmReloadImported = true;\nexport default {};\n');
-  writeFileSync(file, JSON.stringify(v2([machine('a'), machine('b')], { port: 9999, collectorPaths: [evil] })));
+  writeFileSync(file, JSON.stringify(v2([machine('a'), machine('b')], { collectorPaths: [evil] })));
   assert.equal(await reloader.reload(), true);
   const { config } = reloader.view();
-  assert.ok(config.warnings.some((w) => /^port .*needs a restart/.test(w)), config.warnings.join('|'));
   assert.ok(config.warnings.some((w) => /^collectorPaths .*needs a restart/.test(w)));
   assert.equal(globalThis.__mmReloadImported, false, 'no collector code was loaded');
   assert.deepEqual(ids(), ['a', 'b']);
   // Back to the started values: the warnings go away.
-  writeFileSync(file, JSON.stringify(v2([machine('a')], { port: 8787 })));
+  writeFileSync(file, JSON.stringify(v2([machine('a')])));
   await reloader.reload();
   assert.deepEqual(reloader.view().config.warnings, []);
 });

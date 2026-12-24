@@ -1,0 +1,430 @@
+// The state model: pure functions from the poller's state (config v1 or v2) to what the engine sends. No DOM, no clock, no globals:
+// the time is always an argument, so every function here can be tested with invented data.
+
+import { agoShort, VERB } from './format.js';
+import { fixedSinceOf, hasFailed, isExpectedFail, isFailure, isFixable, isGroup, isInfra, isLiveEntry, parentKey } from './journal-model.js';
+
+const LIVE = new Set(['online', 'degraded']);
+const RUNNING_LIKE = new Set(['running', 'degraded', 'queued']);
+const jobKey = (machineId, jobId) => `${machineId}/${jobId}`;
+export const FAILED_FRESH_SEC = 3600; // a failure this fresh is "failed on Mac 3m ago", "attention" in the lists
+const TILE_FAILED_SEC = 900; // the red "1 failed" on a fleet tile
+const SENTENCE_CLAUSES = 3;
+const STATE_ORDER = { running: 0, degraded: 1, queued: 2, failed: 3, stopped: 4, done: 4 };
+
+const arr = (v) => (Array.isArray(v) ? v : []);
+const objects = (v) => arr(v).filter((x) => x && typeof x === 'object' && !Array.isArray(x));
+const finite = (v, fallback) => (Number.isFinite(v) ? v : fallback);
+const text = (v) => (typeof v === 'string' ? v : '');
+// A machine that answers: online or degraded, and not paused in the config.
+export const isLive = (m) => LIVE.has(m.status) && m.paused !== true;
+
+// What the job policy (src/policy.mjs) says about a job that runs now on a machine that answers: 'warn', 'fallback' or ''. A job of a
+// machine that does not answer is not known to run, so it says nothing.
+export const policyOf = (m, j) => (isLive(m) && (j.state === 'running' || j.state === 'degraded') && (j.policy?.state === 'warn' || j.policy?.state === 'fallback') ? j.policy.state : '');
+export const POLICY_WARN = 'should run on another machine';
+// The words that say it, short (a list row) or whole (the opened job).
+export const policyWords = (j, whole = false) => {
+  if (j.policy.state === 'warn') return whole ? `This ${j.kind || 'job'} ${POLICY_WARN}` : POLICY_WARN;
+  const reason = j.policy.reason ? (whole ? ` — ${j.policy.reason}` : `: ${j.policy.reason}`) : '';
+  return `${whole ? 'Runs' : 'runs'} here as a fallback${reason}`;
+};
+
+// Seconds since the snapshot was taken, for a clock that reads `now` (ms). Never negative.
+export const sinceSec = (state, now) => (now === undefined ? 0 : Math.max(0, (now - state.generatedAt) / 1000));
+
+// How long ago a finished job finished, at the clock `now` (ms): the collector's `finishedAgoSec` is as of the machine's own
+// report (`updatedAt`), so a machine that reported long ago (offline, paused) has aged jobs, whatever it says now. A machine with no
+// `updatedAt` falls back to `extra`, the time since the snapshot (see sinceSec); no `now`: the bare `finishedAgoSec`.
+export const finishedAge = (machine, job, now, extra = 0) => finite(job.finishedAgoSec, 0) + (now !== undefined && machine.updatedAt ? Math.max(0, (now - machine.updatedAt) / 1000) : extra);
+
+const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : null);
+
+// The state's `journal` (docs/job-journal.md) with every list a list and every object an object, so its readers index into it without
+// checks. No `journal` (an older server, or no collector): no entries and no sources.
+function cleanJournal(j) {
+  const o = obj(j) || {};
+  const entries = objects(o.entries)
+    .filter((e) => typeof e.key === 'string' && e.key && typeof e.id === 'string')
+    .map((e) => ({
+      ...e,
+      kind: text(e.kind) || 'run',
+      label: text(e.label) || e.id,
+      class: text(e.class),
+      project: text(e.project),
+      worktree: text(e.worktree),
+      times: obj(e.times) || {},
+      placement: obj(e.placement) ? { ...e.placement, skipped: objects(e.placement.skipped) } : null,
+      wait: obj(e.wait) ? { ...e.wait, machines: objects(e.wait.machines) } : null,
+      attempts: objects(e.attempts).map((a) => ({ ...a, link: arr(a.link).map(String) })),
+      links: objects(e.links),
+      related: objects(e.related),
+      folded: objects(e.folded),
+      origin: obj(e.origin) || {},
+      owner: obj(e.owner) || {},
+    }));
+  return { entries, sources: objects(o.sources) };
+}
+
+// --- the job journal's entries among the jobs
+// A process row the server linked to a journal entry (journalId) or folded into one (foldedInto: the dispatcher) is that entry's: the
+// entry is the row, the process row leaves the lists (it stays in the machine's own data).
+const isMerged = (j) => Boolean(j.journalId || j.foldedInto);
+
+// The process rows of a machine that the lists show: not the ones that are a journal entry's. (The server keeps the links of a machine
+// that stops answering, so its rows stay merged.)
+export const visibleJobs = (state, m) => m.jobs.filter((j) => !isMerged(j));
+
+// A process row the server only annotated (inWorktreeOf: the entry whose worktree it runs in) is neither merged nor hidden: it is a
+// row of every list with its own verdict. It is not counted as a job of its own while its entry is (the totals count the entry, once).
+// An annotated row whose entry is counted: a live entry whose dispatcher and machine answer. When the entry is listed as unknown (its
+// dispatcher stopped answering), the row is the only sign of the work, so it counts as a job again.
+export const isCoveredRow = (state, j) => Boolean(j.inWorktreeOf) && runsOf(state).some((r) => r.e.key === j.inWorktreeOf && isLiveEntry(r.e) && r.originLive && isLive(r.m));
+const countedJobs = (state, m) => visibleJobs(state, m).filter((j) => !isCoveredRow(state, j));
+
+// What an entry reads as in the job states: running, queued (waiting), done, failed (infra and the time limit too), stopped.
+function jobStateOfEntry(e, wantedGate = false, fixed = false) {
+  if (e.state === 'running') return 'running';
+  if (e.state === 'queued' || e.state === 'waiting') return 'queued';
+  if (isExpectedFail(e) || wantedGate) return 'done'; // a fail-first run that failed did what it was for: not a failed job
+  if (fixed) return 'done'; // a later run of the same command passed: the failure is history, not a job that needs a look
+  if (isFailure(e) || e.outcome === 'infra') return 'failed';
+  if (e.outcome === 'stopped' || e.state === 'stopped') return 'stopped';
+  return e.state === 'failed' ? 'failed' : 'done';
+}
+
+// What the gates (groups) are worth, from their finished children that failed. `wanted`: the keys of the gates that failed only because
+// jobs of theirs failed as expected (a failed child and none that failed for real, nor an infra one): they failed as expected too.
+// `fixed` (the entries' fixedSinceOf map): a gate whose failing children are all expected or fixed since, with at least one fixed, is
+// fixed since too: gate -> the latest of its children's passing runs. A gate that has its own later pass is in the map already.
+function gatesOf(entries, fixed) {
+  const kids = new Map(); // gate key -> { failed, wanted, fixed, pass }
+  for (const e of entries) {
+    if (isGroup(e) || !e.parent || isLiveEntry(e) || !(hasFailed(e) || isInfra(e))) continue;
+    const k = kids.get(parentKey(e)) ?? { failed: 0, wanted: 0, fixed: 0, pass: null };
+    k.failed++;
+    const pass = fixed.get(e);
+    if (isExpectedFail(e)) k.wanted++;
+    else if (pass) {
+      k.fixed++;
+      if (!k.pass || pass.times.ended > k.pass.times.ended) k.pass = pass;
+    }
+    kids.set(parentKey(e), k);
+  }
+  const wanted = new Set([...kids].filter(([, k]) => k.failed === k.wanted).map(([key]) => key));
+  for (const e of entries) {
+    const k = isGroup(e) && isFixable(e) && !fixed.has(e) ? kids.get(e.key) : undefined;
+    if (k && k.fixed && k.failed === k.wanted + k.fixed) fixed.set(e, k.pass);
+  }
+  return wanted;
+}
+
+// Every journal entry as { e, m, j }: the entry, the machine it ran on (else the one that dispatched it, else an empty placeholder with
+// id ''), and a job-shaped copy `j` (state, times as of the machine's report, the progress of the process row it is linked to), so
+// the groups, sentences and rows that know jobs know entries. Worked out once per state.
+const runCache = new WeakMap();
+export function runsOf(state) {
+  let out = runCache.get(state);
+  if (out) return out;
+  const byId = new Map(state.machines.map((m) => [m.id, m]));
+  const none = { id: '', name: '', status: 'online', paused: false, jobs: [], updatedAt: state.generatedAt };
+  const fixed = fixedSinceOf(state.journal?.entries ?? []);
+  const wantedGates = gatesOf(state.journal?.entries ?? [], fixed);
+  out = (state.journal?.entries ?? []).map((e) => {
+    const m = (e.ranOn && byId.get(e.ranOn)) || byId.get(e.originMachine) || none;
+    const asOf = m.updatedAt || state.generatedAt;
+    const link = e.links[0] ? byId.get(e.links[0].machine)?.jobs.find((x) => x.id === e.links[0].jobId) : undefined;
+    // Only a live entry depends on its dispatcher machine: the scheduler's own process (and its file) is what says it still runs.
+    const origin = byId.get(e.originMachine);
+    const originLive = !isLiveEntry(e) || !origin || isLive(origin);
+    const since = Number.isFinite(e.times.started) ? e.times.started : Number.isFinite(e.attempts[0]?.started) ? e.attempts[0].started : e.times.requested;
+    const ended = Number.isFinite(e.times.ended) ? e.times.ended : e.updated;
+    const live = isLiveEntry(e);
+    const j = { id: e.key, kind: e.kind, label: e.label, state: jobStateOfEntry(e, isGroup(e) && isFailure(e) && wantedGates.has(e.key), fixed.has(e)), projectId: e.projectId, worktree: e.worktree, project: e.project, journal: true };
+    if (e.state === 'running' && Number.isFinite(since)) j.elapsedSec = Math.max(0, (asOf - since) / 1000);
+    if (!live && Number.isFinite(ended)) {
+      j.finishedAgoSec = Math.max(0, (asOf - ended) / 1000);
+      if (Number.isFinite(since)) j.durationSec = Math.max(0, (ended - since) / 1000);
+    }
+    if (link?.progress) j.progress = link.progress;
+    // `gone`: a live entry whose dispatcher process is not running. Nothing updates it any more and the producer's sweep marks it stopped
+    // after 10 minutes: it is never a job that runs or waits (the lists and the counters leave it out; it has a small section of its own).
+    return { e, m, j, link, originLive, gone: live && (e.dispatcherGone === true || e.ownerAlive === false), fixedBy: fixed.get(e) ?? null };
+  });
+  runCache.set(state, out);
+  return out;
+}
+
+// The entries that ran (or run) on machine `id`, leaves only.
+const runsOn = (state, id) => runsOf(state).filter((r) => r.e.ranOn === id && !isGroup(r.e));
+
+// The failed runs younger than `limitSec`, newest first: [{ e, m, j, age }]. A gate (group) that failed because of a job of its own is
+// not listed again: the job is the failure, or, when the job failed as expected, nothing is. A gate whose failing job is gone from the
+// window still is one. A failure that a later run of the same command passed (`fixedBy`) is none.
+export function runFailures(state, now, limitSec) {
+  const runs = runsOf(state);
+  const bad = runs.filter((r) => !isLiveEntry(r.e) && !r.fixedBy && (isFailure(r.e) || isInfra(r.e)));
+  const parents = new Set(runs.filter((r) => !isLiveEntry(r.e) && !isGroup(r.e) && r.e.parent && (hasFailed(r.e) || isInfra(r.e))).map((r) => parentKey(r.e)));
+  return bad
+    .filter((r) => !isGroup(r.e) || !parents.has(r.e.key))
+    .map((r) => ({ ...r, age: Math.max(0, (now - (Number.isFinite(r.e.times.ended) ? r.e.times.ended : r.e.updated ?? 0)) / 1000) }))
+    .filter((r) => r.age < limitSec)
+    .sort((a, b) => a.age - b.age);
+}
+
+// v1 `{ generatedAt, machines }` and v2 state both come out in one shape: config (version 1 for v1), projects, journal, and per machine
+// `paused`, `projects`, `jobs`, `queues`, `notes`. Copies what it changes; the input is left alone.
+export function normalizeState(raw) {
+  const s = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const c = s.config && typeof s.config === 'object' ? s.config : {};
+  const e = c.error && typeof c.error === 'object' ? c.error : null;
+  return {
+    generatedAt: finite(s.generatedAt, 0),
+    journal: cleanJournal(s.journal),
+    config: {
+      version: finite(c.version, 1),
+      generation: finite(c.generation, 0),
+      loadedAt: finite(c.loadedAt, null),
+      error: e ? { at: finite(e.at, 0), messages: arr(e.messages).map(String) } : null,
+      warnings: arr(c.warnings).map(String),
+      ...(c.steering && typeof c.steering === 'object' && !Array.isArray(c.steering) ? { steering: c.steering } : {}), // the setup's words and limit (journal-model.js, setSteering)
+    },
+    projects: arr(s.projects)
+      .filter((p) => p && typeof p.id === 'string' && p.id)
+      .map((p) => ({ id: p.id, name: text(p.name) || p.id, machines: arr(p.machines).map(String) })),
+    // A machine needs a text id, a job an object shape: the views key everything by them.
+    machines: arr(s.machines)
+      .filter((m) => m && typeof m === 'object' && typeof m.id === 'string' && m.id)
+      .map((m) => staleMachine({ ...m, paused: m.paused === true || m.status === 'paused', projects: arr(m.projects), jobs: objects(m.jobs), queues: objects(m.queues), notes: arr(m.notes), queue: cleanQueue(m.queue) }, finite(s.generatedAt, 0))),
+  };
+}
+
+// What the scheduler says about a machine (`queue`: { state, reason, until? }, src/queuestate.mjs): kept when it is a state this
+// knows, else the machine has none.
+const QUEUE_STATES = new Set(['disabled', 'maintenance', 'invalid']);
+function cleanQueue(q) {
+  if (!q || typeof q !== 'object' || !QUEUE_STATES.has(q.state)) return undefined;
+  return { state: q.state, reason: text(q.reason), ...(Number.isFinite(q.until) ? { until: q.until } : {}) };
+}
+
+// A machine that says "online" but has not reported for longer than a poll can take (two intervals and the time limit of one poll: what
+// the runner waits before it ends a session that says nothing) is not known to be there: it reads as offline, with its last data greyed
+// out as "last seen". Only when the state carries both times (a stream that stalled keeps its last status until the session is ended).
+function staleMachine(m, generatedAt) {
+  if (!LIVE.has(m.status) || m.paused || !Number.isFinite(m.intervalMs) || !Number.isFinite(m.timeoutMs) || !Number.isFinite(m.updatedAt)) return m;
+  const age = Number.isFinite(m.ageMs) ? m.ageMs : generatedAt - m.updatedAt;
+  if (age <= 2 * m.intervalMs + m.timeoutMs) return m;
+  return { ...m, status: 'offline', error: m.error || `no update for ${agoShort(age / 1000).replace(' ago', '')}` };
+}
+
+const VENDORS = new Set(['nvidia', 'amd', 'intel', 'apple', 'other']);
+const optional = (v) => (Number.isFinite(v) ? v : null);
+const percent = (v) => (Number.isFinite(v) ? Math.max(0, Math.min(100, v)) : null);
+
+// The GPUs of a machine's `health.gpus`, cleaned: every field but `name` may be missing (null). `memPct` is VRAM in use, null when
+// the total is not known (Apple unified memory reports used only). No `gpus` key, or an empty list: [].
+export function gpusOf(health) {
+  return arr(health?.gpus)
+    .filter((g) => g && typeof g === 'object')
+    .map((g, i) => {
+      const memUsed = optional(g.memUsed);
+      const memTotal = g.memTotal > 0 ? g.memTotal : null;
+      return {
+        name: text(g.name) || `GPU ${i}`,
+        vendor: VENDORS.has(g.vendor) ? g.vendor : 'other',
+        util: percent(g.util),
+        memUsed,
+        memTotal,
+        memPct: memUsed !== null && memTotal !== null ? Math.max(0, Math.min(100, (memUsed / memTotal) * 100)) : null,
+        temp: optional(g.temp),
+        powerW: optional(g.powerW),
+        powerLimitW: optional(g.powerLimitW),
+        encUtil: percent(g.encUtil),
+        decUtil: percent(g.decUtil),
+      };
+    });
+}
+
+// The busiest GPU of the machine for its fleet tile: its name, load (null when it reports none), how many GPUs there are. null when
+// the machine reports no GPU.
+export function gpuSummary(health) {
+  const list = gpusOf(health);
+  if (!list.length) return null;
+  const top = list.reduce((a, g) => ((g.util ?? -1) > (a.util ?? -1) ? g : a), list[0]);
+  return { name: top.name, vendor: top.vendor, util: top.util, memPct: top.memPct, temp: top.temp, count: list.length };
+}
+
+// One summary per machine for the fleet strip, in machine order. `now` (ms) ages the "failed" count between polls.
+export function fleetOf(state, now) {
+  const extra = sinceSec(state, now);
+  return state.machines.map((m) => {
+    const hl = m.health || {};
+    const noData = Object.keys(m.collectorErrors || {});
+    const items = m.queues.flatMap((q) => arr(q.items));
+    const qRunning = items.filter((i) => i.state === 'running').length;
+    const qWaiting = items.filter((i) => i.state !== 'running' && i.state !== 'unknown').length;
+    const queue = [qRunning ? `${qRunning} running` : '', qWaiting ? `${qWaiting} waiting` : ''].filter(Boolean).join(' · ');
+    const jobs = visibleJobs(state, m);
+    const counted = countedJobs(state, m);
+    const runs = runsOn(state, m.id);
+    return {
+      id: m.id,
+      name: m.name || m.id,
+      os: m.os,
+      status: m.status,
+      live: isLive(m),
+      paused: m.paused,
+      sched: m.queue || null, // the scheduler's word (disabled, maintenance, invalid); `queue` below is the machine's own run queue
+      error: m.error || '',
+      updatedAt: m.updatedAt || 0,
+      cpu: Number.isFinite(hl.cpu?.pct) ? hl.cpu.pct : null,
+      mem: hl.mem?.total ? (hl.mem.used / hl.mem.total) * 100 : null,
+      gpu: gpuSummary(hl),
+      reason: m.error || (noData.length ? `no data: ${noData.join(', ')}` : ''),
+      running: counted.filter((j) => j.state === 'running' || j.state === 'degraded').length + runs.filter((r) => r.e.state === 'running' && r.originLive && !r.gone).length, // an entry whose dispatcher is silent is unknown, one whose dispatcher is gone is not running, as in the header
+      failed: jobs.filter((j) => j.state === 'failed' && finishedAge(m, j, now, extra) < TILE_FAILED_SEC).length + runFailures(state, now, TILE_FAILED_SEC).filter((r) => r.e.ranOn === m.id).length,
+      policy: m.jobs.filter((j) => policyOf(m, j) === 'warn').length,
+      queue: queue ? `queue ${queue}` : '',
+      power: hl.power || null,
+    };
+  });
+}
+
+const byText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+
+// The id of a group: the branch of a project, a label, or the unassigned jobs.
+export function groupSel(g) {
+  if (g.type === 'project') return `project:${g.projectId}/${g.worktree}`;
+  return g.type === 'label' ? `label:${g.name}` : 'unassigned';
+}
+
+// The selection of the group a job (or a journal entry: it has the same three fields) falls into in groupJobs: one rule, so an alert can
+// name a branch that no row of its own stands for (a gate is no row).
+export function jobGroupSel(job) {
+  if (job.projectId) return `project:${job.projectId}/${job.worktree || 'main'}`;
+  return job.project ? `label:${job.project}` : 'unassigned';
+}
+
+// Groups of jobs for the Projects view, in a stable order: projects[] order (worktree "main" first, then alphabetical), projects
+// the config does not list, label groups (jobs with only a `project` text) alphabetical, Unassigned last. A project with no job
+// at all becomes an idle group (`idle: true`, no rows, `machines` from the config). `state` is the normalized state.
+export function groupJobs(state) {
+  const names = new Map(state.projects.map((p) => [p.id, p.name]));
+  const groups = new Map();
+  const machineOrder = new Map(state.machines.map((m, i) => [m.id, i]));
+  const add = (key, init) => {
+    if (!groups.has(key)) groups.set(key, { key, ...init, active: false, idle: false, counts: { running: 0, queued: 0, degraded: 0, failed: 0, done: 0, stale: 0, gone: 0, related: 0 }, asOf: state.generatedAt, machines: [], rows: [] });
+    return groups.get(key);
+  };
+  // A process row (`run` undefined) or a journal entry (`run`: the entry, `job` its job-shaped copy) is one row of its group.
+  const nowhere = { id: '', name: '', status: 'online', paused: false, jobs: [], updatedAt: state.generatedAt };
+  const place = (machine, job, index, run, originLive = true, gone = false) => {
+    // an entry that has not run anywhere yet (waiting) is on no machine: the sentence of a project never names the dispatcher
+    const m = run && !run.ranOn ? nowhere : machine;
+    let group; // its selection is jobGroupSel(job): keep the two rules the same
+    if (job.projectId) {
+      const worktree = job.worktree || 'main';
+      group = add(`${job.projectId}\0${worktree}`, { type: 'project', projectId: job.projectId, name: names.get(job.projectId) || job.projectId, worktree });
+    } else if (job.project) {
+      group = add(`\0label\0${job.project}`, { type: 'label', projectId: '', name: job.project, worktree: '' });
+    } else {
+      group = add('\0unassigned', { type: 'unassigned', projectId: '', name: 'Unassigned', worktree: '' });
+    }
+    const live = isLive(m) && originLive && !gone; // a running entry whose dispatcher machine is silent, or whose dispatcher is gone, is not known to run
+    const key = run ? `run:${run.key}` : jobKey(m.id, job.id);
+    const lost = gone && originLive; // the flag of a dispatcher machine that does not answer is its old file's: that is "not seen", not "gone"
+    group.rows.push({ key, machineId: m.id, machineName: m.name || m.id, updatedAt: m.updatedAt, live, gone: lost, job, run, order: [STATE_ORDER[job.state] ?? 5, machineOrder.get(m.id) ?? 1e9, index] });
+    // A running process row of an entry's worktree (its entry counted) is that job's: listed here, counted apart, never as a second job.
+    if (!run && live && RUNNING_LIKE.has(job.state) && isCoveredRow(state, job)) group.counts.related++;
+    // An entry whose dispatcher is gone is its own count: its machine may answer, so it is not "not seen"
+    else if (lost && RUNNING_LIKE.has(job.state)) group.counts.gone++;
+    // What "is running" says nothing about a machine that is not live: those rows are counted apart, as stale.
+    else if (!live && RUNNING_LIKE.has(job.state)) group.counts.stale++;
+    else if (job.state in group.counts && job.state !== 'stale') group.counts[job.state]++;
+    if ((m.name || m.id) && !group.machines.includes(m.name || m.id)) group.machines.push(m.name || m.id);
+  };
+  for (const m of state.machines) m.jobs.forEach((job, index) => (isMerged(job) ? undefined : place(m, job, index, undefined)));
+  // a gate (a group entry) is not a job of a project: the jobs it started are
+  // an entry whose dispatcher is gone is not known to run: it is not a running job of its group; it has its own count (`gone`)
+  runsOf(state).forEach(({ e, m, j, originLive, gone }, index) => (isGroup(e) ? undefined : place(m, j, 1e6 + index, e, originLive, gone)));
+  for (const g of groups.values()) {
+    g.rows.sort((a, b) => a.order[0] - b.order[0] || a.order[1] - b.order[1] || a.order[2] - b.order[2]);
+    for (const r of g.rows) delete r.order;
+    g.active = g.counts.running + g.counts.queued + g.counts.degraded > 0;
+  }
+  for (const p of state.projects) {
+    if ([...groups.values()].some((g) => g.projectId === p.id)) continue;
+    const idle = add(`${p.id}\0main`, { type: 'project', projectId: p.id, name: p.name, worktree: 'main' });
+    idle.idle = true;
+    idle.machines = p.machines.map((id) => state.machines.find((m) => m.id === id)).filter(Boolean).map((m) => m.name || m.id);
+  }
+  const projectIndex = new Map(state.projects.map((p, i) => [p.id, i]));
+  const rank = (g) => (g.type === 'project' ? 0 : g.type === 'label' ? 1 : 2);
+  return [...groups.values()].sort(
+    (a, b) =>
+      rank(a) - rank(b) ||
+      (projectIndex.get(a.projectId) ?? 1e9) - (projectIndex.get(b.projectId) ?? 1e9) ||
+      byText(a.projectId, b.projectId) ||
+      (a.worktree === 'main' ? 0 : 1) - (b.worktree === 'main' ? 0 : 1) ||
+      byText(a.name.toLowerCase(), b.name.toLowerCase()) ||
+      byText(a.worktree, b.worktree),
+  );
+}
+
+// The sentence under a group's name, as clauses: running jobs by verb and machine, then queued, degraded, and failed within
+// the hour. At most 3 clauses; more become one `{ more: N }` clause. `now` (ms) ages the failures; rows of a machine that is not
+// live say nothing about what is happening now.
+export function groupSentence(group, now) {
+  const extra = sinceSec({ generatedAt: group.asOf }, now);
+  const clauses = [];
+  const clause = (verb, tone, row, agoSec) => {
+    let c = clauses.find((x) => x.verb === verb);
+    if (!c) clauses.push((c = { verb, machines: [], tone, ...(agoSec === undefined ? {} : { agoSec }) }));
+    if (row.machineName && !c.machines.includes(row.machineName)) c.machines.push(row.machineName); // a waiting entry has no machine yet
+    if (agoSec !== undefined) c.agoSec = Math.min(c.agoSec, agoSec);
+  };
+  const live = group.rows.filter((r) => r.live);
+  for (const r of live.filter((x) => x.job.state === 'running')) {
+    const v = VERB[r.job.kind];
+    clause(v ? v.verb : `running ${r.job.kind || 'job'}`, v ? v.tone : 'gray', r);
+  }
+  for (const r of live.filter((x) => x.job.state === 'queued')) clause('waiting', 'gray', r);
+  for (const r of live.filter((x) => x.job.state === 'degraded')) clause('degraded', 'orange', r);
+  for (const r of group.rows.filter((x) => x.job.state === 'failed')) {
+    const agoSec = finishedAge(r, r.job, now, extra);
+    if (agoSec < FAILED_FRESH_SEC) clause('failed', 'red', r, agoSec);
+  }
+  if (clauses.length <= SENTENCE_CLAUSES) return clauses;
+  const more = clauses.length - SENTENCE_CLAUSES;
+  return [...clauses.slice(0, SENTENCE_CLAUSES), { verb: `+${more} more`, machines: [], tone: 'gray', more }];
+}
+
+// What a job's group reads as in the feed and the list: "App / wt-x", a label, or nothing.
+export function groupOfJob(job, projects) {
+  if (job.projectId) return `${projects.find((p) => p.id === job.projectId)?.name || job.projectId} / ${job.worktree || 'main'}`;
+  return job.project || undefined;
+}
+
+// How a job of a machine that is not live reads: "last seen 3m ago". Its numbers are frozen at the machine's last report, so the
+// app never calls such a job "running".
+export function lastSeen(machine, now) {
+  return machine.updatedAt ? `last seen ${agoShort(Math.max(0, (now - machine.updatedAt) / 1000))}` : 'not seen yet';
+}
+
+// What may be claimed about a job: its own state, except 'stale' for a job that was running, degraded or queued on a machine
+// that is not live (offline, paused, connecting): its numbers are the last report's, so it is never called running.
+export const jobState = (machine, job) => (!isLive(machine) && RUNNING_LIKE.has(job.state) ? 'stale' : job.state);
+// A job's progress: `ratio` 0..1 (null without a total), `pct` whole percent (null), `estimate` (the total is a guess), the
+// collector's `label`, and `etaSec` (null when the collector gave none). `since`: see jobSince.
+export function progressOf(job, since = 0) {
+  const p = job.progress;
+  if (!p) return { ratio: null, pct: null, estimate: false, label: '', etaSec: null };
+  const ratio = p.total > 0 && Number.isFinite(p.done) ? Math.max(0, Math.min(1, p.done / p.total)) : null;
+  return {
+    ratio,
+    pct: ratio === null ? null : Math.floor(ratio * 100 + 1e-9), // 58/100 * 100 is 57.999…: "57%" for a job at 58 of 100 without the epsilon
+    estimate: p.estimate === true,
+    label: text(p.label),
+    etaSec: Number.isFinite(p.etaSeconds) ? Math.max(0, p.etaSeconds - since) : null,
+  };
+}

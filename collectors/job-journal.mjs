@@ -9,7 +9,7 @@
 // time by it, so a skewed clock (or another time zone's offset) never shows. On that machine it also checks, against the shared
 // process snapshot, whether the process that writes a live entry is still there: `ownerAlive` and `originAlive` (a pid that was
 // reused by another process, told by its start time, is not alive; with no start time or one that is no time of the last year, or for
-// an entry of another origin machine, there is no answer: the pane's note says which). A poll whose process section did not complete
+// an entry of another origin machine, there is no answer: a note on the machine says which). A poll whose process section did not complete
 // keeps the last answers for one poll. The check uses the snapshot's own clock, not this section's. src/journal.mjs links the entries
 // to the rows.
 

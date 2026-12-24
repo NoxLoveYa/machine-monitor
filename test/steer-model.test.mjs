@@ -1,17 +1,17 @@
-// The steering figures (public/steer-model.js): wait, idle capacity, lost time, repeats, the desktop decision. Invented names.
+// The steering figures (src/model/steer-model.js): wait, idle capacity, lost time, repeats, the desktop decision. Invented names.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { desktopWaitWords, estimateWords, longWait, placementWords, reasonKind, setSteering, STEERING_DEFAULTS, waitReasons, waitWords } from '../public/journal-model.js';
-import { normalizeState } from '../public/model.js';
-import { countedEntries, dailyOf, dayLine, dayOf, desktopUse, failedStepOf, figureOf, gateRepeats, idleCapacity, idleOf, idleSignals, idleWords, IDLE_ALERT_MS, lostTime, producerGaps, waitFigures, waitLine } from '../public/steer-model.js';
+import { desktopWaitWords, estimateWords, longWait, placementWords, reasonKind, setSteering, STEERING_DEFAULTS, waitReasons, waitWords } from '../src/model/journal-model.js';
+import { normalizeState } from '../src/model/model.js';
+import { countedEntries, dailyOf, dayLine, dayOf, desktopUse, failedStepOf, figureOf, gateRepeats, idleCapacity, idleOf, idleSignals, idleWords, IDLE_ALERT_MS, lostTime, producerGaps, waitFigures, waitLine } from '../src/model/steer-model.js';
 
 const NOW = 1_800_000_000_000;
 const MIN = 60_000;
 const nameOf = (k) => ({ laptop: 'Laptop', mac: 'Mac', desk: 'Desktop' })[k] ?? k;
 let seq = 0;
 
-// An entry as the page holds it (src/journal.mjs serves it): times in ms, every list a list.
+// An entry as the models hold it (src/journal.mjs joins it): times in ms, every list a list.
 function entry(over = {}) {
   const id = over.id ?? `e${++seq}`;
   return {
@@ -394,4 +394,11 @@ test('L11: the limit and the words of the steering figures come from the config,
     setSteering(undefined);
   }
   assert.equal(estimateWords(estimate), 'laptop wait ~20 min');
+});
+
+test('lost time: a stopped gate counts as one stop, and its jobs are not counted again', () => {
+  const gate = entry({ id: 'sg', kind: 'group', class: 'gate', outcome: 'stopped', state: 'stopped', times: { requested: NOW - 30 * MIN, started: NOW - 30 * MIN, ended: NOW - 20 * MIN }, attempts: [] });
+  const kid = entry({ id: 'sk', parent: 'sg', outcome: 'stopped', state: 'stopped', attempts: [{ n: 1, machine: 'laptop', started: NOW - 28 * MIN, ended: NOW - 20 * MIN, outcome: 'stopped', link: [] }] });
+  const l = lostTime([gate, kid]);
+  assert.deepEqual([l.stops.n, l.stops.ms, l.totalMs], [1, 10 * MIN, 10 * MIN]);
 });

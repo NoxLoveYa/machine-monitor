@@ -41,33 +41,9 @@ $thirdParty = Join-Path $app 'crates\gui\licences\THIRD-PARTY.md'
 if (Test-Path $thirdParty) { Copy-Item $thirdParty (Join-Path $stage 'THIRD-PARTY.txt') }
 else { Write-Warning "no ${thirdParty}: the setup has no third-party licences" }
 
-# The engine: bin, src and collectors, and of the page only what they import, found by following the imports.
-$files = [Collections.Generic.Queue[string]]::new()
-$seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-foreach ($dir in 'bin', 'src', 'collectors') {
-    Get-ChildItem (Join-Path $repo $dir) -Recurse -File -Filter *.mjs | ForEach-Object {
-        [void]$seen.Add($_.FullName); $files.Enqueue($_.FullName)
-    }
-}
-$import = '(?m)^\s*(?:import|export)\b[^''"]*?[''"](\.{1,2}/[^''"]+)[''"]|\bimport\(\s*[''"](\.{1,2}/[^''"]+)[''"]'
-while ($files.Count) {
-    $file = $files.Dequeue()
-    foreach ($m in [regex]::Matches([IO.File]::ReadAllText($file), $import)) {
-        $name = $m.Groups[1].Value + $m.Groups[2].Value
-        $next = [IO.Path]::GetFullPath((Join-Path (Split-Path $file) $name))
-        if ($seen.Add($next)) {
-            if (-not (Test-Path $next -PathType Leaf)) { throw "${file} imports ${name}, which is not there" }
-            $files.Enqueue($next)
-        }
-    }
-}
-# The engine reads its version from package.json, and Node needs its "type".
-[void]$seen.Add((Join-Path $repo 'package.json'))
-foreach ($file in $seen) {
-    $to = Join-Path $engine $file.Substring($repo.Length + 1)
-    New-Item -ItemType Directory -Force (Split-Path $to) | Out-Null
-    Copy-Item $file $to
-}
+# The engine: bin, src and collectors. It reads its version from package.json, and Node needs its "type".
+foreach ($dir in 'bin', 'src', 'collectors') { Copy-Item (Join-Path $repo $dir) $engine -Recurse }
+Copy-Item (Join-Path $repo 'package.json') $engine
 
 $result = [pscustomobject]@{ Version = $version; Stage = $stage; Setup = $null }
 if ($StageOnly) { return $result }

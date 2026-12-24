@@ -1,7 +1,7 @@
 // The engine of the desktop app: looks at the monitor's state once a second and says what changed (docs/app-protocol.md).
 
-import { setSteering } from '../../public/journal-model.js';
-import { normalizeState } from '../../public/model.js';
+import { setSteering } from '../model/journal-model.js';
+import { normalizeState } from '../model/model.js';
 import { targetOf } from './alerts.mjs';
 import { describeJob, jobDetail, listedItems } from './jobs.mjs';
 import { alertTone, buildStatus, buildView } from './view.mjs';

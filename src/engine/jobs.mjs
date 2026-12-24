@@ -1,11 +1,11 @@
 // The jobs as the app lists them: which ones, in which order, and what each says. Which job counts, its state and its words are the
-// page's models' (public/); this only puts them in the protocol's fields.
+// models' (model/); this only puts them in the protocol's fields.
 
-import { bytes, duration, formatCores, formatStat, stateWord, VERB } from '../../public/format.js';
-import { dispatcherWords, fixedWords, isExpectedFail, isFailPassed, isGroup, isInfra, isLiveEntry, needWords, outcomeWords, parentKey, placementWords, roomWords, skippedWords, timelineOf, waitReasons, waitSince } from '../../public/journal-model.js';
-import { jobTitle, shortWhy } from '../../public/label.js';
-import { buildList, nameOfIn } from '../../public/list-model.js';
-import { FAILED_FRESH_SEC, finishedAge, groupOfJob, isCoveredRow, isLive, jobState, policyOf, policyWords, progressOf, runsOf, sinceSec, visibleJobs } from '../../public/model.js';
+import { bytes, duration, formatCores, formatStat, stateWord, VERB } from '../model/format.js';
+import { dispatcherWords, fixedWords, isExpectedFail, isFailPassed, isGroup, isInfra, isLiveEntry, needWords, outcomeWords, parentKey, placementWords, roomWords, skippedWords, timelineOf, waitReasons, waitSince } from '../model/journal-model.js';
+import { jobTitle, shortWhy } from '../model/label.js';
+import { buildList, nameOfIn } from '../model/list-model.js';
+import { FAILED_FRESH_SEC, finishedAge, groupOfJob, isCoveredRow, isLive, jobState, policyOf, policyWords, progressOf, runsOf, sinceSec, visibleJobs } from '../model/model.js';
 import { cap, factsOf, secs, toneOf } from './words.mjs';
 
 const RECENT = 30; // finished jobs listed, besides every fresh failure
@@ -21,7 +21,7 @@ function everyItem(state) {
   return [...state.machines.flatMap((m) => visibleJobs(state, m).map((j) => ({ m, j }))), ...runsOf(state).map(asItem)];
 }
 
-// The items the view lists, in display order: running, waiting, not seen, finished. `list` is the page's buildList of the same moment.
+// The items the view lists, in display order: running, waiting, not seen, finished. `list` is buildList of the same moment.
 export function listedItems(state, now, list = buildList(state, now)) {
   const counted = [...list.jobs.running, ...list.jobs.waiting];
   const seen = new Set(counted.map(idOf));

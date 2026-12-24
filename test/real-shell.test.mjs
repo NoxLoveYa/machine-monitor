@@ -407,6 +407,11 @@ function bulkFolder(root) {
   writeFileSync(path.join(dir, 'c-late.JSON'), JSON.stringify(journalEntry('c-late')));
   return dir;
 }
+// The script's time limit is lifted, so that the output budget is what stops it, however loaded the machine is.
+function noTimeLimit(script, limit, lifted) {
+  assert.match(script, limit, 'the time limit is where the test lifts it');
+  return script.replace(limit, lifted);
+}
 function bulkCheck(section, parsed) {
   assert.ok(Buffer.byteLength(section) <= 512 * 1024, `${Buffer.byteLength(section)} bytes`);
   assert.equal(parsed.more, true);
@@ -420,7 +425,7 @@ test('job-journal (sh): over the output budget the listing stops with !more and 
   try {
     const dir = bulkFolder(root);
     const nonce = 'abc123';
-    const out = sh(combine(SH_OS, [{ id: 'j', script: journal.script(SH_OS, { dir: posix(dir) }, helpers) }, { id: 'next', script: 'echo after' }], nonce));
+    const out = sh(combine(SH_OS, [{ id: 'j', script: noTimeLimit(journal.script(SH_OS, { dir: posix(dir) }, helpers), /timeout -k 1 \d+ awk/, 'timeout -k 1 50 awk') }, { id: 'next', script: 'echo after' }], nonce));
     const sections = splitSections(out, nonce);
     assert.equal(sections.j.complete, true);
     assert.deepEqual(sections.next, { text: 'after', complete: true });
@@ -437,7 +442,7 @@ test('job-journal (PowerShell): the budget stops the listing with !more; c-late.
   try {
     const dir = bulkFolder(root);
     const file = path.join(root, 'journal.ps1');
-    writeFileSync(file, journal.script('windows', { dir }, helpers));
+    writeFileSync(file, noTimeLimit(journal.script('windows', { dir }, helpers), /ElapsedMilliseconds -gt \d+/, 'ElapsedMilliseconds -gt 50000'));
     const out = execFileSync(PS, ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', file], { encoding: 'utf8', timeout: 60_000, windowsHide: true }).replace(/\r\n/g, '\n');
     bulkCheck(out, journal.parseOutput(out));
   } finally {

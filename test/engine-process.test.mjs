@@ -11,7 +11,7 @@ import { loadCollectors } from '../src/collectors.mjs';
 import { validateConfig } from '../src/config.mjs';
 import { Poller } from '../src/poller.mjs';
 import { problemOf } from '../src/engine/run.mjs';
-import { normalizeState } from '../public/model.js';
+import { normalizeState } from '../src/model/model.js';
 
 const BIN = fileURLToPath(new URL('../bin/machine-monitor.mjs', import.meta.url));
 const dir = mkdtempSync(path.join(tmpdir(), 'mm-engine-'));

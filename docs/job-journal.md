@@ -1,7 +1,7 @@
 # The job journal
 
 A scheduler that starts builds and tests on several machines can leave a **journal**: one small JSON file per job, in a
-folder. The built-in [`job-journal` collector](../README.md#built-in-collectors) reads that folder, and the server shows each
+folder. The built-in [`job-journal` collector](builtin-collectors.md) reads that folder, and the engine shows each
 job under the machine that ran it, with where and why the scheduler placed it. The monitor only reads the folder and stores
 nothing: the files are the history.
 
@@ -101,14 +101,14 @@ when it was last written), never under Running or Waiting and in no counter, wit
 | `wait` | `{ since, position, of, machines: [{ machine, why, downSince? }] }` or `null`. `why` is short text ("busy flag", "cpu 85 %", "slot taken", "unreachable", "held for a gate", "exclusive job running"). A job that has waited 10 minutes is an alert with these words; "held", "full" and "exclusive" are read from them by keyword ([steering.md](steering.md#wait-alerts)). |
 | `placement.kind` | `fastest` (best score among the free capable machines), `only` (the class has one machine that is not a fallback), `pinned` (the caller named the machines), `fallback` (a fallback machine took it after the others had been unreachable for a while), `owner` (the user asked for the dispatching machine: `-Local` in the example scheduler), `direct` (a client that does no placement) or `fixed` (work that only one machine can do). |
 | `placement.preferred` | The class's first-choice machine. |
-| `placement.need`, `placement.room` | Optional. `need`: what the job reserved, `{ memGb, threads, exclusive }`. `room`: what the chosen machine had free when the job was admitted, `{ memGb, threads, jobs, cap, memFreeGb }`. A figure that is missing or not a non-negative number is left out. The job's pane shows "needs 6 GB · 16 threads · exclusive" and "room 14 GB · 20 threads · 1 of 4 jobs". |
+| `placement.need`, `placement.room` | Optional. `need`: what the job reserved, `{ memGb, threads, exclusive }`. `room`: what the chosen machine had free when the job was admitted, `{ memGb, threads, jobs, cap, memFreeGb }`. A figure that is missing or not a non-negative number is left out. The opened job shows "needs 6 GB · 16 threads · exclusive" and "room 14 GB · 20 threads · 1 of 4 jobs". |
 | `placement.reason` | One readable line, such as `"builder unreachable since 14:02:11"` or `"laptop wait ~75 min > 60: desktop"`. `skipped` lists the machines passed over and why. |
-| `placement.waitEstimateMin` | Optional. The producer's estimate of the laptop's wait, in minutes, when it chose where to run (a non-negative number). The Jobs pane's Desktop block says whether it backs a run on the dispatching machine (the desktop is for waits over an hour); see [steering.md](steering.md#the-desktop). |
+| `placement.waitEstimateMin` | Optional. The producer's estimate of the laptop's wait, in minutes, when it chose where to run (a non-negative number). The desktop figure on the Figures page says whether it backs a run on the dispatching machine (the desktop is for waits over an hour); see [steering.md](steering.md#the-desktop). |
 | `times` | `requested`, `started`, `ended` (epoch ms; `null` until it happens). |
 | `attempts[]` | One item per try: `n`, `machine`, `started`, `ended`, `outcome`, `exit`, `reason`, `runId`, `log`, `link`. `outcome` is `running`, `ok`, `failed`, `limit` (the time limit ran out), `infra` (the infrastructure ended it, so the job moves or retries) or `stopped`. `link` holds 0 to 4 strings of 6 to 120 characters. |
-| `attempts[].threads`, `attempts[].peakMemMb` | Optional. The threads the scheduler granted the attempt, and the most memory its command held, in MB. The attempt's line in the timeline says "16 threads · peak 3.2 GB"; a peak above `placement.need.memGb` (a need of 0 is no need) is amber and says "(above its 2 GB need)". |
+| `attempts[].threads`, `attempts[].peakMemMb` | Optional. The threads the scheduler granted the attempt, and the most memory its command held, in MB. The attempt's line in the timeline says "16 threads · peak 3.2 GB"; a peak above `placement.need.memGb` (a need of 0 is no need) is marked as a warning and says "(above its 2 GB need)". |
 | `expect` | Optional: `"fail"` on a **fail-first** run, made on purpose against old code to show that a new test catches a bug. Any other value is left out. See below. |
-| `wave` | Optional free text, at most 40 characters (longer is cut): the producer's name for a batch of work. The Jobs pane's Wave filter shows only when an entry has one. |
+| `wave` | Optional free text, at most 40 characters (longer is cut): the producer's name for a batch of work. The app does not show it. |
 | `exit`, `outcome` | Set when the job ends. `outcome` is `ok`, `failed`, `limit`, `infra` (every capable machine dropped it) or `stopped`. |
 | `adopted` | `true` on an entry another process adopted. |
 | `updated` | Epoch ms of the last write. |
@@ -120,12 +120,10 @@ Unknown fields are dropped, text is cut at the lengths above, control characters
 is left out. An entry without a valid `id`, `state` or `origin.machine` is skipped as bad.
 
 **Fail-first runs.** An entry with `expect: "fail"` and `outcome: "failed"` did what it was made for: it is no failure. It
-raises no alert, is not in the red "failed" counts (the header chip, the Overview, the fleet tiles, the Jobs pane's machine
-cards and class table) and its row and pane say "failed as expected" in grey. It still counts as a job that ran, shows in
-Recently finished and under the Jobs pane's `failed` outcome filter. The same entry that ended `ok` means the new test did not
-catch the bug: it is an amber warning, "fail-first run passed", an alert for a day. A time limit or an infra failure
+raises no alert, is not counted as a failed job and reads "Failed as expected". It still counts as a job that ran. The same
+entry that ended `ok` means the new test did not catch the bug: it is a warning, "the fail-first run passed", an alert for a day. A time limit or an infra failure
 is still a failure, whatever `expect` says, and so is an exit of 126 or 127 (the command could not start, so no test ran). A gate
-whose failing jobs all failed as expected is an expected failure too (no red, not counted). Entries without the field are counted as before.
+whose failing jobs all failed as expected is an expected failure too (not counted as failed). Entries without the field are counted as before.
 
 **Fixed since.** A session iterates: a test fails, the code is fixed, the same command passes. A finished entry with outcome `failed`,
 `limit` or `infra` is **fixed since** when a later finished entry (`times.ended` strictly after its own) ended `ok` and has the same
@@ -133,16 +131,13 @@ whose failing jobs all failed as expected is an expected failure too (no red, no
 the ends trimmed (`label` stands in when `command` is missing); nothing else is normalised, so `cargo test -p a` never clears
 `cargo test -p b`, and the case, the flags and the order of the words all count. An entry that is no `ok` run does not clear
 (a failure, a stop, a live run, a pass with no end time), and a fail-first run (`expect: "fail"`) neither is cleared nor clears:
-it keeps "failed as expected" and "fail-first run passed". The first later pass is the one the badge links to.
+it keeps "failed as expected" and "fail-first run passed". The first later pass is the one named.
 
-A fixed failure has no alert and is out of every red "failed" count (the header chip, the Overview, the fleet tiles, the
-Jobs pane's machine cards and class table, the project groups, the page's mood). It is still a job that ran: it stays in Recently
-finished, in the Jobs pane's history and under the `failed` outcome filter, in grey, with the badge "fixed since 14:02" and, in its
-pane, a "Fixed by" link to the passing run. A failure with no later pass is a failure, as before. A gate (`kind: "group"`) is fixed
+A fixed failure has no alert and is not counted as a failed job. It is still a job that ran: it stays in the list of recently
+finished jobs, quiet, and reads "fixed since 14:02". A failure with no later pass is a failure, as before. A gate (`kind: "group"`) is fixed
 since when its own command has a later pass, or when every one of its failing jobs failed as expected or is fixed since and at least one
-is fixed (the link is the latest of those passes); a gate with a job that still fails is no fixed gate, and that job is the failure.
-The Jobs pane's "infra" figure counts what happened and is not reduced. The shared counting rules (`splitStats` with no `fixed` argument,
-the `journal-100` fixture's table) still count every failure.
+is fixed (the time is that of the latest of those passes); a gate with a job that still fails is no fixed gate, and that job is the failure.
+The figures count what happened, and the `journal-100` fixture's table counts every failure.
 
 ## Reading it
 
@@ -159,7 +154,7 @@ Add the collector to the machine that runs the scheduler (the origin):
 | `machines` | Optional map from the scheduler's machine names to the monitor's machine ids. |
 | `keep` | Optional. Finished entries to show, 100 by default, at most 200. Live entries are always shown. |
 
-The entry's `project` (a configured project id) sets the `projectId` of its jobs, and the server turns an entry's `worktree`
+The entry's `project` (a configured project id) sets the `projectId` of its jobs, and the engine turns an entry's `worktree`
 into the worktree label of that project's pattern (`app-wt-docs` becomes `docs`), so a journal job groups with the `processes`
 rows of the same worktree.
 
@@ -167,7 +162,7 @@ The collector runs on Windows, macOS and Linux, every 4 s, and reads the newest 
 that end in a lower-case `.json` count. A file over 16 KB is skipped as "big" and never read in full, a file that cannot be read
 for a moment keeps its last copy, and a file that is empty for 2 polls in a row is counted as bad. One read prints at most
 512 KB and takes at most about 1.5 s (Windows) or 2 s (where `timeout` exists): then it stops, the older files are not read
-(counted as `more`) and the pane's note says so. The machine's pane gets a note when files were skipped or the folder is missing.
+(counted as `more`) and a note on the machine says so. The machine gets a note when files were skipped or the folder is missing.
 A `state` the reader does not know is counted as "unknown schema", like a newer writer's schema.
 
 **Dispatcher alive.** On the origin the collector checks the shared process snapshot for the process of every live entry:
@@ -176,7 +171,7 @@ gone or the pid belongs to a newer process. The start is compared by the snapsho
 the moment the journal was read. An entry with no `pidStart`, or whose `origin.machine` (after the `machines` map) is not
 the machine of the collector, has no answer (`undefined`): nothing folds and it is never "dispatcher gone". A `pidStart` that is
 no time between the snapshot's clock minus one year and plus one day (ticks, a FileTime or seconds from a careless writer) is wrong
-data and gives no answer either. The pane's note counts both kinds: "N live entries name origin 'X', not this machine: map it with
+data and gives no answer either. A note on the machine counts both kinds: "N live entries name origin 'X', not this machine: map it with
 `machines`" and "N live entries have a pidStart that is not epoch milliseconds". A poll whose process section did not complete
 keeps the last answers for one poll, so the rows stay folded and the policy warnings do not flash back. A process that started after the snapshot was taken (its `pidStart` is up to 30 s after the snapshot's clock, or less than 5 s before it) is not in the snapshot yet: that is no answer (`undefined`, "not known"), never "gone"; the next poll tells. An entry that is live with
 `ownerAlive: false` is served with `dispatcherGone: true`.
@@ -209,19 +204,19 @@ without it, or with a file the collector cannot use (not JSON, not schema `mq-ma
 The monitor judges the states by its own clock at every request, so a `disabledUntil` that has passed since the file was
 written reads as enabled without a new file, and a window is looked up in the monitor host's local time (run the monitor on the
 machine that runs the scheduler, or on one in its time zone). Order: `invalid`, then `disabled`, then `maintenance`. The served
-machine gets `queue: { state, reason, until? }` only while one applies, and the page shows:
+machine gets `queue: { state, reason, until? }` only while one applies, and the app shows:
 
-| State | Card line | Alerts |
+| State | The machine's line | Alerts |
 |---|---|---|
-| `disabled` | `disabled until Tue 14:00: rebuilding the toolchain` (`disabled: <reason>` without an end); the status word is "Disabled" | No machine-down row, no offline event, no idle-capacity row |
-| `maintenance` | `maintenance until 06:30: weekly restart`; the status word is "Maintenance" | The same |
-| `invalid` | `invalid config: <why>`; the machine keeps the status of its polls | A warning row under Needs attention with the reason |
+| `disabled` | `Disabled until Tue 14:00: rebuilding the toolchain` (`Disabled: <reason>` without an end) | No "not answering" alert, no idle-capacity alert |
+| `maintenance` | `Maintenance until 06:30: weekly restart` | The same |
+| `invalid` | `Invalid config: <why>`; the machine keeps the status of its polls | A warning with the reason |
 
 A disabled machine that still answers keeps showing its load and the jobs that are finishing on it.
 
-## What the server adds
+## What the engine adds
 
-`/api/state` gets `journal: { entries, sources }`.
+The engine's state gets `journal: { entries, sources }`.
 
 - `sources`: one item per `job-journal` entry of a machine: `{ machine, name, ok, error?, entries, live, skipped: { unknownSchema, bad, big, more } }`.
 - `entries`: every entry (newest first), cleaned, with:
@@ -235,17 +230,17 @@ A disabled machine that still answers keeps showing its load and the jobs that a
   - the entry's own fields, with every time in the monitor's clock and every machine name mapped.
 
 **Linking.** Each attempt lists `link` strings, such as the run id the scheduler's runner got. For a live entry whose newest attempt is
-`running` on a machine that answers, the server links the running jobs of that machine whose command chain (the process's
+`running` on a machine that answers, the engine links the running jobs of that machine whose command chain (the process's
 command line and its parents') contains a `link` string, as plain text and as a whole word: the characters just before and
-after it must not be letters, digits, `.`, `_` or `-`, so the link `build-1` does not tie a row that carries `build-12`. The job then has `journalId: <key>` in `/api/state`.
+after it must not be letters, digits, `.`, `_` or `-`, so the link `build-1` does not tie a row that carries `build-12`. The job then has `journalId: <key>` in the engine's state.
 The machine needs a `processes` rule for the process; a command that no rule matches is not a row, and the entry shows
 without live numbers.
 
-A machine that stops answering keeps the links of its last answer: its rows are served as they were, still with `journalId` or
-`foldedInto` or `inWorktreeOf`, for as long as the row is in its last view and the entry in the journal, so the page never lists the row again beside the entry.
+A machine that stops answering keeps the links of its last answer: its rows stay as they were, still with `journalId` or
+`foldedInto` or `inWorktreeOf`, for as long as the row is in its last view and the entry in the journal, so the app never lists the row again beside the entry.
 
 **Folding.** On the origin machine, a process row whose process set (its root and descendants) holds the pid of a live
-entry's `origin` or `owner` is that entry's dispatcher: the job has `foldedInto: <key>`, and the page shows the entry in
+entry's `origin` or `owner` is that entry's dispatcher: the job has `foldedInto: <key>`, and the app shows the entry in
 its place. A row that holds a gate and the jobs it started folds into the job (the more specific entry) first. The pid has to
 be alive in the sense above, so a recycled pid never folds an unrelated process.
 
@@ -257,7 +252,7 @@ row owns it, whatever the order of the files; a row that is folded into a job is
 **Rows of the job's worktree.** A program a job starts through a launcher has neither a link string nor the dispatcher in its
 chain, but it runs in the job's checkout, and the producer checks each worktree out on a remote machine as `<worktree>-<hash>`.
 A running or degraded job row that no rule above took is **annotated** with a live entry when all of these hold. A wrong guess must
-never cost visibility, so an annotation hides nothing:
+never change a verdict:
 
 - the entry's newest attempt is `running` on the row's machine, which is **not** the machine that dispatched the entry, neither the
   one that read its file (`originMachine`) nor the one its file names as its origin (`origin.machine`): there the rules above already
@@ -278,25 +273,19 @@ When several running entries fit, the one whose worktree text equals the row's e
 the one whose attempt started last. Without such an entry the row is a plain row. This rule runs after all the others, so it never
 takes a row a link string, a fold or a dispatcher has claimed.
 
-An annotated row is served with `inWorktreeOf: <entry key>`; it is **not merged**, unlike a row of a run id link:
+An annotated row carries `inWorktreeOf: <entry key>`; it is **not merged**, unlike a row of a run id link:
 
-- it stays in the Running list, its machine's card and the Projects list, with the verdict of its own [job policy](../README.md#job-policy)
-  (a `warn` stays a `warn`, and is a warning alert);
-- the page words it "in the worktree of: <job label>" with a link to the job (the pane says "Runs in the worktree of: …", not "The
-  scheduler placed this job");
-- it is **not counted** as a job of its own while its entry is counted: the header's "N running", the Overview, the machine tile, the
-  palette and the job counts count the entry once. An entry whose origin machine does not answer is listed as unknown and counted
-  nowhere: the server then does not annotate a row of its worktree, and the page counts a row that is annotated all the same (from an
-  earlier answer) as a job of its own, so a running process is never counted nowhere. The Projects list counts a row under the
-  entry's worktree group as "related", not as a second running job;
+- it keeps the verdict of its own [job policy](config.md#job-policy) (a `warn` stays a `warn`, and is a warning alert);
+- it is **not counted** as a job of its own while its entry is counted, and the app then does not list it: the entry is the
+  job. An entry whose origin machine does not answer is listed as unknown and counted nowhere; the engine then annotates no row
+  of its worktree, and a row annotated from an earlier answer counts as a job of its own, so a running process is never counted
+  nowhere;
 - it is not in the entry's `links`, so the job's live numbers (CPU, memory, progress, log) stay those of its own process. The
-  entry lists it in `related: [{ machine, jobId }]` (only while the row's machine answers); the job's pane builds its "Related
-  processes" list from the rows' `inWorktreeOf` instead, so it agrees with the row's own text even when the machine is offline;
+  entry lists it in `related: [{ machine, jobId }]` (only while the row's machine answers);
 - a machine that stops answering keeps `inWorktreeOf` of its last answer (as it keeps `journalId`), without a verdict.
 
 **Known limit.** An old parent loop (`while(1){ host.exe }`) that restarts its child inside the attempt's window gets the child
-annotated: the child is new, its parent is not. Since an annotated row stays visible and keeps its verdict, this costs nothing but a
-wrong "in the worktree of" line.
+annotated: the child is new, its parent is not. The row keeps its verdict, but the app does not list it while the job runs.
 
 The main checkout's remote folder is `<Project>-<hash>`: it links only if the machine's project pattern names it. A pattern with
 a lookahead right after the project name (`app(?=[\\/])`) does not match `app-1a2b3c4d`, so that row has no project and stays a row;
@@ -304,7 +293,7 @@ a pattern without it labels the row `main`, which is the label of an entry for t
 collector uses the first pattern that matches a folder, and a pattern with no `worktree` key takes its label; put the project's own
 pattern before any older, broader one, or the row is labelled by the older one.
 
-**Job policy.** A linked or folded row takes its [job policy](../README.md#job-policy) verdict from the entry: a placement of
+**Job policy.** A linked or folded row takes its [job policy](config.md#job-policy) verdict from the entry: a placement of
 `fallback` or `owner` reads as a fallback with the entry's reason, and any other placement gives no verdict, because the
 scheduler placed the job on purpose. Rows that are not linked are judged as before. A row annotated only by its worktree keeps its
 own verdict, `warn` or fallback (the worktree says where it runs, not that the scheduler placed it).
@@ -317,14 +306,13 @@ warning.
 
 ## Projects
 
-`worktree` is the folder name of the checkout (`app-wt-docs`). The server tests it, after a `/`, with the `projectPatterns` of
+`worktree` is the folder name of the checkout (`app-wt-docs`). The engine tests it, after a `/`, with the `projectPatterns` of
 the `processes` entries of the same project id, so the label is the one the process rows get.
 
-## On the page
+## In the app
 
-The page shows [what each part says](../README.md#the-page): one row per job in place of the process rows it links or folds, a
-Jobs pane with the split over the machines, and a pane per job with its timeline. Its counting rules, which a scheduler's own
-history report can follow to get the same numbers:
+The app shows one job in place of the process rows it links or folds, with its timeline when opened. The counting rules, which
+a scheduler's own history report can follow to get the same numbers:
 
 - The window is the live entries and the newest 100 finished ones (by `times.ended`). Only leaf entries count; a `group` entry is a gate.
 - A finished leaf ran on the machine of its **last attempt**; a live leaf is on the machine of its **running attempt** (one that has
@@ -340,4 +328,4 @@ The figures that steer throughput (total wait, p90, idle capacity while jobs wai
 daily totals) are in [steering.md](steering.md); they do not change these counting rules.
 
 `test/fixtures/journal-100` holds 100 finished and 3 live entries with invented names and the table of counts they give
-(`expected.json`); `test/ui-journal-model.test.mjs` asserts it.
+(`expected.json`). This repository does not compute that table: it is there for a scheduler's report to check itself against.

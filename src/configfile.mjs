@@ -14,7 +14,7 @@ export class UsageError extends Error {
   exitCode = 2;
 }
 
-// A file problem. The message never holds the file's path: it also reaches /api/state (config.error).
+// A file problem. The message never holds the file's path: it also reaches the app (config.error).
 export class ConfigFileError extends Error {}
 
 // `--profile <name>` is the file `<name>.json` beside the default config.

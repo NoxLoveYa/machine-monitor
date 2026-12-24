@@ -15,12 +15,11 @@ import { Poller } from '../src/poller.mjs';
 import { helpers } from '../src/quote.mjs';
 import { cleanSnapshot, normalizeSnapshot, queueStateOf } from '../src/queuestate.mjs';
 import * as journal from '../collectors/job-journal.mjs';
-import { awayState, queueLine, shownStatus } from '../public/format.js';
-import { createFeed, fleetOf, mood, normalizeState } from '../public/model.js';
-import { buildList } from '../public/list-model.js';
-import { deriveAlerts } from '../public/notify-model.js';
-import { lanesOf } from '../public/overview-model.js';
-import { idleCapacity, idleOf } from '../public/steer-model.js';
+import { awayState, queueLine } from '../src/model/format.js';
+import { fleetOf, normalizeState } from '../src/model/model.js';
+import { deriveAlerts } from './support/alerts.mjs';
+import { lanesOf } from '../src/model/overview-model.js';
+import { idleCapacity, idleOf } from '../src/model/steer-model.js';
 import { finished } from './support/journal-fixtures.mjs';
 
 const FIXTURES = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'machines-snapshot');
@@ -237,7 +236,7 @@ test('normalizeState: a machine\'s queue is kept when it is a state the page kno
   assert.equal(fleetOf(s, T)[3].sched, null);
 });
 
-test('the status word: disabled and maintenance replace online/offline, paused wins, invalid is a warning and no status', () => {
+test('the away word: disabled and maintenance say a machine is away, invalid does not', () => {
   const s = page([
     machine('a', 'A', { queue: DISABLED, status: 'offline' }),
     machine('b', 'B', { queue: { state: 'maintenance', reason: 'weekly restart' } }),
@@ -245,7 +244,6 @@ test('the status word: disabled and maintenance replace online/offline, paused w
     machine('d', 'D', { queue: DISABLED, paused: true }),
     machine('e', 'E'),
   ]);
-  assert.deepEqual(s.machines.map(shownStatus), ['disabled', 'maintenance', 'online', 'paused', 'online']);
   assert.deepEqual(s.machines.map(awayState), ['disabled', 'maintenance', '', 'disabled', '']);
 });
 
@@ -267,10 +265,6 @@ test('alerts: a disabled machine that is down raises no machine-down alert; the 
     assert.equal(lanesOf(s, T)[0].down, false, 'the lede does not say "Beta is not answering"');
     assert.match(lanesOf(s, T)[0].sched, /^(disabled|maintenance) until /);
   }
-  // the machine row says why it is quiet
-  const row = buildList(page([machine('b', 'Beta', { ...down, queue: DISABLED })]), T).rows.find((r) => r.key === 'machines:machine:b');
-  assert.equal(row.state, 'disabled');
-  assert.match(row.sub, /disabled until .*: rebuilding/);
   // a disabled machine that is degraded raises nothing either
   assert.deepEqual(alertsOf(page([machine('b', 'Beta', { status: 'degraded', error: 'slow', queue: DISABLED })])), []);
 });
@@ -280,31 +274,11 @@ test('alerts: an invalid config is a warning with the scheduler\'s reason, and t
   const rows = deriveAlerts(s, T);
   assert.deepEqual(rows.map((r) => [r.key, r.title, r.sev, r.target]), [['queue:c', 'Gamma: machine config invalid', 'warning', 'machine:c']]);
   assert.match(rows[0].sub, /Root is required/);
-  assert.equal(shownStatus(s.machines[0]), 'online');
-  assert.match(buildList(s, T).rows.find((r) => r.key === 'machines:machine:c').sub, /invalid config: Root is required/);
+  assert.equal(s.machines[0].status, 'online');
 });
 
 test('alerts: a disabled or maintenance machine is no idle capacity, an enabled idle one is', () => {
   const s = page([machine('a', 'A'), machine('b', 'B', { queue: DISABLED }), machine('c', 'C', { queue: { state: 'maintenance', reason: 'restart', until: T + 1000 } }), machine('d', 'D', { queue: { state: 'invalid', reason: 'x' } })]);
   assert.deepEqual(idleCapacity([], s.machines, T).map((c) => c.id), ['a', 'd'], 'an invalid config does not stop the machine from answering');
   assert.deepEqual(idleOf(s, T).map((c) => c.id), ['a', 'd']);
-});
-
-test('alerts: no offline event and no bad mood while the scheduler has the machine disabled; they come back when it is enabled', () => {
-  const up = page([machine('b', 'Beta')]);
-  const feed = (queue) => {
-    const f = createFeed();
-    f.step(up);
-    return f.step(page([machine('b', 'Beta', { status: 'offline', error: 'ssh: timed out', ...(queue ? { queue } : {}) })]));
-  };
-  assert.deepEqual(feed(null).map((e) => e.type), ['offline']);
-  assert.deepEqual(feed(DISABLED).map((e) => e.type), []);
-  assert.deepEqual(feed({ state: 'maintenance', reason: 'restart', until: T + 1 }).map((e) => e.type), []);
-  const down = page([machine('b', 'Beta', { status: 'offline', queue: DISABLED })]);
-  assert.equal(mood(down, new Set(['b']), T), 'ok');
-  assert.equal(mood(page([machine('b', 'Beta', { status: 'offline' })]), new Set(['b']), T), 'bad');
-  // back online after being disabled and down: no "back online" event for an offline event that was never raised
-  const f = createFeed();
-  f.step(page([machine('b', 'Beta', { status: 'offline', queue: DISABLED })]));
-  assert.deepEqual(f.step(page([machine('b', 'Beta')])).map((e) => e.type), []);
 });

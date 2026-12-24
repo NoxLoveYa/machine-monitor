@@ -9,11 +9,10 @@ import { expand, resolveMachine } from './expand.mjs';
 import { jsonProblem } from './jsonproblem.mjs';
 import { checkJobPolicy, jobPolicyWarning } from './policy.mjs';
 
-export const DEFAULT_PORT = 8787;
 export const LIMITS = {
   local: { interval: 3000, windowsInterval: 5000, minInterval: 1000, timeout: 10000 },
   // 15 s: every poll is a new ssh login that starts a shell (PowerShell and its queries on Windows). 5 s made 733 logins in 30 min on one
-  // machine. `persistent: true` keeps one login open instead (see README, Polling).
+  // machine. `persistent: true` keeps one login open instead (see docs/config.md, Polling).
   ssh: { interval: 15000, minInterval: 5000, timeout: 8000 },
 };
 
@@ -32,7 +31,6 @@ export function expandHome(p, home = os.homedir()) {
 export function starterConfig(platform = process.platform) {
   return {
     version: 2,
-    port: DEFAULT_PORT,
     machines: [{
       id: 'this-machine',
       name: 'This machine',
@@ -154,8 +152,8 @@ function validateMachine(m, i, registry, errors, seen, v2 = false) {
   return out;
 }
 
-// The optional top-level "steering" object: the words and the limit of the steering figures that belong to one setup (README, "Config").
-// Returns the keys that are set, or undefined (and pushes the problems). The page fills in the defaults.
+// The optional top-level "steering" object: the words and the limit of the steering figures that belong to one setup (docs/config.md, "Top level").
+// Returns the keys that are set, or undefined (and pushes the problems). journal-model.js setSteering fills in the defaults.
 const STEERING_KEYS = ['desktopWaitMinutes', 'dispatcherRole', 'waitEstimateLabel'];
 function validateSteering(raw, errors) {
   if (!isObj(raw)) return void errors.push('steering: must be an object');
@@ -175,7 +173,7 @@ function validateSteering(raw, errors) {
   return out;
 }
 
-// Returns the normalised config { version, port, collectorPaths, machines, projects, warnings, steering? }, or throws ConfigError listing every
+// Returns the normalised config { version, collectorPaths, machines, projects, warnings, steering? }, or throws ConfigError listing every
 // problem. Without "version" the file is version 1 and loads exactly as before; "version": 2 turns on projects, defaults and presets
 // (src/expand.mjs). `hostOs` is the OS of a local machine that does not say.
 export function validateConfig(raw, registry, { hostOs = detectOs() } = {}) {
@@ -183,8 +181,7 @@ export function validateConfig(raw, registry, { hostOs = detectOs() } = {}) {
   if (!isObj(raw)) throw new ConfigError(['the config must be a JSON object']);
   if (raw.version !== undefined && raw.version !== 1 && raw.version !== 2) errors.push('version must be the number 1 or 2 (not text such as "2"); leave it out for a version 1 file');
   const v2 = raw.version === 2;
-  const config = { version: v2 ? 2 : 1, port: raw.port ?? DEFAULT_PORT, collectorPaths: [], machines: [], projects: [], warnings: [] };
-  if (!(Number.isInteger(config.port) && config.port >= 0 && config.port < 65536)) errors.push('port: 0-65535');
+  const config = { version: v2 ? 2 : 1, collectorPaths: [], machines: [], projects: [], warnings: [] };
   let sshPath;
   if (raw.sshPath !== undefined) {
     if (typeof raw.sshPath !== 'string' || !raw.sshPath || /[\0\r\n]/.test(raw.sshPath)) errors.push('sshPath: the path of the ssh program');

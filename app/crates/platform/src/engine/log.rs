@@ -77,13 +77,29 @@ impl CappedLog {
     }
 }
 
-/// As much of a last line as is kept.
-const TAIL: usize = 500;
+/// As much of the output as is searched: Node prints the stack and the error's properties under its message.
+const TAIL: usize = 8 * 1024;
+/// As much of the line as is kept.
+const LINE: usize = 500;
 
 fn last_line(output: &[u8]) -> String {
     let text = String::from_utf8_lossy(output);
-    let line = text.lines().rev().find(|line| !line.trim().is_empty());
-    line.unwrap_or_default().trim().to_owned()
+    let mut lines = text.lines().rev().filter(|line| !line.trim().is_empty());
+    let mut line = lines.next().unwrap_or_default();
+    // After an uncaught error Node's last line is its own version; the error's line is further up.
+    if line.starts_with("Node.js v") {
+        line = lines.find(|line| is_error(line)).unwrap_or(line);
+    }
+    line.trim().chars().take(LINE).collect()
+}
+
+/// `Error: ...`, `SyntaxError: ...`, `Error [ERR_MODULE_NOT_FOUND]: ...`, not indented.
+fn is_error(line: &str) -> bool {
+    let Some((head, _)) = line.split_once(':') else {
+        return false;
+    };
+    let name = head.split_once(" [").map_or(head, |(name, _)| name);
+    name.ends_with("Error") && name.bytes().all(|byte| byte.is_ascii_alphabetic())
 }
 
 #[cfg(test)]
@@ -120,6 +136,27 @@ mod tests {
         assert_eq!(log.drain(&b"first\nlast words\r\n\n  \n"[..]), "last words");
         assert_eq!(log.drain(&b""[..]), "");
         let long = [b'x'; 2000];
-        assert_eq!(log.drain(&long[..]).len(), TAIL);
+        assert_eq!(log.drain(&long[..]).len(), LINE);
+    }
+
+    #[test]
+    fn a_crash_of_node_shows_its_error_and_not_the_version_under_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut log = CappedLog::open(&dir.path().join("engine.log"), 100_000);
+        let stack = "    at moduleResolve (node:internal/modules/esm/resolve:854:10)\n".repeat(20);
+        for error in [
+            "Error [ERR_MODULE_NOT_FOUND]: Cannot find module 'engine.mjs'",
+            "SyntaxError: Unexpected identifier 'x'",
+            "Error: listen failed",
+        ] {
+            let output = format!(
+                "node:internal/x:1\n    throw new Error(x);\n\n{error}\n{stack}  code: 'E'\n}}\n\nNode.js v22.0.0\n"
+            );
+            assert_eq!(log.drain(output.as_bytes()), error);
+        }
+        assert_eq!(
+            log.drain(&b"killed\n\nNode.js v22.0.0\n"[..]),
+            "Node.js v22.0.0"
+        );
     }
 }

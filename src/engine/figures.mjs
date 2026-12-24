@@ -1,12 +1,12 @@
-// The steering figures of the page's Jobs pane (public/view-steer.js), as data: the same numbers from public/steer-model.js.
+// The figures of the app: the numbers of model/steer-model.js in words and rows.
 // A figure is { id, title, sentence, facts: [{ label, value }], rows: [{ label, value, tone }] }.
 
-import { coarse, duration } from '../../public/format.js';
-import { desktopWaitWords, hasSource, isGroup, isLiveEntry, placementWords } from '../../public/journal-model.js';
-import { jobTitle } from '../../public/label.js';
-import { nameOfIn } from '../../public/list-model.js';
-import { runsOf } from '../../public/model.js';
-import { countedEntries, dailyOf, dayLine, desktopUse, GATE_REPEAT_LIMIT, gateRepeats, idleOf, idleSignals, idleWords, lostTime, producerGaps, waitFigures, waitLine } from '../../public/steer-model.js';
+import { coarse, duration } from '../model/format.js';
+import { desktopWaitWords, hasSource, isGroup, isLiveEntry, placementWords } from '../model/journal-model.js';
+import { jobTitle } from '../model/label.js';
+import { nameOfIn } from '../model/list-model.js';
+import { runsOf } from '../model/model.js';
+import { countedEntries, dailyOf, dayLine, desktopUse, GATE_REPEAT_LIMIT, gateRepeats, idleOf, idleSignals, idleWords, lostTime, producerGaps, waitFigures, waitLine } from '../model/steer-model.js';
 import { fact, plural } from './words.mjs';
 
 const span = (ms) => coarse(ms / 1000) || '0m';

@@ -1,6 +1,5 @@
 {
   "version": 2,
-  "port": 8787,
   "defaults": {
     "collectors": ["health", "gpu", "processes", { "id": "top", "options": { "count": 3 } }],
     "roots": { "windows": "C:\\work", "macos": "~/work", "linux": "~/work" }

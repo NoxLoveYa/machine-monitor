@@ -1,4 +1,4 @@
-// `machine-monitor engine`: the engine on this process's stdin and stdout, over the same poller and hot reload as `serve`.
+// `machine-monitor engine`: the engine on this process's stdin and stdout, over the poller and the hot reload.
 // Only protocol lines go to stdout; the log goes to stderr.
 
 import { existsSync, readFileSync } from 'node:fs';
