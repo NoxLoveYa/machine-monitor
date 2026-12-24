@@ -64,11 +64,21 @@ mod tests {
     use super::*;
 
     /// Removes the test entry even when an assert fails.
-    struct Cleanup(Autostart);
+    struct Cleanup(Autostart, String);
 
     impl Drop for Cleanup {
         fn drop(&mut self) {
             let _ = self.0.set_enabled(false);
+            // auto-launch also writes Task Manager's on/off mark and never removes it.
+            let _ = Command::new("reg")
+                .args([
+                    "delete",
+                    r"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run",
+                    "/v",
+                    &self.1,
+                    "/f",
+                ])
+                .output();
         }
     }
 
@@ -94,7 +104,7 @@ mod tests {
     fn enable_then_disable_round_trip() {
         let name = test_name();
         let exe = Path::new(r"C:\mm test\machine-monitor.exe");
-        let auto = Cleanup(Autostart::with_name(&name, exe).unwrap());
+        let auto = Cleanup(Autostart::with_name(&name, exe).unwrap(), name.clone());
         assert!(!auto.0.is_enabled().unwrap());
 
         auto.0.set_enabled(true).unwrap();
@@ -117,7 +127,7 @@ mod tests {
         let name = test_name() + "-refresh";
         let stale = Path::new(r"C:\old-place\machine-monitor.exe");
         let moved = Path::new(r"C:\new-place\machine-monitor.exe");
-        let cleanup = Cleanup(Autostart::with_name(&name, stale).unwrap());
+        let cleanup = Cleanup(Autostart::with_name(&name, stale).unwrap(), name.clone());
 
         assert!(!cleanup.0.refresh().unwrap(), "off stays off");
         assert_eq!(run_key_value(&name), "", "no entry was written");
