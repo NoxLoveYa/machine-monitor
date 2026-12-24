@@ -26,17 +26,19 @@ Uninstalling keeps your config and settings.
 
 ## First config
 
-The app reads `%APPDATA%\machine-monitor\config.json`. The command line that writes it is installed with the app:
+Start the app and press **Begin with this computer**. That writes `%APPDATA%\machine-monitor\config.json` with only this
+computer in it; the button beside it opens the folder. Add the other machines in the file ([Config](#config)), or with
+the command line that is installed with the app:
 
 ```powershell
 $mm = "$env:LOCALAPPDATA\Programs\Machine monitor\engine\bin\machine-monitor.mjs"
-node $mm init                                          # a config with only this computer
+node $mm init                                          # the same first config, without the app
 node $mm add mac --ssh alice@mac --name "Mac mini"     # add an SSH machine
 node $mm check                                         # poll every machine once and print what was found
 ```
 
-Start the app. Without a config it says so and waits; it starts by itself once the file is good, and applies later
-changes within a few seconds.
+The app applies a change of the file within a few seconds. When the file has errors it lists every one with its place in
+the file, and works on with the last good config.
 
 **SSH machines must already be in your `known_hosts`.** The monitor never writes that file and refuses a host that is
 not in it: run `ssh alice@mac` once by hand, check the fingerprint and accept it.

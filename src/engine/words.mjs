@@ -25,10 +25,10 @@ export const factsOf = (rows) => rows.filter(([, value]) => value !== '' && valu
 // Fields that are data and are sent as they are: ids (and lists of them), a command, a path, log lines.
 const AS_IS = new Set(['id', 'command', 'path', 'lines', 'worktree', 'project', 'machine', 'jobs', 'waiting']);
 
-// A message with every other string made plain.
+// A message with every other string made plain. The errors of a config quote the file: they stay as they are too.
 export function tidy(value, asIs = false) {
   if (typeof value === 'string') return asIs ? value : plain(value);
   if (Array.isArray(value)) return value.map((v) => tidy(v, asIs));
-  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, tidy(v, AS_IS.has(k))]));
+  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, k === 'errors' ? v : tidy(v, AS_IS.has(k))]));
   return value;
 }

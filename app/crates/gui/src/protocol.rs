@@ -94,6 +94,8 @@ lenient! {
         pub alerts: Vec<Alert>,
         pub figures: Vec<Figure>,
         pub mutes: Vec<Mute>,
+        /// The config file is wrong now; everything else is from the last good one.
+        pub problem: Option<Problem>,
     }
 }
 
@@ -297,6 +299,17 @@ lenient! {
         pub title: String,
         pub text: String,
         pub path: String,
+        pub errors: Vec<ConfigError>,
+        /// There is no config, and the engine can write a first one (`Request::Starter`).
+        pub starter: bool,
+    }
+}
+
+lenient! {
+    pub struct ConfigError {
+        /// Where it is in the file, or nothing.
+        pub place: String,
+        pub text: String,
     }
 }
 
@@ -336,6 +349,8 @@ pub enum Request {
         target: Target,
         until: u64,
     },
+    /// Write a first config with only this computer.
+    Starter,
     Quit,
 }
 

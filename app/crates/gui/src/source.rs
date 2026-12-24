@@ -130,7 +130,7 @@ impl Kept {
             Request::Open { id } => self.open = Some(id.clone()),
             Request::Close => self.open = None,
             // The engine keeps what was read and the mutes in a file of its own.
-            Request::Read { .. } | Request::Mute { .. } | Request::Quit => {}
+            Request::Read { .. } | Request::Mute { .. } | Request::Starter | Request::Quit => {}
         }
     }
 
@@ -181,7 +181,7 @@ fn heard(event: EngineEvent, say: &dyn Fn(Event)) {
                 say(Event::Message(Box::new(Message::Problem(Problem {
                     title: "Node.js was not found".into(),
                     text: NO_NODE.into(),
-                    path: String::new(),
+                    ..Problem::default()
                 }))));
                 NO_NODE.into()
             }

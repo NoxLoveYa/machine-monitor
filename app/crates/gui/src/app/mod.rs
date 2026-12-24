@@ -16,6 +16,7 @@ mod motion;
 mod mute;
 mod notice;
 mod now;
+mod problem;
 mod settings;
 mod shell;
 mod stage;
@@ -85,6 +86,7 @@ pub(crate) struct State {
     notice: notice::NoticeState,
     figures: figures::FiguresState,
     settings: settings::SettingsState,
+    config: problem::ProblemState,
     input: input::InputState,
     models: Models,
 }
@@ -208,6 +210,7 @@ impl App {
                 notice: notice::NoticeState::default(),
                 figures: figures::FiguresState::default(),
                 settings: settings::SettingsState::default(),
+                config: problem::ProblemState::default(),
                 input: input::InputState::default(),
                 models: Models::default(),
             }),
@@ -220,6 +223,7 @@ impl App {
         });
         app.wire_shell(window);
         app.wire_link(window);
+        app.wire_problem(window);
         app.wire_menu(window);
         app.wire_now(window);
         app.wire_stage(window);

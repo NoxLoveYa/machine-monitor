@@ -188,7 +188,7 @@ impl App {
     /// Where the config with the machines is: the engine says it when it cannot read it, else it is in its usual place.
     pub(super) fn config_folder(&self) -> Option<PathBuf> {
         let s = self.state.borrow();
-        let told = s.problem.as_ref().map(|p| PathBuf::from(&p.path));
+        let told = s.any_problem().map(|p| PathBuf::from(&p.path));
         // shortcut: a config elsewhere (`--config`) is not known here; `hello` could carry its path.
         let file = told
             .filter(|p| !p.as_os_str().is_empty())

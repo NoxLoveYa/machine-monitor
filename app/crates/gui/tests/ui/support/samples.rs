@@ -1,7 +1,8 @@
 //! What an engine said: the fixtures of the engine's tests (`test/fixtures/app`, from its demo, all names invented),
 //! and what those lack, made from them after docs/app-protocol.md.
 
-use gui::protocol::{self, Detail, Job, JobState, MachineState, Message, View};
+pub use gui::protocol::View;
+use gui::protocol::{self, ConfigError, Detail, Job, JobState, MachineState, Message, Problem};
 
 /// The folder of the logs that is on this computer.
 pub const LOGS: &str = "/srv/logs/runs";
@@ -52,6 +53,73 @@ pub fn calm() -> View {
     view.alerts.clear();
     view.counts.unread = 0;
     view
+}
+
+/// What the engine says of a config with ten errors.
+pub fn broken_config() -> Problem {
+    let errors = [
+        (
+            "steering.desktopWaitMinutes",
+            "a number of minutes from 1 to 1440",
+        ),
+        (
+            "projects[0].id",
+            "use lowercase letters, digits, \"-\" or \"_\" (max 32)",
+        ),
+        (
+            "projects[1].presets.rust-crago",
+            "unknown preset (known: rust-cargo, step-log)",
+        ),
+        ("machines[1].ssh", "use \"[user@]host\""),
+        (
+            "machines[3] (mac).projects.web",
+            "unknown project (known: shop, api)",
+        ),
+        (
+            "machines[0].os",
+            "must be \"windows\", \"macos\" or \"linux\"",
+        ),
+        ("machines[1].intervalMs", "at least 5000 for ssh machines"),
+        ("machines[2].id", "\"build-box\" is used twice"),
+        ("machines[3].persistent", "true or false"),
+        (
+            "machines[3] (mac), entry \"helth\"",
+            "unknown collector \"helth\" (known: cargo-tests, dotnet, ghidra, health, job-journal, msbuild, processes, top, xcode)",
+        ),
+    ];
+    let errors = errors.map(|(place, text)| ConfigError {
+        place: place.into(),
+        text: text.into(),
+    });
+    Problem {
+        title: "The config file has 10 errors".into(),
+        text: "The monitor starts by itself once the file is good.".into(),
+        path: format!("{LOGS}/config.json"),
+        errors: errors.into(),
+        starter: false,
+    }
+}
+
+pub fn no_config() -> Problem {
+    Problem {
+        title: "No machines yet".into(),
+        text: "There is no config file, which lists the machines. Begin with this computer, and add the others to the file later.".into(),
+        path: format!("{LOGS}/config.json"),
+        starter: true,
+        ..Problem::default()
+    }
+}
+
+/// The monitor runs on with the config it had.
+pub fn busy_with_broken_config() -> View {
+    let problem = Problem {
+        text: "The last good one is still in use.".into(),
+        ..broken_config()
+    };
+    View {
+        problem: Some(problem),
+        ..busy()
+    }
 }
 
 pub fn all_away() -> View {

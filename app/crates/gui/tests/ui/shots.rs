@@ -217,6 +217,24 @@ fn sizes() {
 }
 
 #[test]
+fn config_errors() {
+    let c = Ctx::silent();
+    c.app.message(Message::Problem(samples::broken_config()));
+    both(&c, "config-errors");
+    resize(760, 520);
+    settle();
+    page(&c, "config-errors-760x520-dark");
+    resize(1100, 720);
+    c.show(samples::busy_with_broken_config());
+    both(&c, "config-errors-band");
+    c.click_on(Button, "Show them");
+    both(&c, "config-errors-dialog");
+    resize(760, 520);
+    settle();
+    page(&c, "config-errors-dialog-760x520-dark");
+}
+
+#[test]
 fn beginnings() {
     let c = Ctx::silent();
     both(&c, "start");
@@ -225,8 +243,11 @@ fn beginnings() {
         text: "machines[1].host is missing. Write the name or the address of the machine there."
             .into(),
         path: "/srv/logs/runs/config.json".into(),
+        ..Problem::default()
     }));
     both(&c, "problem");
+    c.app.message(Message::Problem(samples::no_config()));
+    both(&c, "no-config");
     c.show(samples::busy());
     c.app.engine_ended("");
     settle();

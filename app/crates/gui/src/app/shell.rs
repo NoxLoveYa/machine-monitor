@@ -179,6 +179,7 @@ impl App {
         sync_model(&s.shell.machines, rows);
         drop(s);
         self.refresh_link(&window);
+        self.refresh_problem(&window);
         self.refresh_trouble();
     }
 

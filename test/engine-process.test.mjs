@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { loadCollectors } from '../src/collectors.mjs';
 import { validateConfig } from '../src/config.mjs';
 import { Poller } from '../src/poller.mjs';
-import { problemOf } from '../src/engine/run.mjs';
+import { errorOf, problemOf } from '../src/engine/problem.mjs';
 import { normalizeState } from '../src/model/model.js';
 
 const BIN = fileURLToPath(new URL('../bin/machine-monitor.mjs', import.meta.url));
@@ -103,7 +103,7 @@ export const parse = () => ({});
 test('a config that is missing or wrong is a problem line with its path', { timeout: 60_000 }, async (t) => {
   const wrong = path.join(dir, 'wrong.json');
   writeFileSync(wrong, '{');
-  for (const [file, title] of [[path.join(dir, 'none.json'), 'No config'], [wrong, 'Config not usable']]) {
+  for (const [file, title] of [[path.join(dir, 'none.json'), 'No machines yet'], [wrong, 'The config file has an error']]) {
     const e = start(['--config', file], t);
     const problem = await e.next('problem');
     assert.deepEqual([problem.title, problem.path], [title, file]);
@@ -115,13 +115,58 @@ test('a config that is missing or wrong is a problem line with its path', { time
 test('it waits for a config that is missing: a wrong one is told, and a good one starts it', { timeout: 60_000 }, async (t) => {
   const file = path.join(mkdtempSync(path.join(dir, 'late-')), 'config.json');
   const e = start(['--config', file], t);
-  assert.equal((await e.next('problem')).title, 'No config');
+  assert.equal((await e.next('problem')).starter, true);
   writeFileSync(file, '{');
-  assert.equal((await e.next('problem')).title, 'Config not usable');
+  assert.equal((await e.next('problem')).errors.length, 1);
   writeFileSync(file, JSON.stringify({ version: 2, machines: [{ id: 'here', paused: true, collectors: [{ id: 'health' }] }] }));
   assert.deepEqual((await e.next('view')).machines.map((m) => m.id), ['here']);
   e.send('{"type":"quit"}\n');
   assert.equal(await e.exit, 0);
+});
+
+test('every error of the config is told, with its place, and a running monitor tells them in its view', { timeout: 60_000 }, async (t) => {
+  const file = path.join(mkdtempSync(path.join(dir, 'errors-')), 'config.json');
+  const write = (os) => writeFileSync(file, JSON.stringify({ version: 2, machines: Array.from({ length: 30 }, (_, i) => ({ id: `m${i}`, os, paused: true })) }));
+  const errors = Array.from({ length: 30 }, (_, i) => ({ place: `machines[${i}].os`, text: 'must be "windows", "macos" or "linux"' }));
+  write('beos');
+  const e = start(['--config', file], t);
+  assert.deepEqual((await e.next('problem')).errors, errors);
+  write('linux');
+  assert.equal((await e.next('view')).problem, undefined);
+  const nextWith = async (ok) => {
+    for (;;) {
+      const view = await e.next('view');
+      if (ok(view.problem)) return view;
+    }
+  };
+  write('beos');
+  const view = await nextWith((p) => p);
+  assert.deepEqual([view.machines.length, view.problem.path, view.problem.errors], [30, file, errors]);
+  rmSync(file);
+  assert.equal((await nextWith((p) => p?.title !== view.problem.title)).problem.title, 'The config file is gone');
+  write('linux');
+  await nextWith((p) => !p);
+});
+
+test('starter writes the first config and begins', { timeout: 60_000 }, async (t) => {
+  const file = path.join(mkdtempSync(path.join(dir, 'first-')), 'sub', 'config.json');
+  const e = start(['--config', file], t);
+  await e.next('problem');
+  e.send('{"type":"starter"}\n');
+  assert.deepEqual((await e.next('view')).machines.map((m) => m.id), ['this-machine']);
+  assert.equal(existsSync(file), true);
+});
+
+test('the place of an error is told from its text', () => {
+  for (const [message, place, text] of [
+    ['steering.desktopWaitMinutes: a number', 'steering.desktopWaitMinutes', 'a number'],
+    ['machines[3] (mac).projects.web: unknown project (known: a, b)', 'machines[3] (mac).projects.web', 'unknown project (known: a, b)'],
+    ['machines[0] (a), entry "x: y", options: count: a number', 'machines[0] (a), entry "x: y", options', 'count: a number'],
+    ['the config cannot be expanded: x', '', 'the config cannot be expanded: x'],
+    ['version must be the number 1 or 2', '', 'version must be the number 1 or 2'],
+    ["C:\\a b\\config.json is not valid JSON: unexpected token 'x' at line 3, column 5", 'line 3, column 5', "The file is not valid JSON: unexpected token 'x'"],
+    ['the file is not valid JSON: unexpected end of the file', '', 'The file is not valid JSON: unexpected end of the file'],
+  ]) assert.deepEqual(errorOf(message), { place, text });
 });
 
 test('with no config, the words say that the machine files of the machine queue are not read', () => {

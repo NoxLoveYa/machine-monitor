@@ -1,0 +1,123 @@
+import { Button, Dialog, Ground, Icons, Label, Tokens, Words } from "@nuk/nuk.slint";
+import { Reading } from "../page.slint";
+import { Glyphs } from "../state.slint";
+import { Mono } from "../type.slint";
+import { ProblemUi } from "state.slint";
+
+// Every error of the config file under each other: where it is, and what is wrong there.
+export component ErrorList inherits Reading {
+    in property <length> side: 18px;
+    out property <length> whole: rows.preferred-height;
+
+    name: "Errors in the config file";
+
+    rows := VerticalLayout {
+        width: root.width;
+        padding-left: root.side;
+        padding-right: root.side;
+        alignment: start;
+        spacing: 14px;
+
+        for row in ProblemUi.errors: VerticalLayout {
+            accessible-role: list-item;
+            accessible-label: row.place != "" ? row.place + ". " + row.text : row.text;
+            spacing: 2px;
+
+            if row.place != "": Label {
+                text: row.place;
+                font-family: Mono.font;
+                wrap: word-wrap;
+                accessible-role: none;
+            }
+
+            Words {
+                text: row.text;
+                wrap: word-wrap;
+                accessible-role: none;
+            }
+        }
+    }
+}
+
+// The errors as a sheet that fills the page, with the file and what can be done with it on top.
+export component ErrorSheet inherits Rectangle {
+    border-radius: Tokens.radius-sheet;
+    background: Tokens.sheet;
+
+    VerticalLayout {
+        padding-bottom: 14px;
+
+        HorizontalLayout {
+            height: 60px;
+            padding-left: 18px;
+            padding-right: 14px;
+            spacing: 8px;
+
+            Label {
+                horizontal-stretch: 1;
+                min-width: 0px;
+                text: ProblemUi.path;
+                overflow: elide;
+            }
+
+            Button {
+                cross-axis-self-alignment: center;
+                text: "Copy";
+                icon: Icons.copy;
+                small: true;
+                on: Ground.sheet;
+                clicked => { ProblemUi.copy(); }
+            }
+
+            if ProblemUi.has-folder: Button {
+                cross-axis-self-alignment: center;
+                text: "Open its folder";
+                icon: Glyphs.folder;
+                small: true;
+                on: Ground.sheet;
+                clicked => { ProblemUi.open-folder(); }
+            }
+        }
+
+        list := ErrorList { }
+    }
+
+    init => { list.focus(); }
+}
+
+// The errors of a config that was changed while the monitor runs.
+export component ErrorsDialog inherits Dialog {
+    // Said on the button: the message at the bottom lies under the dialog.
+    property <bool> copied;
+
+    open: ProblemUi.open;
+    wide: true;
+    title: ProblemUi.title;
+    text: ProblemUi.text;
+    far: root.copied ? "Copied" : "Copy";
+    cancel: ProblemUi.has-folder ? "Close" : "";
+    main: ProblemUi.has-folder ? "Open its folder" : "Close";
+    far-clicked => {
+        ProblemUi.copy();
+        root.copied = true;
+    }
+    cancelled => {
+        root.copied = false;
+        ProblemUi.closed();
+    }
+    accepted => {
+        root.copied = false;
+        if (ProblemUi.has-folder) { ProblemUi.open-folder(); }
+        ProblemUi.closed();
+    }
+
+    VerticalLayout {
+        padding-top: 18px;
+
+        ErrorList {
+            side: 0px;
+            // The dialog stays in the window; its other parts take the rest.
+            height: min(self.whole, Tokens.window-height - 260px);
+        }
+    }
+}

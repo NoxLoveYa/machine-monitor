@@ -5,7 +5,7 @@ use std::{path::Path, time::Duration};
 use slint::{ComponentHandle, TimerMode};
 
 use super::{App, on};
-use crate::{AppUi, MainWindow};
+use crate::{AppUi, MainWindow, protocol::Request};
 
 /// The pauses before the engine is started again; after the last one the reader decides.
 const TRIES: [Duration; 3] = [
@@ -34,11 +34,20 @@ impl LinkState {
 }
 
 const TRY_AGAIN: &str = "Try again";
+const BEGIN: &str = "Begin with this computer";
 
 impl App {
     pub(super) fn wire_link(&self, window: &MainWindow) {
         let ui = window.global::<AppUi<'_>>();
-        on!(self, ui, on_start_main_clicked, |a| a.start_again());
+        on!(self, ui, on_start_main_clicked, |a| {
+            // Only an engine that is there can write a config.
+            let first = a.problem_is(|p| p.starter) && a.state.borrow().link.ended.is_none();
+            if first {
+                a.wire.send(&Request::Starter);
+            } else {
+                a.start_again();
+            }
+        });
         on!(self, ui, on_trouble_clicked, |a| a.start_again());
         on!(self, ui, on_start_other_clicked, |a| a.open_config_folder());
     }
@@ -88,7 +97,7 @@ impl App {
             !s.window_visible
         };
         if hidden {
-            let request = crate::protocol::Request::Visible { on: false };
+            let request = Request::Visible { on: false };
             self.wire.send(&request);
         }
         self.refresh_open();
@@ -119,7 +128,9 @@ impl App {
                 path => format!("{}\n{path}", problem.text),
             };
             let other = if has_folder { "Open its folder" } else { "" };
-            (problem.title.clone(), text, TRY_AGAIN, other)
+            let begins = problem.starter && s.link.ended.is_none();
+            let main = if begins { BEGIN } else { TRY_AGAIN };
+            (problem.title.clone(), text, main, other)
         } else if s.link.gave_up() {
             let text = match last {
                 "" => "It ended without a word.".to_owned(),

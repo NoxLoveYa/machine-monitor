@@ -44,14 +44,19 @@ impl Spoken {
 }
 
 fn items(window: &impl ComponentHandle) -> Vec<ItemRc> {
-    let root = ItemRc::new_root(WindowInner::from_pub(window.window()).component());
+    let inner = WindowInner::from_pub(window.window());
+    // A dialog covers the window from its corner, so its places are those of the window. Those of a menu are its own.
+    let popups = inner.active_popups();
+    let popups = popups.iter().map(|popup| popup.component.clone());
     let mut all = Vec::new();
-    root.visit_descendants(|item| {
-        if item.is_accessible() && item.is_visible() {
-            all.push(item.clone());
-        }
-        ControlFlow::<()>::Continue(())
-    });
+    for tree in std::iter::once(inner.component()).chain(popups) {
+        ItemRc::new_root(tree).visit_descendants(|item| {
+            if item.is_accessible() && item.is_visible() {
+                all.push(item.clone());
+            }
+            ControlFlow::<()>::Continue(())
+        });
+    }
     all
 }
 

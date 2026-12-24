@@ -10,8 +10,9 @@ import { tidy } from './words.mjs';
 const TICK_MS = 1000; // a view at most this often
 const HIDDEN_PACE = 4; // the polls of a hidden window come this many times slower
 
-// source: { state(), history(), pace(n), stop() } of the monitor; null with `problem` ({ title, text, path }). book: createAlertBook.
-export function createEngine({ writer, source = null, problem = null, book, demo = false, version, now = Date.now, log = () => {} }) {
+// source: { file, state(), history(), pace(n), stop() } of the monitor; null with `problem` (problem.mjs). starter(): writes the first
+// config. book: createAlertBook.
+export function createEngine({ writer, source = null, problem = null, starter = () => {}, book, demo = false, version, now = Date.now, log = () => {} }) {
   let visible = true;
   let openId = null;
   let lastView = '';
@@ -55,7 +56,7 @@ export function createEngine({ writer, source = null, problem = null, book, demo
       const { alerts, news } = ready ? book.refresh(state, state.generatedAt) : { alerts: [], news: [] };
       sendNotices(news);
       // hidden: only what the tray shows, so that it stays true
-      const about = { history: visible ? source.history() : undefined, alerts, isRead: book.isRead, mutes: book.mutes() };
+      const about = { history: visible ? source.history() : undefined, alerts, isRead: book.isRead, mutes: book.mutes(), file: source.file };
       const view = tidy(visible ? buildView(state, state.generatedAt, about) : buildStatus(state, state.generatedAt, about));
       const text = JSON.stringify({ ...view, at: 0 });
       if (text !== lastView) {
@@ -102,6 +103,9 @@ export function createEngine({ writer, source = null, problem = null, book, demo
     },
     mute({ target, until }) {
       if (!book.mute(target, until)) log('mute needs a target and until: ignored');
+    },
+    starter() {
+      if (!source) starter();
     },
     quit: () => stop(),
   };
