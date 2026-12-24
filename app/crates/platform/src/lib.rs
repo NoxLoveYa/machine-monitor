@@ -1,0 +1,17 @@
+//! Windows services of the tray app.
+//!
+//! - [`shell`]: the crate's message thread with the tray icon, notices and the global key.
+//! - [`hotkey`]: the key combination, its text forms and rules.
+//! - [`window`]: pop the app window up and put it away.
+//! - [`single_instance`], [`autostart`], [`settings`], [`paths`].
+//! - [`engine`]: the hidden engine process.
+#![cfg(windows)]
+
+pub mod dialog;
+pub mod paths;
+pub mod url;
+
+/// `text` as a NUL-terminated UTF-16 string for Win32.
+fn wide(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain([0]).collect()
+}
