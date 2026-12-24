@@ -53,6 +53,12 @@ pub fn is_in_front(window: isize) -> bool {
     in_front(window as HWND)
 }
 
+/// Shown, though maybe behind others or minimised.
+pub fn is_visible(window: isize) -> bool {
+    // SAFETY: takes any handle value.
+    unsafe { IsWindowVisible(window as HWND) != 0 }
+}
+
 /// A cloaked window is there for Windows (it can be drawn into and has the keyboard) and is not on the screen.
 /// For the moment between [`show`] and the first picture of a window that was never drawn.
 pub fn cloak(window: isize, on: bool) {

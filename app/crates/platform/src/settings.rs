@@ -128,7 +128,10 @@ fn parse(text: &[u8]) -> serde_json::Result<(Settings, Option<String>)> {
     let mut message = None;
     if let Some(object) = value.as_object_mut()
         && let Some(key) = object.get("hotkey")
-        && key.as_str().and_then(|k| k.parse::<Hotkey>().ok()).is_none()
+        && key
+            .as_str()
+            .and_then(|k| k.parse::<Hotkey>().ok())
+            .is_none()
     {
         message = Some(format!(
             "The settings file has no usable key ({key}). The key is {} again.",

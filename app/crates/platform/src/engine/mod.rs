@@ -233,15 +233,13 @@ fn run_once<F: Fn(EngineEvent) + Send + Sync + 'static>(
                     on_line(EngineEvent::Line(line));
                 });
             }),
-        thread::Builder::new()
-            .name("engine-err".into())
-            .spawn({
-                let said = Arc::clone(&said);
-                move || {
-                    let last = log::CappedLog::open(&log_path, LOG_CAP).drain(stderr);
-                    *said.lock().unwrap_or_else(|e| e.into_inner()) = last;
-                }
-            }),
+        thread::Builder::new().name("engine-err".into()).spawn({
+            let said = Arc::clone(&said);
+            move || {
+                let last = log::CappedLog::open(&log_path, LOG_CAP).drain(stderr);
+                *said.lock().unwrap_or_else(|e| e.into_inner()) = last;
+            }
+        }),
     ];
 
     let handles = [child.as_raw_handle(), shared.stop.as_raw_handle()];
