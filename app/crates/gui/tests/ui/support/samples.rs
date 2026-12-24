@@ -1,5 +1,5 @@
-//! What an engine said: its own samples (`tests/samples`, from the engine's demo, all names invented), and what those
-//! lack, made from them after docs/app-protocol.md.
+//! What an engine said: the fixtures of the engine's tests (`test/fixtures/app`, from its demo, all names invented),
+//! and what those lack, made from them after docs/app-protocol.md.
 
 use gui::protocol::{self, Detail, Job, JobState, MachineState, Message, View};
 
@@ -12,9 +12,9 @@ pub const WAITING: &str = "run:workstation/job-journal/demo-wait";
 /// A failure of a test run, with a command and a log file.
 pub const TESTS_FAILED: &str = "run:workstation/job-journal/demo-web-failed";
 
-const BUSY: &str = include_str!("../../samples/busy.jsonl");
-const IDLE: &str = include_str!("../../samples/idle.jsonl");
-const AWAY: &str = include_str!("../../samples/away.jsonl");
+const BUSY: &str = include_str!("../../../../../../test/fixtures/app/busy.jsonl");
+const IDLE: &str = include_str!("../../../../../../test/fixtures/app/idle.jsonl");
+const AWAY: &str = include_str!("../../../../../../test/fixtures/app/away.jsonl");
 
 fn view(lines: &str) -> View {
     let mut all = lines.lines().filter_map(protocol::read);

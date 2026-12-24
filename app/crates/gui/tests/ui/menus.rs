@@ -1,9 +1,12 @@
 //! The menus of the cards: everything a job or a machine can do.
 
-use gui::{MenuRow, Screen, protocol::Request};
+use gui::{
+    MenuRow, Screen,
+    protocol::{Message, Request},
+};
 
 use crate::support::{
-    Ctx, choose, clipboard, menu_rows, render, right_click, samples,
+    Ctx, choose, clipboard, menu_rows, render, right_click, samples, settle,
     spoken::AccessibleRole::{Button, RadioButton},
 };
 
@@ -76,8 +79,16 @@ fn what_a_job_has_not_is_off_with_the_reason() {
     let c = Ctx::with(samples::busy());
     let at = c.named(RadioButton, "cargo test api-server. ").middle();
     right_click(&c, at);
-    // The sample of the engine has neither a command nor a log file.
-    c.answer();
+    // A job without a command and without a log file.
+    let id = c.told().iter().find_map(|r| match r {
+        Request::Open { id } => Some(id.clone()),
+        _ => None,
+    });
+    let mut bare = samples::detail(&id.expect("the menu asks for the job"));
+    bare.more.command.clear();
+    bare.more.log.path.clear();
+    c.app.message(Message::Job(Box::new(bare)));
+    settle();
     let rows = menu_rows(&c);
     let tips: Vec<_> = rows
         .iter()
