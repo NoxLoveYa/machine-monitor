@@ -31,10 +31,11 @@ const OFFSET_MS = { workstation: 0, 'build-box': 1700, 'studio-mac': 3100 }; // 
 function demoJournal(now, scenario) {
   const min = 60_000;
   const attempt = (n, machine, startedAgo, endedAgo, outcome, extra = {}) => ({
-    n, machine, started: now - startedAgo * min, ended: endedAgo === null ? undefined : now - endedAgo * min, outcome, exit: undefined, reason: undefined, runId: `20260102-0${n}${machine.length}-${n}a1f`, log: undefined, link: [`20260102-0${n}${machine.length}-${n}a1f`], ...extra,
+    n, machine, started: now - startedAgo * min, ended: endedAgo === null ? undefined : now - endedAgo * min, outcome, exit: undefined, reason: undefined, runId: `20260102-0${n}${machine.length}-${n}a1f`, log: `C:\\queue\\logs\\${machine}-20260102-0${n}${machine.length}-${n}a1f.log`, link: [`20260102-0${n}${machine.length}-${n}a1f`], ...extra,
   });
+  // as a scheduler writes it: the command of a job is its label, unless it says more; a gate has none
   const entry = (id, over) => ({
-    key: `workstation/job-journal/${id}`, id, parent: null, kind: 'test', label: id, command: undefined, class: 'win-run', project: 'workspace', projectId: PROJECT.id, worktree: 'api-server',
+    key: `workstation/job-journal/${id}`, id, parent: null, kind: 'test', label: id, command: over.kind === 'group' ? undefined : over.label, class: 'win-run', project: 'workspace', projectId: PROJECT.id, worktree: 'api-server',
     origin: { machine: 'workstation', pid: 4242, pidStart: now - 90 * min }, owner: { pid: 4242, pidStart: now - 90 * min },
     state: 'done', wait: null, placement: { kind: 'fastest', machine: 'build-box', preferred: 'build-box', reason: 'fastest free', skipped: [] },
     times: { requested: now - 10 * min, started: now - 10 * min, ended: now - 8 * min }, attempts: [], exit: 0, outcome: 'ok', updated: now - 8 * min, adopted: undefined,

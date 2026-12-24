@@ -97,6 +97,8 @@ test('the job message has the detail of a running, a waiting and a failed job; a
   assert.deepEqual([waiting.state, waiting.words.startsWith('Waiting: ')], ['waiting', true]);
   const failed = jobOf('busy', 'job:studio-mac/h');
   assert.deepEqual([failed.state, failed.failures.length, failed.log.lines.length > 0], ['failed', 1, true]);
+  // a job of the journal says its command and, once it has an attempt, where its log is
+  assert.deepEqual([running.command, running.log.path.endsWith('.log'), waiting.command, waiting.log.path], ['cargo test -p api-server', true, 'cargo check --workspace', '']);
   for (const job of [running, waiting, failed]) plainWords(job);
   assert.deepEqual(jobOf('busy', 'run:nobody'), { type: 'job', id: 'run:nobody', found: false });
 });
