@@ -14,6 +14,7 @@ pub mod hotkey;
 pub mod paths;
 pub mod settings;
 pub mod shell;
+pub mod single_instance;
 pub mod url;
 pub mod window;
 
