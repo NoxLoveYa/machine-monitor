@@ -10,7 +10,7 @@ use super::{
     on, sync_model, words,
 };
 use crate::{
-    AlertRow, AlertsUi, Glyphs, Icons, MainWindow, MenuRow, Screen,
+    AlertRow, AlertsUi, FocusMode, Glyphs, Icons, MainWindow, MenuRow, Screen,
     protocol::{Alert, Request, Target, Tone},
 };
 
@@ -28,7 +28,7 @@ impl AlertsState {
 
 impl Alert {
     /// Nobody read it, and it is one that counts: the engine leaves the quiet ones out of `counts.unread`.
-    fn calls(&self) -> bool {
+    pub(super) fn calls(&self) -> bool {
         self.unread && self.tone != Tone::Quiet
     }
 }
@@ -46,7 +46,7 @@ impl State {
     }
 
     /// The ones not read first, and in both parts the newest first.
-    fn sorted_alerts(&self) -> Vec<&Alert> {
+    pub(super) fn sorted_alerts(&self) -> Vec<&Alert> {
         let mut all: Vec<&Alert> = self.view.iter().flat_map(|v| &v.alerts).collect();
         all.sort_by(|a, b| {
             let unread = b.calls().cmp(&a.calls());
@@ -56,7 +56,7 @@ impl State {
     }
 
     /// What it is about beyond its title: the project, and why it failed.
-    fn about(&self, alert: &Alert) -> String {
+    pub(super) fn about(&self, alert: &Alert) -> String {
         let text = if is_clock(&alert.text) {
             ""
         } else {
@@ -101,11 +101,7 @@ impl App {
                 a.open_alert(&id);
             }
         });
-        on!(self, ui, on_read_all, |a| {
-            a.read("all");
-            // The button went with what it was for.
-            a.focus_is_lost();
-        });
+        on!(self, ui, on_read_all, |a| a.read_all());
         on!(self, ui, on_lift, |a| {
             a.lift_mutes();
             a.focus_is_lost();
@@ -139,6 +135,28 @@ impl App {
             }
         }
         self.refresh();
+    }
+
+    pub(super) fn read_all(&self) {
+        self.read("all");
+        // The button went with what it was for.
+        self.focus_is_lost();
+    }
+
+    /// Marks the one the keys are at as read. They stay in their place, where the next one is then.
+    pub(super) fn read_here(&self) {
+        let Some(window) = self.window.upgrade() else {
+            return;
+        };
+        let ui = window.global::<AlertsUi<'_>>();
+        let i = ui.get_stop();
+        let id = self.state.borrow().alerts.id(i).cloned();
+        if let Some(id) = id {
+            self.read(&id);
+            // It is seen which one is next.
+            window.global::<FocusMode<'_>>().set_keyboard(true);
+            ui.set_called(i);
+        }
     }
 
     pub(super) fn read_alert(&self, id: &str) {

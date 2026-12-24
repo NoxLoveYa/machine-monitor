@@ -8,6 +8,7 @@ mod figures;
 mod input;
 mod job;
 mod jobs;
+mod keys;
 mod link;
 mod log;
 mod machine;
@@ -16,6 +17,8 @@ mod motion;
 mod mute;
 mod notice;
 mod now;
+mod palette;
+mod problem;
 mod settings;
 mod shell;
 mod stage;
@@ -85,7 +88,10 @@ pub(crate) struct State {
     notice: notice::NoticeState,
     figures: figures::FiguresState,
     settings: settings::SettingsState,
+    config: problem::ProblemState,
+    palette: palette::PaletteState,
     input: input::InputState,
+    keys: keys::KeysState,
     models: Models,
 }
 
@@ -208,7 +214,10 @@ impl App {
                 notice: notice::NoticeState::default(),
                 figures: figures::FiguresState::default(),
                 settings: settings::SettingsState::default(),
+                config: problem::ProblemState::default(),
+                palette: palette::PaletteState::default(),
                 input: input::InputState::default(),
+                keys: keys::KeysState::default(),
                 models: Models::default(),
             }),
             toast_timer: Timer::default(),
@@ -220,6 +229,7 @@ impl App {
         });
         app.wire_shell(window);
         app.wire_link(window);
+        app.wire_problem(window);
         app.wire_menu(window);
         app.wire_now(window);
         app.wire_stage(window);
@@ -231,6 +241,8 @@ impl App {
         app.wire_mute(window);
         app.wire_figures(window);
         app.wire_settings(window);
+        app.wire_palette(window);
+        app.wire_keys(window);
         app.refresh_reduced_motion();
         app.refresh();
         app
@@ -324,6 +336,7 @@ impl App {
         }
         self.refresh_stage();
         self.refresh_menu();
+        self.refresh_palette();
         self.update_clock();
     }
 

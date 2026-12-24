@@ -64,15 +64,16 @@ impl App {
         ui.set_version(env!("CARGO_PKG_VERSION").into());
         on!(self, ui, on_theme_picked, |a, i| {
             let theme = usize::try_from(i).ok().and_then(|i| THEMES.get(i));
-            a.state.borrow_mut().settings.light = false;
-            a.change(|s| s.theme = theme.copied().unwrap_or_default());
-            a.apply_theme();
+            a.pick_theme(theme.copied().unwrap_or_default());
         });
         on!(self, ui, on_autostart_toggled, |a, on| {
             a.change(|s| s.start_with_windows = on);
         });
         on!(self, ui, on_notices_toggled, |a, on| {
             a.change(|s| s.notices = on);
+        });
+        on!(self, ui, on_single_keys_toggled, |a, on| {
+            a.change(|s| s.single_keys = on);
         });
         on!(self, ui, on_open_config_folder, |a| a.open_config_folder());
         on!(self, ui, on_open_licences, |a| a.open_licences());
@@ -104,6 +105,12 @@ impl App {
     /// Light, whatever the setting says, until a theme is picked (`--light`).
     pub fn start_light(&self) {
         self.state.borrow_mut().settings.light = true;
+        self.apply_theme();
+    }
+
+    pub(super) fn pick_theme(&self, theme: Theme) {
+        self.state.borrow_mut().settings.light = false;
+        self.change(|s| s.theme = theme);
         self.apply_theme();
     }
 
@@ -188,7 +195,7 @@ impl App {
     /// Where the config with the machines is: the engine says it when it cannot read it, else it is in its usual place.
     pub(super) fn config_folder(&self) -> Option<PathBuf> {
         let s = self.state.borrow();
-        let told = s.problem.as_ref().map(|p| PathBuf::from(&p.path));
+        let told = s.any_problem().map(|p| PathBuf::from(&p.path));
         // shortcut: a config elsewhere (`--config`) is not known here; `hello` could carry its path.
         let file = told
             .filter(|p| !p.as_os_str().is_empty())
@@ -222,6 +229,7 @@ impl App {
         ui.set_theme(theme.unwrap_or(0) as i32);
         ui.set_autostart(settings.start_with_windows);
         ui.set_notices(settings.notices);
+        ui.set_single_keys(settings.single_keys);
         ui.set_config_folder(folder.to_string_lossy().as_ref().into());
         self.refresh_key(&ui, &settings);
     }

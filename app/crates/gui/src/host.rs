@@ -9,6 +9,8 @@ pub trait Host {
     fn has_folder(&self, dir: &Path) -> bool;
     /// Esc on the first screen: the window goes out of sight and the app goes on.
     fn put_away(&self);
+    /// Ends the app, as Quit in the tray's menu does.
+    fn quit(&self);
     /// The OS asks for no animation (Windows "Show animations in Windows" off).
     fn reduced_motion(&self) -> bool;
     /// Milliseconds on a steady clock.
@@ -23,6 +25,7 @@ pub trait Host {
 pub struct Native {
     /// Hides the window into the tray.
     pub put_away: fn(),
+    pub quit: fn(),
 }
 
 impl Host for Native {
@@ -38,6 +41,10 @@ impl Host for Native {
 
     fn put_away(&self) {
         (self.put_away)();
+    }
+
+    fn quit(&self) {
+        (self.quit)();
     }
 
     fn reduced_motion(&self) -> bool {

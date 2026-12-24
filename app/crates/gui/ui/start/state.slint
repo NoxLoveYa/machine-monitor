@@ -1,0 +1,23 @@
+// What is wrong with the config file. Rust: `src/app/problem.rs`.
+
+export struct ErrorRow {
+    // Where it is in the file; empty when the error names no place.
+    place: string,
+    text: string,
+}
+
+export global ProblemUi {
+    in property <string> title;
+    in property <string> text;
+    in property <string> path;
+    in property <[ErrorRow]> errors;
+    // The file is on this computer.
+    in property <bool> has-folder;
+    callback open-folder();
+    callback copy();
+
+    // Over a monitor that works on with the config it had: a band, and the same errors in a dialog.
+    callback band-clicked();
+    in property <bool> open;
+    callback closed();
+}

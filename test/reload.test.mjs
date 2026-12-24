@@ -85,12 +85,12 @@ test('bad JSON, a bad value and a deleted file keep the running config and set c
   assert.equal(generation(), 2);
 });
 
-test('error and warning lists are capped at 20 entries of 300 characters', async () => {
+test('every error is kept, each up to 300 characters', async () => {
   const { file, reloader } = setup(v2([machine('a')]));
   writeFileSync(file, JSON.stringify(v2(Array.from({ length: 40 }, (_, i) => machine(`m${i}`, { os: 'x'.repeat(500) })))));
   await reloader.reload();
   const { messages } = reloader.view().config.error;
-  assert.equal(messages.length, 20);
+  assert.equal(messages.length, 40);
   assert.ok(messages.every((m) => m.length <= 300));
 });
 

@@ -30,7 +30,7 @@ Recorded messages are in `test/fixtures/app/`.
 | `status` | Instead of `view` while the window is hidden, after a change | `at`, `sentence`, `counts` as in `view`: what the tray shows |
 | `job` | After `open`, then on each change while it is open | `id`, `found`, and the detail below |
 | `notice` | Something needs a look now (the rules of the notifications) | `id`, `tone`, `title`, `text`, `target` |
-| `problem` | The engine cannot work (no config, a config error). It waits for the file and starts by itself once it is good | `title`, `text`, `path` |
+| `problem` | The engine cannot work (no config, a config error). It waits for the file and starts by itself once it is good | below |
 
 `tone` is one of `running`, `waiting`, `failed`, `done`, `quiet`, `warn`. A `target` is `{ "kind": "job" \| "machine" \|
 "project" \| "alerts", "id": "..." }`. For `alerts` the `id` is the alert's own; a `job` target can be a job that `view.jobs` no longer lists (`open` still answers it).
@@ -61,6 +61,15 @@ fallback or asked for there, for `kinds` another machine than the preferred one)
 All fields of the job in `view`, plus `command`, `facts[]`, `timeline[]` (`at`, `title`, `text`, `tone`), `failures[]`
 (text lines), `log` (`lines[]`, `path`, `at`) and `notes[]`.
 
+### `problem`
+
+| Field | Holds |
+|---|---|
+| `title`, `text` | What is wrong in a few words, and what happens next |
+| `path` | The config file |
+| `errors[]` | Optional: every error of the file. `place` says where it is (`machines[1].ssh`, `line 3, column 5`; empty when the error names none), `text` what is wrong |
+| `starter` | Optional, true when there is no config file and `starter` can write one |
+
 ## App to engine
 
 | `type` | Fields | Does |
@@ -70,4 +79,5 @@ All fields of the job in `view`, plus `command`, `facts[]`, `timeline[]` (`at`, 
 | `visible` | `on` | `false`: the window is hidden. Poll slower, keep the notices, send `status` but no `view` until `on` is true again; then send one at once and poll the machines that were waiting longer |
 | `read` | `id` or `"all"` | Mark alerts as read |
 | `mute` | `target`, `until` | No `notice` for what `target` covers until `until` (Unix seconds; a past time lifts it). A job, a machine or a project covers the alerts about its jobs; `{ "kind": "alerts" }` covers all, with an `id` that one alert. Muted alerts stay listed and counted |
+| `starter` | | Write the first config, with only this computer, and begin. Does nothing once a config is in use, and never changes a file |
 | `quit` | | End |

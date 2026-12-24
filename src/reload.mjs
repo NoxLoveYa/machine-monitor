@@ -9,7 +9,8 @@ import { readRaw } from './configfile.mjs';
 const MAX_MESSAGES = 20;
 const MAX_TEXT = 300;
 const MAX_PROJECTS = 50;
-const clip = (list) => list.slice(0, MAX_MESSAGES).map((s) => String(s).slice(0, MAX_TEXT));
+const short = (s) => String(s).slice(0, MAX_TEXT);
+const clip = (list) => list.slice(0, MAX_MESSAGES).map(short);
 
 // { mtimeMs, size } of the file, or null when it is not there: what `watch({ since })` compares.
 export function fileStamp(file) {
@@ -56,7 +57,7 @@ export function createReloader({ file, registry, poller, config, log = () => {},
   }
 
   function fail(messages) {
-    state.error = { at: now(), messages: clip(messages) };
+    state.error = { at: now(), messages: messages.map(short) };
     log(`config not reloaded, the running config stays: ${state.error.messages[0]}`);
   }
 

@@ -149,7 +149,7 @@ fn on_ui(f: impl FnOnce(&Desktop) + Send + 'static) {
     }
 }
 
-fn quit() {
+pub(crate) fn quit() {
     if let Err(e) = slint::quit_event_loop() {
         log::error!("cannot quit: {e}");
     }

@@ -1,7 +1,7 @@
 //! Pictures of every screen for the eye, into the folder `MM_SHOTS` names. Without it they check that the screens draw.
 
 use gui::{
-    FocusMode, NowUi, Screen,
+    FocusMode, NowUi, PaletteUi, Screen,
     protocol::{Message, Notice, Problem, Tone},
 };
 use slint::{
@@ -13,7 +13,7 @@ use slint::{
 };
 
 use crate::support::{
-    Ctx, choose, press, resize, right_click, samples,
+    Ctx, choose, press, press_text, resize, right_click, samples,
     settings::{ALT, CTRL, Kept, hold, letter, release},
     settle, shot,
     spoken::{
@@ -226,6 +226,70 @@ fn sizes() {
 }
 
 #[test]
+fn config_errors() {
+    let c = Ctx::silent();
+    c.app.message(Message::Problem(samples::broken_config()));
+    both(&c, "config-errors");
+    resize(760, 520);
+    settle();
+    page(&c, "config-errors-760x520-dark");
+    resize(1100, 720);
+    c.show(samples::busy_with_broken_config());
+    both(&c, "config-errors-band");
+    c.click_on(Button, "Show them");
+    both(&c, "config-errors-dialog");
+    resize(760, 520);
+    settle();
+    page(&c, "config-errors-dialog-760x520-dark");
+}
+
+#[test]
+fn palette() {
+    let mut view = samples::busy();
+    view.jobs[0].title = "cargo test --workspace --all-features --no-fail-fast -- --nocapture --test-threads=1 the_long_way_round".into();
+    let c = Ctx::with(view);
+    c.app.open_palette();
+    settle();
+    both(&c, "palette-empty");
+    for (search, name) in [
+        ("cargo", "cargo"),
+        ("ct api", "letters"),
+        ("zzz", "nothing"),
+        ("threads", "long"),
+        ("alerts", "page"),
+    ] {
+        c.window.global::<PaletteUi<'_>>().set_search("".into());
+        press_text(&c, search);
+        both(&c, &format!("palette-{name}"));
+        c.app.open_palette();
+    }
+    resize(760, 520);
+    settle();
+    page(&c, "palette-760x520-dark");
+    press_text(&c, "cargo test");
+    page(&c, "palette-cargo-760x520-dark");
+}
+
+#[test]
+fn keys() {
+    let c = Ctx::with(samples::busy());
+    let kept = Kept::default().given_to(&c);
+    press_text(&c, "?");
+    both(&c, "shortcuts");
+    resize(760, 520);
+    settle();
+    page(&c, "shortcuts-760x520-dark");
+    press(&c, &[Key::Escape]);
+    kept.settings.borrow_mut().single_keys = false;
+    resize(1100, 720);
+    settle();
+    open(&c, Button, "Settings");
+    both(&c, "settings-single-keys-off");
+    open(&c, Button, "See all");
+    both(&c, "shortcuts-single-keys-off");
+}
+
+#[test]
 fn beginnings() {
     let c = Ctx::silent();
     both(&c, "start");
@@ -234,8 +298,11 @@ fn beginnings() {
         text: "machines[1].host is missing. Write the name or the address of the machine there."
             .into(),
         path: "/srv/logs/runs/config.json".into(),
+        ..Problem::default()
     }));
     both(&c, "problem");
+    c.app.message(Message::Problem(samples::no_config()));
+    both(&c, "no-config");
     c.show(samples::busy());
     c.app.engine_ended("");
     settle();

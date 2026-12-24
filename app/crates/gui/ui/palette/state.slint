@@ -1,0 +1,39 @@
+// The palette. Rust: `src/app/palette/`.
+
+// A piece of a title: letters that were found, or what lies between them.
+export struct PalettePart {
+    text: string,
+    // The title from here to its end.
+    rest: string,
+    marked: bool,
+}
+
+export struct PaletteRow {
+    // The heading above it, or nothing; and how many headings there are down to this row.
+    group: string,
+    groups: int,
+    title: string,
+    parts: [PalettePart],
+    sub: string,
+    // "Job", "Machine": what it is.
+    kind: string,
+    icon: string,
+    // The keys that do the same.
+    keys: string,
+    // The keys of a job, as on the page of jobs.
+    has-mark: bool,
+    mark: image,
+}
+
+export global PaletteUi {
+    in property <bool> open;
+    in-out property <string> search;
+    in property <[PaletteRow]> rows;
+    // The row Enter takes.
+    in-out property <int> current;
+    // Somebody wants it.
+    callback called();
+    callback closed();
+    callback searched(string);
+    callback picked(int);
+}

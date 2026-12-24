@@ -8,6 +8,7 @@ import { fleetLede } from '../model/overview-model.js';
 import { figuresOf } from './figures.mjs';
 import { describeJob, listedItems } from './jobs.mjs';
 import { targetOf } from './alerts.mjs';
+import { configProblem } from './problem.mjs';
 import { cap, factsOf, plural, secs } from './words.mjs';
 
 const GB = 1024 ** 3;
@@ -143,8 +144,8 @@ export function buildStatus(state, now, { alerts = [], isRead = () => false, lis
   };
 }
 
-// state: normalizeState of the monitor's state. alerts: the open alerts (notify-model.js); isRead(alert).
-export function buildView(state, now, { history = { machines: {} }, alerts = [], isRead = () => false, mutes = [] } = {}) {
+// state: normalizeState of the monitor's state. alerts: the open alerts (notify-model.js); isRead(alert). file: the config file.
+export function buildView(state, now, { history = { machines: {} }, alerts = [], isRead = () => false, mutes = [], file = '' } = {}) {
   const list = buildList(state, now);
   const items = listedItems(state, now, list);
   const jobs = items.map((item) => describeJob(state, item, now));
@@ -163,5 +164,6 @@ export function buildView(state, now, { history = { machines: {} }, alerts = [],
     alerts: alerts.map((a) => ({ id: a.id, tone: alertTone(a.sev), title: a.title, text: a.sub || (a.kind === 'machine-down' ? coarse((now - a.firstAt) / 1000) : ''), at: secs(a.lastAt), unread: !isRead(a), target: targetOf(a) })),
     figures: figuresOf(state, now),
     mutes,
+    ...(state.config.error ? { problem: configProblem(file, state.config.error.messages, true) } : {}),
   };
 }

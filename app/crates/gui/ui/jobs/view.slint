@@ -2,27 +2,8 @@ import {
     ButtonKind, Chips, Curve, Empty, FilterRow, GroupCard, Head, Icon, Icons, Label, MenuButton, PageScreen, ScrollArea,
     Search, Tokens, Words,
 } from "@nuk/nuk.slint";
-import { Plate } from "../type.slint";
+import { Mark } from "mark.slint";
 import { JobRow, JobsUi } from "state.slint";
-
-// The keys of a job alone, on the dark of a screen.
-component Mark inherits Rectangle {
-    in property <image> picture;
-
-    width: 72px;
-    height: 26px;
-    border-radius: 7px;
-    background: Plate.ground;
-
-    Image {
-        x: 6px;
-        y: 7px;
-        width: root.picture.width * 1phx;
-        height: root.picture.height * 1phx;
-        source: root.picture;
-        image-rendering: pixelated;
-    }
-}
 
 component JobLine inherits GroupCard {
     in property <JobRow> job;

@@ -73,6 +73,7 @@ pub struct Computer {
     pub reduced_motion: Cell<bool>,
     pub opened: RefCell<Vec<PathBuf>>,
     pub put_away: Cell<usize>,
+    pub quit: Cell<bool>,
 }
 
 impl Host for Computer {
@@ -85,6 +86,9 @@ impl Host for Computer {
     }
     fn put_away(&self) {
         self.put_away.set(self.put_away.get() + 1);
+    }
+    fn quit(&self) {
+        self.quit.set(true);
     }
     fn reduced_motion(&self) -> bool {
         self.reduced_motion.get()
@@ -330,13 +334,16 @@ pub fn press(c: &Ctx, keys: &[Key]) {
 }
 
 pub fn ctrl(c: &Ctx, text: &str) {
-    let control = SharedString::from(Key::Control);
+    holding(c, Key::Control, text);
+}
+
+/// Types `text` while `key` is down.
+pub fn holding(c: &Ctx, key: Key, text: &str) {
+    let key = SharedString::from(key);
     let w = c.window.window();
-    w.dispatch_event(WindowEvent::KeyPressed {
-        text: control.clone(),
-    });
+    w.dispatch_event(WindowEvent::KeyPressed { text: key.clone() });
     press_text(c, text);
-    w.dispatch_event(WindowEvent::KeyReleased { text: control });
+    w.dispatch_event(WindowEvent::KeyReleased { text: key });
 }
 
 // ---- The menu of a card ----

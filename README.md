@@ -12,8 +12,13 @@ or over SSH.
 - **Now** draws every machine with its jobs, **Jobs** lists and filters them, **Figures** says how long jobs waited and
   what was lost, and the bell holds the alerts. A job opens with its timeline and log.
 - **Ctrl+Alt+M** shows and hides the window. Closing the window only hides it; **Quit** in the tray menu ends the app.
+- **Ctrl+K** finds pages, machines, projects and jobs by a few letters, and does what the app can do: mark alerts read,
+  mute, change the theme, open the config folder, hide the window, quit.
+- **Single keys**: `1` `2` `3` for the three pages, `/` to find, `n` for the alerts, `r` marks an alert read there and
+  `Shift+R` all of them, Esc goes back, `?` lists every key. They rest while you type, and a switch in the settings turns
+  them off.
 - A failed job or a machine that stops answering raises a Windows notice while the window is not in front.
-- Settings: the key, the theme, start with Windows, notices.
+- Settings: the key, single keys, the theme, start with Windows, notices.
 
 ## Install
 
@@ -26,17 +31,19 @@ Uninstalling keeps your config and settings.
 
 ## First config
 
-The app reads `%APPDATA%\machine-monitor\config.json`. The command line that writes it is installed with the app:
+Start the app and press **Begin with this computer**. That writes `%APPDATA%\machine-monitor\config.json` with only this
+computer in it; the button beside it opens the folder. Add the other machines in the file ([Config](#config)), or with
+the command line that is installed with the app:
 
 ```powershell
 $mm = "$env:LOCALAPPDATA\Programs\Machine monitor\engine\bin\machine-monitor.mjs"
-node $mm init                                          # a config with only this computer
+node $mm init                                          # the same first config, without the app
 node $mm add mac --ssh alice@mac --name "Mac mini"     # add an SSH machine
 node $mm check                                         # poll every machine once and print what was found
 ```
 
-Start the app. Without a config it says so and waits; it starts by itself once the file is good, and applies later
-changes within a few seconds.
+The app applies a change of the file within a few seconds. When the file has errors it lists every one with its place in
+the file, and works on with the last good config.
 
 **SSH machines must already be in your `known_hosts`.** The monitor never writes that file and refuses a host that is
 not in it: run `ssh alice@mac` once by hand, check the fingerprint and accept it.

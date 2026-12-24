@@ -198,6 +198,7 @@ impl Prefs for Store {
         let next = Settings {
             theme: settings.theme,
             notices: settings.notices,
+            single_keys: settings.single_keys,
             start_with_windows: settings.start_with_windows,
             ..old.clone()
         };
@@ -348,12 +349,14 @@ mod tests {
         let mut wanted = prefs.settings();
         wanted.theme = Theme::Light;
         wanted.notices = false;
+        wanted.single_keys = false;
         wanted.start_with_windows = true;
         wanted.hotkey = f(5);
         prefs.set(&wanted).unwrap();
         assert!(fake.autostart.get());
         let saved = Settings::load(&path).unwrap().settings;
         assert_eq!((saved.theme, saved.notices), (Theme::Light, false));
+        assert!(!saved.single_keys);
         assert_eq!(saved.hotkey, Hotkey::DEFAULT, "the key has its own call");
     }
 

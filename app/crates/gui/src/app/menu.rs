@@ -3,6 +3,7 @@
 
 use std::{path::Path, rc::Rc};
 
+use platform::settings::Theme;
 use slint::{ComponentHandle, ModelRc, VecModel};
 
 use super::{App, Focus, on, sync_model};
@@ -25,6 +26,19 @@ pub(crate) enum Act {
     ReadAlert(String),
     /// Asks what of these to mute.
     Mute(Vec<Target>),
+    // These are only in the palette.
+    Go(Screen),
+    /// Every job of a project.
+    Project(String),
+    LiftMutes,
+    /// The errors of the config.
+    Errors,
+    ConfigFolder,
+    Theme(Theme),
+    /// The list of the keys.
+    Keys,
+    Hide,
+    Quit,
     Nothing,
 }
 
@@ -197,6 +211,15 @@ impl App {
             Act::OpenAlert(id) => self.open_alert(&id),
             Act::ReadAlert(id) => self.read_alert(&id),
             Act::Mute(targets) => self.ask_mute(targets),
+            Act::Go(screen) => self.go(screen),
+            Act::Project(id) => self.show_project(&id),
+            Act::LiftMutes => self.lift_mutes(),
+            Act::Errors => self.show_errors(true),
+            Act::ConfigFolder => self.open_config_folder(),
+            Act::Theme(theme) => self.pick_theme(theme),
+            Act::Keys => self.show_keys(),
+            Act::Hide => self.host.put_away(),
+            Act::Quit => self.host.quit(),
             Act::Nothing => {}
         }
     }

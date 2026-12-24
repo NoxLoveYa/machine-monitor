@@ -1,0 +1,23 @@
+import { Tokens, Words } from "@nuk/nuk.slint";
+
+// A key as it is on the keyboard, or some held together: "Ctrl+K".
+export component KeyCap inherits Rectangle {
+    in property <string> text;
+    // It lies on `pop-tone`, on the row that is chosen.
+    in property <bool> lifted;
+
+    width: max(24px, words.preferred-width + 14px);
+    height: 24px;
+    horizontal-stretch: 0;
+    vertical-stretch: 0;
+    border-radius: 6px;
+    background: root.lifted ? Tokens.pop : Tokens.pop-tone;
+
+    words := Words {
+        horizontal-alignment: center;
+        text: root.text;
+        font-size: Tokens.text-tiny;
+        font-weight: Tokens.weight-title;
+        accessible-role: none;
+    }
+}

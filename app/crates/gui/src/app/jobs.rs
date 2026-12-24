@@ -11,8 +11,8 @@ use crate::{
     protocol::{Job, JobState},
 };
 
-/// The keys on a line, in logical pixels (`Mark` in `ui/jobs/view.slint`).
-const MARK: (f32, f32) = (60.0, 12.0);
+/// The keys on a line, in logical pixels (`ui/jobs/mark.slint`).
+pub(super) const MARK: (f32, f32) = (60.0, 12.0);
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 enum Filter {

@@ -1,9 +1,11 @@
-import { Empty, PageScreen } from "@nuk/nuk.slint";
+import { Button, ButtonKind, Empty, Head, PageScreen, Tokens } from "@nuk/nuk.slint";
 import { AppUi } from "../state.slint";
+import { ErrorSheet } from "errors.slint";
+import { ProblemUi } from "state.slint";
 
 // Before there is anything to show: the engine starts, or it cannot work and says why.
 export component StartScreen inherits PageScreen {
-    Empty {
+    if ProblemUi.errors.length == 0: Empty {
         vertical-stretch: 1;
         title: AppUi.start-title;
         text: AppUi.start-text;
@@ -11,5 +13,29 @@ export component StartScreen inherits PageScreen {
         other: AppUi.start-other;
         main-clicked => { AppUi.start-main-clicked(); }
         other-clicked => { AppUi.start-other-clicked(); }
+    }
+
+    if ProblemUi.errors.length > 0: VerticalLayout {
+        vertical-stretch: 1;
+
+        Head {
+            page: true;
+            title: ProblemUi.title;
+            sub: ProblemUi.text;
+
+            Button {
+                text: AppUi.start-main;
+                kind: ButtonKind.main;
+                clicked => { AppUi.start-main-clicked(); }
+            }
+        }
+
+        HorizontalLayout {
+            padding-left: Tokens.gutter;
+            padding-right: Tokens.gutter;
+            padding-bottom: Tokens.low ? 20px : 28px;
+
+            ErrorSheet { }
+        }
     }
 }

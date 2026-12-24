@@ -11,16 +11,22 @@ import { JobScreen } from "job/view.slint";
 import { JobUi, LogUi } from "job/state.slint";
 import { JobsUi } from "jobs/state.slint";
 import { JobsScreen } from "jobs/view.slint";
+import { KeysDialog } from "keys/list.slint";
+import { KeysUi } from "keys/state.slint";
 import { NowUi } from "now/state.slint";
 import { NowScreen } from "now/view.slint";
+import { PaletteUi } from "palette/state.slint";
+import { Palette } from "palette/view.slint";
 import { SettingsUi } from "settings/state.slint";
 import { LicencesScreen, SettingsScreen } from "settings/view.slint";
 import { StageUi } from "stage/state.slint";
+import { ErrorsDialog } from "start/errors.slint";
+import { ProblemUi } from "start/state.slint";
 import { StartScreen } from "start/view.slint";
 import { AppUi, Glyphs, Screen } from "state.slint";
 import { Mono } from "type.slint";
 
-export { AppUi, Glyphs, Screen, NowUi, StageUi, JobsUi, JobUi, LogUi, AlertsUi, MuteUi, FiguresUi, SettingsUi, Mono }
+export { AppUi, Glyphs, Screen, NowUi, StageUi, JobsUi, JobUi, LogUi, AlertsUi, MuteUi, FiguresUi, SettingsUi, ProblemUi, PaletteUi, KeysUi, Mono }
 export { CardMenu, Covers, FocusMode, Frame, Icons, MenuRow, ResizeEdge, Shell, Tokens }
 
 export component MainWindow inherits Window {
@@ -87,7 +93,12 @@ export component MainWindow inherits Window {
                 if (!event.repeat) { Shell.escape(); }
                 return accept;
             }
-            return reject;
+            if (event.text == "k" && event.modifiers.control && !event.modifiers.alt && !event.modifiers.shift) {
+                if (!event.repeat) { PaletteUi.called(); }
+                return accept;
+            }
+            if (event.repeat || event.modifiers.control || event.modifiers.alt || event.modifiers.meta) { return reject; }
+            return KeysUi.typed(event.text, event.modifiers.shift) ? accept : reject;
         }
 
         // Tab goes from the bar to the screen.
@@ -164,6 +175,20 @@ export component MainWindow inherits Window {
                 }
             }
 
+            // Not over the engine that ended: that comes first.
+            if AppUi.ready && AppUi.trouble == "" && ProblemUi.title != "": VerticalLayout {
+                padding-left: Tokens.gutter;
+                padding-right: Tokens.gutter;
+                padding-bottom: 8px;
+
+                Band {
+                    icon: Icons.alert;
+                    text: ProblemUi.title + ". " + ProblemUi.text;
+                    action: ProblemUi.errors.length > 0 ? "Show them" : ProblemUi.has-folder ? "Open its folder" : "";
+                    clicked => { ProblemUi.band-clicked(); }
+                }
+            }
+
             if SettingsUi.trouble != "": VerticalLayout {
                 padding-left: Tokens.gutter;
                 padding-right: Tokens.gutter;
@@ -222,6 +247,12 @@ export component MainWindow inherits Window {
     }
 
     MuteDialog { }
+
+    ErrorsDialog { }
+
+    Palette { }
+
+    KeysDialog { }
 
     // Without a native frame the window has this line; the OS rounds the corners. Maximised, it would sit off the
     // edge.

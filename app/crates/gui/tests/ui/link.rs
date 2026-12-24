@@ -4,9 +4,15 @@ use gui::{
     AppUi,
     protocol::{self, Message, Problem, Request},
 };
-use slint::ComponentHandle;
+use slint::{ComponentHandle, platform::Key::End};
 
-use crate::support::{Ctx, advance, samples, settle, spoken::AccessibleRole::Button};
+use crate::support::{
+    Ctx, advance, clipboard, press, render, resize, samples, settle,
+    spoken::{
+        AccessibleRole::{Button, ListItem},
+        spoken,
+    },
+};
 
 fn trouble(c: &Ctx) -> String {
     c.window.global::<AppUi<'_>>().get_trouble().into()
@@ -66,6 +72,7 @@ fn a_problem_says_what_to_do_and_is_not_tried_again_by_itself() {
         title: "The config has a mistake".into(),
         text: "machines[1].host is missing.".into(),
         path: format!("{}/config.json", samples::LOGS),
+        ..Problem::default()
     }));
     c.app.engine_ended("");
     wait(60_000);
@@ -101,4 +108,49 @@ fn lines_nobody_knows_change_nothing() {
     c.app.message(protocol::read(line).expect("a view"));
     settle();
     assert_eq!(c.title(), "One running.");
+}
+
+#[test]
+fn every_config_error_is_listed_and_copied_until_the_file_is_good() {
+    let c = Ctx::silent();
+    c.app.message(Message::Problem(samples::broken_config()));
+    settle();
+    c.named(ListItem, "machines[1].ssh. use \"[user@]host\"");
+    // The list has the focus, so the keys scroll it to the last one.
+    resize(760, 520);
+    settle();
+    let shows = |c: &Ctx, name: &str| spoken(&c.window).iter().any(|s| s.name.starts_with(name));
+    assert!(!shows(&c, "machines[3] (mac), entry"));
+    press(&c, &[End]);
+    assert!(shows(&c, "machines[3] (mac), entry"));
+    c.click_on(Button, "Copy");
+    assert!(
+        clipboard().starts_with("/srv/logs/runs/config.json\n- steering.desktopWaitMinutes: a")
+    );
+    assert_eq!(clipboard().lines().count(), 11);
+    c.click_on(Button, "Open its folder");
+    assert_eq!(c.host.opened.borrow().len(), 1);
+
+    // The same while the monitor runs: a band, what the last good config shows, and the list on demand.
+    c.show(samples::busy_with_broken_config());
+    assert_eq!(c.title(), "7 running, 3 waiting.");
+    c.click_on(Button, "Show them");
+    c.named(ListItem, "machines[0].os. must be");
+    c.show(samples::busy());
+    render();
+    assert!(!shows(&c, "machines[0].os") && !shows(&c, "Show them"));
+}
+
+#[test]
+fn without_a_config_the_engine_is_asked_to_write_one() {
+    let c = Ctx::silent();
+    c.app.message(Message::Problem(samples::no_config()));
+    settle();
+    c.click_on(Button, "Begin with this computer");
+    assert_eq!(c.told(), [Request::Starter]);
+    // An engine that is gone writes nothing.
+    c.app.engine_ended("");
+    settle();
+    c.click_on(Button, "Try again");
+    assert_eq!(c.engine.starts.get(), 1);
 }
