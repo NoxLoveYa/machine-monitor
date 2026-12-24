@@ -50,6 +50,11 @@ test('a mute survives a restart and ends at its time; a command without a target
   clock += 61_000;
   assert.equal(open(file, now).muted(alert), false);
   clock = NOW;
+  // what a view says, also in a later run: the id may hold colons itself
+  book.mute({ kind: 'machine', id: 'alpha' }, 0);
+  book.mute({ kind: 'job', id: 'run:alpha/x' }, NOW / 1000 + 90);
+  assert.deepEqual(open(file, now).mutes(), [{ target: { kind: 'job', id: 'run:alpha/x' }, until: NOW / 1000 + 90 }]);
+  book.mute({ kind: 'job', id: 'run:alpha/x' }, 0);
   book.mute({ kind: 'alerts' }, NOW / 1000 + 60);
   book.mute({ kind: 'machine', id: 'alpha' }, 0);
   assert.deepEqual(Object.keys(JSON.parse(readFileSync(file, 'utf8')).mutes), ['alerts:']);

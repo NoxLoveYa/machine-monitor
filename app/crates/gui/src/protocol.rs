@@ -75,6 +75,14 @@ lenient! {
 }
 
 lenient! {
+    /// No notices about `target` until `until`.
+    pub struct Mute {
+        pub target: Target,
+        pub until: f64,
+    }
+}
+
+lenient! {
     pub struct View {
         pub at: f64,
         pub sentence: String,
@@ -85,6 +93,7 @@ lenient! {
         pub jobs: Vec<Job>,
         pub alerts: Vec<Alert>,
         pub figures: Vec<Figure>,
+        pub mutes: Vec<Mute>,
     }
 }
 

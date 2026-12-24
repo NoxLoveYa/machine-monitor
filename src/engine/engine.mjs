@@ -55,7 +55,7 @@ export function createEngine({ writer, source = null, problem = null, book, demo
       const { alerts, news } = ready ? book.refresh(state, state.generatedAt) : { alerts: [], news: [] };
       sendNotices(news);
       // hidden: only what the tray shows, so that it stays true
-      const about = { history: visible ? source.history() : undefined, alerts, isRead: book.isRead };
+      const about = { history: visible ? source.history() : undefined, alerts, isRead: book.isRead, mutes: book.mutes() };
       const view = tidy(visible ? buildView(state, state.generatedAt, about) : buildStatus(state, state.generatedAt, about));
       const text = JSON.stringify({ ...view, at: 0 });
       if (text !== lastView) {

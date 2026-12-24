@@ -5,7 +5,7 @@ use std::{cell::RefCell, rc::Rc};
 use gui::{
     AlertsUi, FocusMode, Screen,
     app::Notices,
-    protocol::{self, Message, Notice, Request, Target, Tone},
+    protocol::{self, Message, Mute, Notice, Request, Target, Tone},
 };
 use slint::{
     ComponentHandle, Model,
@@ -226,6 +226,35 @@ fn muting_asks_what_and_for_how_long() {
             mute("machine", &machine, 0)
         ]
     );
+    assert_eq!(ui.get_mutes(), "");
+}
+
+#[test]
+fn a_mute_of_an_earlier_run_is_shown_and_lifted() {
+    let mut view = samples::busy();
+    let machine = view.machines[0].id.clone();
+    let of = |id: &str, until| Mute {
+        target: Target {
+            kind: "machine".into(),
+            id: id.into(),
+        },
+        until,
+    };
+    // The second one is over: not shown.
+    view.mutes = vec![of(&machine, view.at + 3600.0), of("gone", view.at - 1.0)];
+    let c = Ctx::with(view);
+    c.app.go(Screen::Alerts);
+    settle();
+    c.told();
+    let ui = c.window.global::<AlertsUi<'_>>();
+    assert!(
+        ui.get_mutes().starts_with("No notices about "),
+        "{}",
+        ui.get_mutes()
+    );
+    assert!(!ui.get_mutes().contains("gone"), "{}", ui.get_mutes());
+    c.click_on(Button, "Unmute");
+    assert!(c.told().contains(&mute("machine", &machine, 0)));
     assert_eq!(ui.get_mutes(), "");
 }
 

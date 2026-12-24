@@ -103,6 +103,15 @@ export function createAlertBook({ file = null, now = Date.now, log = () => {} } 
       save();
       return true;
     },
+    // The mutes in force, as `view` says them: what the mute command set, also in an earlier run.
+    mutes() {
+      return Object.entries(doc.mutes)
+        .filter(([, until]) => until * 1000 > now())
+        .map(([key, until]) => {
+          const colon = key.indexOf(':');
+          return { target: { kind: key.slice(0, colon), id: key.slice(colon + 1) }, until };
+        });
+    },
     // Is the notice of this alert muted? `jobs`: id -> the job as `view` has it, to know an alert's machine and project.
     muted(alert, jobs = new Map()) {
       const target = targetOf(alert);

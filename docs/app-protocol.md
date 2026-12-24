@@ -33,6 +33,7 @@ elapsed times itself, so a quiet moment needs no message.
 | `projects[]` | `id`, `name`, `known` (false: only the queue names it), `sentence`, `running`, `waiting`, `failed`, `jobs[]` (ids, in display order) |
 | `jobs[]` | Every running, waiting and recently finished one, in display order: `id`, `title`, `sub`, `kind`, `project`, `worktree`, `machine` (id or null), `state` (`running`, `waiting`, `failed`, `passed`, `cancelled`, `stale`), `tone`, `words`, `why` (why it waits or failed, short), `started`, `queued`, `ended`, `percent` (null when no total is known), `fixed` |
 | `alerts[]` | `id`, `tone`, `title`, `text`, `at`, `unread`, `target` |
+| `mutes[]` | The mutes in force: `target`, `until` (Unix seconds), also those set before the engine or the app started |
 | `figures[]` | The steering figures: `id`, `title`, `sentence`, `facts[]`, `rows[]` (`label`, `value`, `tone`) |
 
 A fact is `{ "label": "...", "value": "..." }`.

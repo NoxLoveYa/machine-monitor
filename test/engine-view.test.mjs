@@ -167,6 +167,8 @@ test('a machine that stops answering is one notice; a muted one is none', () => 
     t.engine.stop();
     const notices = t.sent.filter((m) => m.type === 'notice');
     assert.equal(notices.length, muted ? 0 : 1);
+    const { mutes } = t.sent.findLast((m) => m.type === 'view');
+    assert.deepEqual(mutes.map((m) => m.target), muted ? [{ kind: 'machine', id: 'alpha' }] : []);
     if (!muted) assert.deepEqual([notices[0].title, notices[0].tone, notices[0].target], ['Alpha is not answering', 'failed', { kind: 'machine', id: 'alpha' }]);
   }
 });

@@ -11,7 +11,7 @@ use super::{
 };
 use crate::{
     Choice, MainWindow, MuteUi,
-    protocol::{Request, Target},
+    protocol::{Mute, Request, Target},
 };
 
 /// "Until tomorrow" ends in the morning, not in the middle of the night.
@@ -24,14 +24,6 @@ pub(crate) struct MuteState {
     thing: usize,
     time: usize,
     things: Rc<VecModel<Choice>>,
-    // shortcut: only the mutes of this run are known, because the view does not carry them; read them from there once
-    // it has `mutes[]`.
-    active: Vec<Active>,
-}
-
-struct Active {
-    target: Target,
-    until: f64,
 }
 
 /// How many seconds a choice of the question lasts, `today` seconds after midnight.
@@ -159,19 +151,27 @@ impl App {
         });
         let name = {
             let s = &mut *self.state.borrow_mut();
-            s.mute.active.retain(|m| m.target != target);
-            let name = s.muted_name(&target);
-            s.mute.active.push(Active { target, until });
-            name
+            // On show at once; the next view says the same.
+            if let Some(view) = &mut s.view {
+                view.mutes.retain(|m| m.target != target);
+                view.mutes.push(Mute {
+                    target: target.clone(),
+                    until,
+                });
+            }
+            s.muted_name(&target)
         };
         self.toast(&format!("No notices about {name} for now"));
         self.refresh();
     }
 
-    /// Every mute this run knows of ends.
+    /// Every mute in force ends.
     pub(super) fn lift_mutes(&self) {
-        let active = std::mem::take(&mut self.state.borrow_mut().mute.active);
-        for mute in active {
+        let lifted = {
+            let view = &mut self.state.borrow_mut().view;
+            view.as_mut().map(|v| std::mem::take(&mut v.mutes))
+        };
+        for mute in lifted.unwrap_or_default() {
             self.wire.send(&Request::Mute {
                 target: mute.target,
                 until: 0,
@@ -184,10 +184,11 @@ impl App {
     /// The mutes in force as a sentence, and what to do about them.
     pub(super) fn mutes_in_force(&self) -> (String, &'static str) {
         let (time, today) = (self.time(), self.clock.get()());
-        let mut s = self.state.borrow_mut();
-        s.mute.active.retain(|m| m.until > time);
-        let ends = |m: &Active| until(today, (m.until - time).max(0.0) as u64);
-        match s.mute.active.as_slice() {
+        let s = self.state.borrow();
+        let mutes = s.view.iter().flat_map(|v| &v.mutes);
+        let active: Vec<&Mute> = mutes.filter(|m| m.until > time).collect();
+        let ends = |m: &Mute| until(today, (m.until - time) as u64);
+        match active.as_slice() {
             [] => (String::new(), ""),
             [one] => (
                 format!(
