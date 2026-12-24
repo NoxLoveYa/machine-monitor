@@ -298,6 +298,21 @@ test('11: an unread failure hides after 8 hours (a fail-first pass after 24); Hi
   assert.equal(deriveAlerts(surprise(25), NOW).length, 0);
 });
 
+test('an expired failure whose journal times move by a few ms from one poll to the next is one History record', () => {
+  const at = (minutes) => deriveAll(stateOf([entry('bad', minutes)]), NOW);
+  const moved = (ms) => at(9 * 60 + ms / MIN); // the same failure, converted by a slightly different clock
+  const first = trackAlerts(EMPTY, at(9 * 60), NOW, { baseline: true });
+  const again = trackAlerts(first.memory, moved(7), NOW);
+  assert.deepEqual([again.ended.length, trackAlerts(again.memory, moved(-7), NOW).memory.log.length], [0, 1]);
+  // one the page saw open, lapsed, and then read with moved times
+  const seen = trackAlerts(EMPTY, at(7 * 60), NOW, { baseline: true });
+  const lapsed = trackAlerts(seen.memory, deriveAll(stateOf([entry('bad', 7 * 60)]), NOW + 2 * HOUR), NOW + 2 * HOUR);
+  const later = trackAlerts(lapsed.memory, deriveAll(stateOf([entry('bad', 7 * 60 + 7 / MIN)]), NOW + 2 * HOUR), NOW + 2 * HOUR);
+  assert.equal(later.memory.log.length, 1);
+  // a later occurrence is a record of its own
+  assert.equal(trackAlerts(first.memory, at(8.5 * 60), NOW).memory.log.length, 2);
+});
+
 test('12: the bell counts the unread alerts of warning or above: as many as the Unread tab shows without the info ones', () => {
   const infraOk = passed('i1', 5, { command: 'cargo test -p net', label: 'cargo test -p net', attempts: [{ n: 1, machine: 'mini', outcome: 'infra', link: [] }, { n: 2, machine: 'builder', outcome: 'ok', link: [] }] });
   const state = stateOf([entry('bad', 10), passed('s', 6, { expect: 'fail', command: 'cargo test -p x', label: 'cargo test -p x' }), infraOk, waiting('w', 15)]);
