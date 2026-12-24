@@ -1,5 +1,5 @@
 //! The pictures of the app: the machines on the stage with the light of their work (`scene`), the picture of a job on
-//! its card, and the load of the last minutes. The keys, the case and the light follow led-setter's drawn keyboard.
+//! its card, the load of the last minutes, and jobs counted in keys. The keys, the case and the light follow led-setter's drawn keyboard.
 
 pub mod canvas;
 pub mod contrast;
@@ -11,6 +11,7 @@ pub mod machine;
 pub mod material;
 pub mod row;
 pub mod scene;
+pub mod tally;
 
 /// A colour with channels 0 to 255.
 pub type Color = [f32; 3];

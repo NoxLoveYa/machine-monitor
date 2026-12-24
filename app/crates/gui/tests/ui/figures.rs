@@ -8,7 +8,10 @@ use slint::{
 
 use crate::support::{
     Ctx, press, render, resize, samples, settle,
-    spoken::{AccessibleRole::Region, focused},
+    spoken::{
+        AccessibleRole::{Region, Text},
+        focused,
+    },
 };
 
 fn blocks(rows: &ModelRc<FigureBlock>) -> Vec<(String, String, usize)> {
@@ -27,28 +30,84 @@ fn on_figures() -> Ctx {
 fn a_figure_is_a_sentence_and_the_lines_behind_it() {
     let c = on_figures();
     let ui = c.window.global::<FiguresUi<'_>>();
-    let (left, right) = (blocks(&ui.get_left()), blocks(&ui.get_right()));
-    let all: Vec<&str> = left.iter().chain(&right).map(|b| b.1.as_str()).collect();
+    let parts = [
+        ui.get_split(),
+        ui.get_beside(),
+        ui.get_left(),
+        ui.get_right(),
+    ];
+    let all = parts.iter().flat_map(blocks);
+    let all: Vec<String> = all.map(|b| b.1).collect();
     assert_eq!(
         all,
         [
+            "Workstation ran 9 of 71 jobs, the other machines 62",
+            "51 of 71 jobs ran on the machine their kind prefers",
+            "6m lost when a machine or its connection failed",
             "No machine is idle now while jobs wait",
-            "Jobs waited 49m in all",
-            "4 jobs ran on Workstation",
+            "Jobs waited 1h 47m in all",
+            "9 jobs ran on Workstation",
             "14m went into runs that came to nothing",
             "No branch had more than 3 in a day",
         ]
     );
-    assert_eq!(right[1].2, 0, "the sentence says it all");
+    assert_eq!(blocks(&parts[3])[1].2, 0, "the sentence says it all");
     // What only the author of the engine reads is in none of them.
-    let rows = [ui.get_left(), ui.get_right()];
-    for block in rows.iter().flat_map(ModelRc::iter) {
+    for block in parts.iter().flat_map(ModelRc::iter) {
         for line in block.lines.iter() {
             for jargon in ["p90", "n=", "fallback", "build-box"] {
                 assert!(!line.value.contains(jargon), "{}", line.value);
             }
         }
     }
+}
+
+#[test]
+fn the_split_is_drawn_and_said_for_one_to_six_machines() {
+    let c = on_figures();
+    let ui = c.window.global::<FiguresUi<'_>>();
+    for (width, height) in [(1100, 720), (760, 520)] {
+        resize(width, height);
+        for count in 1..=6 {
+            c.show(samples::split(count));
+            let block = ui.get_split().row_data(0).unwrap();
+            assert_eq!(block.tallies.row_count(), count + 1, "and on no machine");
+            // A row of keys has the width of its column, and a machine without a job has none.
+            let column = if width == 1100 { 478 } else { 696 };
+            for tally in block.tallies.iter() {
+                assert_eq!(tally.any, tally.value != "No job", "{}", tally.name);
+                assert_eq!(tally.keys.size().width, column);
+            }
+            // One text for a machine, with what its keys say.
+            let said = c.named(Text, "Build Box, ").name;
+            let jobs = if count == 1 {
+                "95 jobs, 100 %"
+            } else {
+                "32 jobs, 45 %"
+            };
+            assert_eq!(said, format!("Build Box, {jobs}, 1h 51m busy"));
+        }
+    }
+    let said = c.named(Text, "Workstation, ").name;
+    assert_eq!(
+        said,
+        "Workstation, 9 jobs, 13 %, 32m busy, 7 as a fallback, 2 asked for there"
+    );
+    resize(760, 1000);
+    settle();
+    let [left, _, right, _] = c.named(Text, "The old laptop").place;
+    assert!(left >= 32.0 && right <= 728.0, "a long name stays inside");
+}
+
+#[test]
+fn an_empty_journal_says_so() {
+    let c = Ctx::with(samples::no_jobs());
+    c.app.go(Screen::Figures);
+    settle();
+    let split = c.window.global::<FiguresUi<'_>>().get_split();
+    let block = split.row_data(0).unwrap();
+    assert_eq!(block.sentence, "No job recorded yet");
+    assert!(!block.caption.contains("key"), "{}", block.caption);
 }
 
 #[test]

@@ -128,6 +128,15 @@ fn figures() {
     resize(760, 520);
     settle();
     page(&c, "figures-760x520-dark");
+    c.show(samples::split(6));
+    page(&c, "figures-six-760x520-dark");
+    resize(1100, 720);
+    settle();
+    both(&c, "figures-six");
+    c.show(samples::split(1));
+    page(&c, "figures-one-dark");
+    c.show(samples::no_jobs());
+    page(&c, "figures-no-job-dark");
 }
 
 /// The pages as the keys reach them, at both sizes.

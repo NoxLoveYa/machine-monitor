@@ -120,6 +120,51 @@ pub fn machines(count: usize) -> View {
     view
 }
 
+/// The jobs split over `count` machines, the last of them with a long name and no job.
+pub fn split(count: usize) -> View {
+    let mut view = busy();
+    let rows = &mut view.figures[0].rows;
+    let outside = rows.pop().expect("the jobs on no machine");
+    let own = rows.clone();
+    rows.truncate(count);
+    for i in rows.len()..count {
+        let mut row = own[i % 3].clone();
+        row.label = format!("Render Tower {i}");
+        rows.push(row);
+    }
+    if count == 1 {
+        // A whole window on one machine: its keys are thin.
+        rows[0].value = "95 jobs, 100 %".into();
+        rows[0].jobs = Some(protocol::RowJobs {
+            planned: 86,
+            other: 9,
+            none: 0,
+        });
+    }
+    if count > 3 {
+        let last = rows.last_mut().expect("a machine");
+        last.label = "The old laptop in the workshop that only runs the nightly benchmarks and the long renders".into();
+        last.value = "No job".into();
+        last.note.clear();
+        last.jobs = Some(protocol::RowJobs::default());
+    }
+    rows.push(outside);
+    view
+}
+
+/// The journal is read, and empty.
+pub fn no_jobs() -> View {
+    let mut view = idle();
+    view.jobs.clear();
+    view.figures.truncate(1);
+    let split = &mut view.figures[0];
+    split.sentence = "No job recorded yet".into();
+    split.rows.clear();
+    split.facts[0].value =
+        "Each machine gets a line here once the scheduler has started a job".into();
+    view
+}
+
 /// All about a job: the engine's own sample, or one with a command and a log file.
 pub fn detail(id: &str) -> Detail {
     let sent = BUSY.lines().filter_map(protocol::read);

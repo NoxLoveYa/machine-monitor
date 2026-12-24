@@ -3,8 +3,63 @@ import {
     Words,
 } from "@nuk/nuk.slint";
 import { Columns, ReadingKeys } from "../page.slint";
-import { FigureBlock, FiguresUi } from "state.slint";
+import { FigureBlock, FigureTally, FiguresUi } from "state.slint";
 
+global Keys {
+    out property <length> height: 16px;
+}
+
+// Jobs as a row of keys under a name and how many they are.
+component Tally inherits VerticalLayout {
+    in property <FigureTally> tally;
+
+    padding-top: 7px;
+    padding-bottom: 7px;
+    accessible-role: AccessibleRole.text;
+    accessible-label: root.tally.name + ", " + root.tally.value + (root.tally.note != "" ? ", " + root.tally.note : "");
+
+    HorizontalLayout {
+        spacing: 16px;
+
+        Words {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            text: root.tally.name;
+            font-size: Tokens.text-small;
+            font-weight: Tokens.weight-strong;
+            wrap: word-wrap;
+            accessible-role: none;
+        }
+
+        Words {
+            vertical-alignment: top;
+            text: root.tally.value;
+            color: root.tally.any ? Tokens.ink : Tokens.soft;
+            font-size: Tokens.text-small;
+            font-weight: root.tally.any ? Tokens.weight-strong : Tokens.weight-text;
+            accessible-role: none;
+        }
+    }
+
+    if root.tally.any: Rectangle {
+        height: keys.height + 9px;
+
+        keys := Image {
+            x: 0px;
+            y: 5px;
+            width: root.tally.keys.width * 1phx;
+            height: root.tally.keys.height * 1phx;
+            source: root.tally.keys;
+            image-rendering: pixelated;
+        }
+    }
+
+    if root.tally.note != "": Label {
+        text: root.tally.note;
+        wrap: word-wrap;
+        accessible-role: none;
+    }
+}
 component Block inherits VerticalLayout {
     in property <FigureBlock> figure;
 
@@ -38,6 +93,19 @@ component Block inherits VerticalLayout {
         }
     }
 
+    if root.figure.caption != "": VerticalLayout {
+        padding-top: 3px;
+
+        Label {
+            text: root.figure.caption;
+            wrap: word-wrap;
+        }
+    }
+
+    if root.figure.tallies.length > 0: Rectangle { height: 6px; }
+
+    for tally in root.figure.tallies: Tally { tally: tally; }
+
     if root.figure.lines.length > 0: Rectangle { height: 8px; }
 
     for line in root.figure.lines: HorizontalLayout {
@@ -68,7 +136,15 @@ component Block inherits VerticalLayout {
 
 // What the last hours cost and where. A sentence each, then the lines behind it.
 export component FiguresScreen inherits PageScreen {
-    property <bool> any: FiguresUi.left.length > 0;
+    property <bool> any: FiguresUi.left.length + FiguresUi.split.length > 0;
+    property <int> keys-width: floor(top.left-width / 1phx + 0.5);
+    property <int> keys-height: floor(Keys.height / 1phx + 0.5);
+    function tell() {
+        if (root.keys-width > 0) { FiguresUi.keys-sized(root.keys-width, root.keys-height); }
+    }
+    init => { root.tell(); }
+    changed keys-width => { root.tell(); }
+    changed keys-height => { root.tell(); }
 
     entered => { head-focus.focus(); }
 
@@ -90,10 +166,38 @@ export component FiguresScreen inherits PageScreen {
                 content-y <=> FiguresUi.place;
                 content-height: columns.y + columns.height + 32px;
 
-                columns := Columns {
+                top := Columns {
                     x: Tokens.gutter;
                     // The first line begins as far under the head as the title of a group on `PageBody`.
                     y: 7px;
+                    width: text.width - 2 * Tokens.gutter;
+                    share: 0.5;
+                    between: 0px;
+                    left-height: split.preferred-height;
+                    right-height: beside.preferred-height;
+
+                    split := VerticalLayout {
+                        x: 0px;
+                        y: 0px;
+                        width: top.left-width;
+                        height: self.preferred-height;
+
+                        for figure in FiguresUi.split: Block { figure: figure; }
+                    }
+
+                    beside := VerticalLayout {
+                        x: top.right-x;
+                        y: top.right-y;
+                        width: top.right-width;
+                        height: self.preferred-height;
+
+                        for figure in FiguresUi.beside: Block { figure: figure; }
+                    }
+                }
+
+                columns := Columns {
+                    x: Tokens.gutter;
+                    y: top.y + top.height;
                     width: text.width - 2 * Tokens.gutter;
                     share: 0.5;
                     between: 0px;
