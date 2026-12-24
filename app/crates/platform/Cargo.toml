@@ -2,7 +2,7 @@
 name = "platform"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.88" # let-chains
+rust-version = "1.92" # tray-icon
 license = "MIT"
 publish = false
 
@@ -28,6 +28,3 @@ windows-sys = { version = "0.101", features = [
 tempfile = "3"
 # The demo declares DPI awareness itself; a UI toolkit does that in the app.
 windows-sys = { version = "0.101", features = ["Win32_UI_HiDpi"] }
-
-# Remove at merge: lets the crate build alone until the app workspace owns it.
-[workspace]

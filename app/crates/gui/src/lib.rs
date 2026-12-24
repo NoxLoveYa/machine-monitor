@@ -18,6 +18,7 @@ pub mod app;
 pub mod draw;
 mod frame;
 pub mod host;
+pub mod prefs;
 pub mod protocol;
 pub mod source;
 

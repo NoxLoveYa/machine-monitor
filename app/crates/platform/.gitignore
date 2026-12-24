@@ -1,3 +1,1 @@
 /target/
-# The app workspace has its own lock file.
-/Cargo.lock
