@@ -241,6 +241,20 @@ lenient! {
         pub label: String,
         pub value: String,
         pub tone: Tone,
+        /// A second line about it.
+        pub note: String,
+        /// The jobs it stands for, when it stands for jobs.
+        pub jobs: Option<RowJobs>,
+    }
+}
+
+lenient! {
+    /// How many jobs went where they were meant to, how many somewhere else, and how many are on no machine.
+    #[derive(Copy)]
+    pub struct RowJobs {
+        pub planned: u32,
+        pub other: u32,
+        pub none: u32,
     }
 }
 

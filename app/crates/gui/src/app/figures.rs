@@ -4,26 +4,33 @@
 
 use std::rc::Rc;
 
-use slint::{ComponentHandle, ModelRc, VecModel};
+use slint::{ComponentHandle, Image, ModelRc, VecModel};
 
-use super::{App, State, words};
+use super::{App, State, on, words};
 use crate::{
-    FigureBlock, FigureLine, FiguresUi, MainWindow,
-    protocol::{Figure, Tone},
+    FigureBlock, FigureLine, FigureTally, FiguresUi, MainWindow, Tokens,
+    draw::tally,
+    protocol::{Figure, RowJobs, Tone},
 };
 
 #[derive(Default)]
 pub(crate) struct FiguresState {
-    shown: [Vec<Block>; 2],
-    left: Rc<VecModel<FigureBlock>>,
-    right: Rc<VecModel<FigureBlock>>,
+    /// The room of a row of keys, in pixels.
+    size: (i32, i32),
+    shown: Shown,
+    models: [Rc<VecModel<FigureBlock>>; 4],
 }
+
+/// The blocks of every part of the page, and what the keys in them were drawn for: their size and a dark theme.
+type Shown = ([Vec<Block>; 4], (i32, i32), bool);
 
 #[derive(Debug, Clone, Default, PartialEq)]
 struct Block {
     title: String,
     sentence: String,
     strong: bool,
+    caption: String,
+    tallies: Vec<Tally>,
     lines: Vec<Line>,
 }
 
@@ -34,8 +41,26 @@ struct Line {
     strong: bool,
 }
 
+/// A line that stands for jobs.
+#[derive(Debug, Clone, PartialEq)]
+struct Tally {
+    name: String,
+    value: String,
+    note: String,
+    jobs: RowJobs,
+}
+
+/// How to read the keys of a figure, as far as it has them.
+fn legend(tallies: &[Tally], other: &str, none: &str) -> String {
+    let has = |of: fn(&RowJobs) -> u32| tallies.iter().any(|t| of(&t.jobs) > 0);
+    let other = if has(|j| j.other) { other } else { "" };
+    let none = if has(|j| j.none) { none } else { "" };
+    format!("{}.", words::join(&["A key is a job", other, none]))
+}
 /// What the engine writes for another reader: about the journal, not about the machines.
 const NOT_FOR_US: [&str; 1] = ["gaps"];
+/// Beside the split, which is on top of the page.
+const BESIDE: [&str; 2] = ["kinds", "broken"];
 /// The left column, in this order; everything else goes to the right one.
 const LEFT: [&str; 3] = ["idle", "wait", "desktop"];
 
@@ -81,9 +106,23 @@ impl State {
     }
 
     fn block(&self, figure: &Figure) -> Block {
+        let tallies: Vec<Tally> = figure
+            .rows
+            .iter()
+            .filter_map(|r| {
+                Some(Tally {
+                    name: r.label.clone(),
+                    value: r.value.clone(),
+                    note: r.note.clone(),
+                    jobs: r.jobs?,
+                })
+            })
+            .collect();
+        let mut caption = String::new();
         let mut lines: Vec<Line> = figure
             .rows
             .iter()
+            .filter(|r| r.jobs.is_none())
             .map(|r| Line {
                 label: r.label.clone(),
                 value: r.value.clone(),
@@ -102,6 +141,18 @@ impl State {
             })
             .collect();
         match figure.id.as_str() {
+            "split" => {
+                let window = facts.drain(..).map(|f| format!("{}.", f.value));
+                caption = window.collect::<Vec<_>>().join(" ");
+                if !tallies.is_empty() {
+                    let keys = legend(&tallies, "a short one a fallback or asked for there", "");
+                    caption = format!("{caption} {keys}");
+                }
+            }
+            "kinds" => {
+                let other = "a short one ran on another machine";
+                caption = legend(&tallies, other, "a low one never ran");
+            }
             "idle" => {
                 title = "Idle machines".into();
                 // The sentence is about now, the lines are about the hours before.
@@ -180,67 +231,97 @@ impl State {
             title,
             sentence,
             strong: facts.iter().any(|l| l.strong),
+            caption,
+            tallies,
             lines: facts,
         }
     }
 
-    fn blocks(&self) -> [Vec<Block>; 2] {
+    /// The split, what is beside it, and the left and the right column under them.
+    fn blocks(&self) -> [Vec<Block>; 4] {
         let figures: Vec<&Figure> = self
             .view
             .iter()
             .flat_map(|v| &v.figures)
             .filter(|f| !NOT_FOR_US.contains(&f.id.as_str()))
             .collect();
-        let named = |id: &&str| figures.iter().find(|f| f.id == *id);
-        let left = LEFT.iter().filter_map(named).map(|f| self.block(f));
-        let right = figures.iter().filter(|f| !LEFT.contains(&f.id.as_str()));
+        let named = |id: &&str| figures.iter().find(|f| f.id == *id).map(|f| self.block(f));
+        let split = ["split"].iter().filter_map(named).collect();
+        let beside = BESIDE.iter().filter_map(named).collect();
+        let left = LEFT.iter().filter_map(named);
+        let placed = [&["split"], &BESIDE[..], &LEFT].concat();
+        let right = figures.iter().filter(|f| !placed.contains(&f.id.as_str()));
         let (mut left, mut right): (Vec<_>, Vec<_>) =
             (left.collect(), right.map(|f| self.block(f)).collect());
         if left.is_empty() {
             std::mem::swap(&mut left, &mut right);
         }
-        [left, right]
+        [split, beside, left, right]
     }
 }
 
 impl App {
     pub(super) fn wire_figures(&self, window: &MainWindow) {
         let ui = window.global::<FiguresUi<'_>>();
-        let s = self.state.borrow();
-        ui.set_left(ModelRc::from(s.figures.left.clone()));
-        ui.set_right(ModelRc::from(s.figures.right.clone()));
+        let [split, beside, left, right] = self.state.borrow().figures.models.clone();
+        ui.set_split(ModelRc::from(split));
+        ui.set_beside(ModelRc::from(beside));
+        ui.set_left(ModelRc::from(left));
+        ui.set_right(ModelRc::from(right));
+        on!(self, ui, on_keys_sized, |a, width, height| {
+            a.state.borrow_mut().figures.size = (width, height);
+            a.refresh_figures();
+        });
     }
 
     pub(super) fn refresh_figures(&self) {
-        let blocks = self.state.borrow().blocks();
-        let (left, right) = {
-            let figures = &mut self.state.borrow_mut().figures;
-            if figures.shown == blocks {
+        let Some(window) = self.window.upgrade() else {
+            return;
+        };
+        let dark = window.global::<Tokens<'_>>().get_dark();
+        let (now, models) = {
+            let mut s = self.state.borrow_mut();
+            let now: Shown = (s.blocks(), s.figures.size, dark);
+            if s.figures.shown == now {
                 return;
             }
-            figures.shown.clone_from(&blocks);
-            (figures.left.clone(), figures.right.clone())
+            s.figures.shown.clone_from(&now);
+            (now, s.figures.models.clone())
         };
-        let shown = |blocks: &[Block]| -> Vec<FigureBlock> {
-            let each = blocks.iter().map(|block| FigureBlock {
-                title: block.title.as_str().into(),
-                sentence: block.sentence.as_str().into(),
-                strong: block.strong,
-                lines: ModelRc::new(VecModel::from_iter(block.lines.iter().map(|line| {
-                    FigureLine {
-                        label: line.label.as_str().into(),
-                        value: line.value.as_str().into(),
-                        strong: line.strong,
-                    }
-                }))),
-            });
-            each.collect()
+        let (parts, (width, height), _) = now;
+        // One size of key on the whole page.
+        let all = |j: &RowJobs| j.planned + j.other + j.none;
+        let tallies = parts.iter().flatten().flat_map(|b| &b.tallies);
+        let most = tallies.map(|t| all(&t.jobs)).max().unwrap_or(0);
+        let keys = |jobs: RowJobs| match (width, height) {
+            (1.., 1..) => tally::draw(jobs, most, width as usize, height as usize, dark),
+            _ => Image::default(),
         };
-        left.set_vec(shown(&blocks[0]));
-        right.set_vec(shown(&blocks[1]));
+        let tally = |t: &Tally| FigureTally {
+            name: t.name.as_str().into(),
+            value: t.value.as_str().into(),
+            note: t.note.as_str().into(),
+            any: all(&t.jobs) > 0,
+            keys: keys(t.jobs),
+        };
+        let line = |line: &Line| FigureLine {
+            label: line.label.as_str().into(),
+            value: line.value.as_str().into(),
+            strong: line.strong,
+        };
+        let block = |block: &Block| FigureBlock {
+            title: block.title.as_str().into(),
+            sentence: block.sentence.as_str().into(),
+            strong: block.strong,
+            caption: block.caption.as_str().into(),
+            tallies: ModelRc::new(VecModel::from_iter(block.tallies.iter().map(tally))),
+            lines: ModelRc::new(VecModel::from_iter(block.lines.iter().map(line))),
+        };
+        for (model, blocks) in models.iter().zip(&parts) {
+            model.set_vec(blocks.iter().map(block).collect::<Vec<_>>());
+        }
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;

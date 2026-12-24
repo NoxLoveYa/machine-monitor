@@ -85,7 +85,8 @@ fn what_nobody_read_comes_first_and_reading_tells_the_engine() {
     assert_eq!(c.screen(), Screen::Alerts);
     let ui = c.window.global::<AlertsUi<'_>>();
     let rows: Vec<bool> = ui.get_rows().iter().map(|r| r.unread).collect();
-    assert_eq!(rows, [true, true, true, true, false]);
+    assert_eq!(rows[..4], [true; 4]);
+    assert!(rows.len() > 4 && !rows[4..].contains(&true));
 
     let (i, alert) = about_a_job(&c);
     right_click(

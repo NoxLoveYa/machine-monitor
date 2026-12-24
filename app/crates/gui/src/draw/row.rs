@@ -122,7 +122,7 @@ impl Row {
     }
 }
 
-fn draw_key(canvas: &mut Canvas, rect: Rect, color: Color) {
+pub(super) fn draw_key(canvas: &mut Canvas, rect: Rect, color: Color) {
     let height = rect.height();
     let [side, top, bottom] = FACE.map(|v| v * height);
     let face = Rect {

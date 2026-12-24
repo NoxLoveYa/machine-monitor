@@ -67,7 +67,7 @@ function demoJournal(now, scenario) {
   const elsewhere = (project, worktree) => ({ project, projectId: undefined, worktree });
   const on = (machine, status, jobId, ago, id) => ({
     ranOn: machine, ranOnStatus: status, times: { requested: now - (ago + 1) * min, started: now - ago * min },
-    placement: { kind: 'fastest', machine, preferred: machine, reason: 'fastest free', skipped: [] }, attempts: [attempt(1, machine, ago, null, 'running', { link: [id] })], links: [{ machine, jobId }],
+    placement: { kind: 'fastest', machine, preferred: 'studio-mac', reason: 'fastest free', skipped: [] }, attempts: [attempt(1, machine, ago, null, 'running', { link: [id] })], links: [{ machine, jobId }],
   });
   entries.push(
     entry('demo-web', { ...live, ...elsewhere('atlas-web', 'checkout-flow'), label: 'npm run build', command: 'npm run build -- --mode production', kind: 'build', class: 'portable', ...on('build-box', 'degraded', 'w', 4, 'demo-web') }),
@@ -93,36 +93,43 @@ function demoJournal(now, scenario) {
     times: { requested: now - 15 * min, started: now - 15 * min }, attempts: [attempt(1, 'build-box', 15, null, 'running', { link: ['demo-gone'] })],
     placement: { kind: 'fastest', machine: 'build-box', preferred: 'build-box', reason: 'fastest free', skipped: [] },
   }));
-  // a gate that ran two jobs, and thirty-odd finished jobs: the history the figures count (some away from their preferred machine,
-  // a few fallbacks to the workstation, some failures, one that was moved after an infra drop)
+  // a gate that ran two jobs, and sixty-odd finished jobs: the history the figures count (some away from their preferred machine,
+  // a few fallbacks to the workstation and two asked for there, some failures, some moved after an infra drop, one that never ran)
   const gate = entry('demo-gate', {
     kind: 'group', class: 'gate', label: 'gate on build-box', worktree: 'parser-core', times: { requested: now - 70 * min, started: now - 70 * min, ended: now - 64 * min },
     placement: { kind: 'pinned', machine: 'build-box', preferred: 'build-box', reason: 'the gate runs on build-box', skipped: [] }, ranOn: null, ranOnStatus: null, updated: now - 64 * min, attempts: [],
   });
   entries.push(gate);
   const CLASSES = [
-    { class: 'win-run', kind: 'test', preferred: 'build-box', other: 'studio-mac', verb: 'cargo test -p' },
-    { class: 'win-build', kind: 'build', preferred: 'build-box', other: 'studio-mac', verb: 'cargo check -p' },
-    { class: 'portable', kind: 'test', preferred: 'studio-mac', other: 'build-box', verb: 'cargo test -p' },
+    { class: 'win-run', kind: 'test', preferred: 'build-box', other: 'studio-mac', verb: 'cargo test -p', wait: 1 },
+    { class: 'win-build', kind: 'build', preferred: 'build-box', other: 'studio-mac', verb: 'cargo check -p', wait: 3 },
+    { class: 'portable', kind: 'test', preferred: 'studio-mac', other: 'build-box', verb: 'cargo test -p', wait: 0.4 },
   ];
   const CRATES = ['api-server', 'parser-core', 'scheduler', 'docs-site'];
-  for (let i = 0; i < 34; i++) {
+  for (let i = 0; i < 62; i++) {
     const c = CLASSES[i % 3];
     const fallback = i % 11 === 5;
-    const away = !fallback && i % 6 === 4;
-    const on = fallback ? 'workstation' : away ? c.other : c.preferred;
-    const failed = i % 9 === 7;
+    const asked = i === 12 || i === 39;
+    const away = !fallback && !asked && i % 6 === 4;
+    const dropped = i % 31 === 9;
+    const on = fallback || asked ? 'workstation' : away ? c.other : c.preferred;
+    const failed = i % 9 === 7 && i < 34;
     const ago = 20 + i * 8; // minutes since it ended
     const took = 2 + (i % 5);
-    const reason = fallback ? 'build-box unreachable since 02:14:09' : away ? `${c.preferred} busy flag` : 'fastest free';
+    const drop = dropped ? 2 + (i % 4) : 0; // minutes on a machine that then went away
+    const reason = fallback ? 'build-box unreachable since 02:14:09' : asked ? 'asked for this machine' : away ? `${c.preferred} busy flag` : 'fastest free';
     entries.push(entry(`demo-h${i}`, {
       label: `${c.verb} ${CRATES[i % 4]}`, kind: c.kind, class: c.class, state: failed ? 'failed' : 'done', outcome: failed ? 'failed' : 'ok', exit: failed ? 101 : 0,
       parent: i === 0 || i === 1 ? gate.id : null, ranOn: on, ranOnStatus: on === 'build-box' ? 'degraded' : 'online',
-      placement: { kind: fallback ? 'fallback' : 'fastest', machine: on, preferred: c.preferred, reason, skipped: away ? [{ machine: c.preferred, why: 'busy flag' }] : [] },
-      times: { requested: now - (ago + took + 1) * min, started: now - (ago + took) * min, ended: now - ago * min }, updated: now - ago * min,
-      attempts: [attempt(1, on, ago + took, ago, failed ? 'failed' : 'ok', { exit: failed ? 101 : 0, runId: `demo-h${i}-run`, link: [`demo-h${i}-run`] })],
+      placement: { kind: fallback ? 'fallback' : asked ? 'owner' : 'fastest', machine: on, preferred: c.preferred, reason, skipped: away ? [{ machine: c.preferred, why: 'busy flag' }] : [] },
+      times: { requested: now - (ago + took + drop + c.wait) * min, started: now - (ago + took + drop) * min, ended: now - ago * min }, updated: now - ago * min,
+      attempts: [...(dropped ? [attempt(1, on === 'studio-mac' ? 'build-box' : 'studio-mac', ago + took + drop, ago + took, 'infra', { exit: 3, reason: 'connection lost' })] : []), attempt(dropped ? 2 : 1, on, ago + took, ago, failed ? 'failed' : 'ok', { exit: failed ? 101 : 0, runId: `demo-h${i}-run`, link: [`demo-h${i}-run`] })],
     }));
   }
+  entries.push(entry('demo-nowhere', {
+    label: 'cargo check -p docs-site', kind: 'build', class: 'win-build', state: 'failed', outcome: 'infra', exit: null, ranOn: null, ranOnStatus: null, placement: null,
+    times: { requested: now - 400 * min, ended: now - 380 * min }, updated: now - 380 * min, attempts: [],
+  }));
   const shown = scenario === 'idle' ? entries.filter((e) => !['running', 'waiting'].includes(e.state)) : entries;
   if (scenario === 'away') for (const e of shown) if (e.ranOn === 'build-box') e.ranOnStatus = 'offline';
   return {

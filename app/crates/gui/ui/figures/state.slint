@@ -7,16 +7,34 @@ export struct FigureLine {
     strong: bool,
 }
 
+// Jobs counted in keys: a machine, or a kind of job.
+export struct FigureTally {
+    name: string,
+    value: string,
+    note: string,
+    // No keys when there is no job.
+    any: bool,
+    keys: image,
+}
+
 export struct FigureBlock {
     title: string,
     // The answer; the lines under it say where it comes from.
     sentence: string,
     strong: bool,
+    // What the lines count and how to read the keys.
+    caption: string,
+    tallies: [FigureTally],
     lines: [FigureLine],
 }
 
 export global FiguresUi {
+    // Where the jobs ran, over the rest: per machine, and beside it per kind of job.
+    in property <[FigureBlock]> split;
+    in property <[FigureBlock]> beside;
     in property <[FigureBlock]> left;
     in property <[FigureBlock]> right;
     in-out property <length> place;
+    // The room of a row of keys, in pixels.
+    callback keys-sized(int, int);
 }

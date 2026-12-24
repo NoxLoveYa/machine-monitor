@@ -7,6 +7,20 @@ an hour. The limit and the words that belong to one setup are the config's `stee
 [job journal](job-journal.md) (the newest 100 finished entries and the live ones, about five hours) except the
 [daily totals](#daily-totals-from-historycsv). Code: `src/model/steer-model.js` (pure, tested in `test/steer-model.test.mjs`).
 
+## Where jobs ran
+
+Every entry of the window is in one row: the machine it ran or runs on, or "No machine" for a job that waits, one that never got a
+machine, and a gate (its jobs are counted by themselves). A machine without a job has a row too. The percentages are of the jobs that ran on a
+machine.
+
+- **busy** = every attempt that ended, on the machine it ran on, dropped ones included.
+- **as a fallback** and **asked for there** = `placement.kind` `fallback` and `owner` (`-Local`).
+- **Kinds of jobs** = per class, how many ran on its `preferred` machine (the newest entry that knows it decides), where the others ran, and the
+  median of `times.started - times.requested` ("typical wait").
+- **Lost to machine failures** = the part of the busy time in attempts with outcome `infra`, left out when there is none.
+
+Code: `splitStats` in `src/model/journal-model.js`.
+
 ## Waiting
 
 `times.started - times.requested` of every leaf job in the window. A job that still waits counts as `now - requested`, the least
