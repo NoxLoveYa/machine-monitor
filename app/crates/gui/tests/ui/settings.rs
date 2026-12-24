@@ -120,6 +120,17 @@ fn a_key_that_cannot_be_it_says_why_and_the_next_one_can() {
         release(&c, &keys);
         assert_eq!(key_text(&c), "Press the keys");
     }
+    // Windows keeps the press of a key that another program holds: only its release arrives.
+    *kept.taken.borrow_mut() = Some("Ctrl+F9".parse().unwrap());
+    hold(&c, &[CTRL]);
+    c.app.key_event(F9, false);
+    assert!(
+        key_note(&c).starts_with("Ctrl+F9 belongs to another program."),
+        "{}",
+        key_note(&c)
+    );
+    release(&c, &[CTRL]);
+    *kept.taken.borrow_mut() = None;
     hold(&c, &[CTRL, F9]);
     assert_eq!(
         (key_text(&c), key_note(&c)),

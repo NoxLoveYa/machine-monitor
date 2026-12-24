@@ -12,6 +12,8 @@ use crate::{
 #[derive(Default)]
 pub(crate) struct KeyState {
     recording: bool,
+    /// The last key that was seen to go down while it listens.
+    pressed: Option<u32>,
     /// Why the last keys cannot be it.
     refused: Option<String>,
 }
@@ -77,6 +79,7 @@ impl App {
                 return;
             }
             key.recording = true;
+            key.pressed = None;
             key.refused = None;
         }
         // The key in force must come as a plain press.
@@ -122,8 +125,16 @@ impl App {
             self.cancel_record();
             return;
         }
+        // A key that another program holds never goes down here: Windows lets the window hear only that it goes up.
+        let swallowed = {
+            let state = &mut self.state.borrow_mut().settings.key;
+            if pressed {
+                state.pressed = Some(scancode);
+            }
+            state.pressed != Some(scancode) && (held.ctrl || held.alt || held.win)
+        };
         let key = vk_from_scancode(scancode).and_then(|vk| Hotkey::from_press(vk, held));
-        if let Some(key) = key.filter(|_| pressed) {
+        if let Some(key) = key.filter(|_| pressed || swallowed) {
             self.try_key(key);
         }
         self.refresh_settings();
