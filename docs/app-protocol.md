@@ -47,9 +47,14 @@ Recorded messages are in `test/fixtures/app/`.
 | `jobs[]` | Every running, waiting and recently finished one, in display order: `id`, `title`, `sub`, `kind`, `project`, `worktree`, `machine` (id or null), `state` (`running`, `waiting`, `failed`, `passed`, `cancelled`, `stale`), `tone`, `words`, `why` (why it waits or failed, short), `started`, `queued`, `ended`, `percent` (null when no total is known), `fixed` |
 | `alerts[]` | `id`, `tone`, `title`, `text`, `at`, `unread`, `target` |
 | `mutes[]` | The mutes in force: `target`, `until` (Unix seconds), also those set before the engine or the app started |
-| `figures[]` | The steering figures: `id`, `title`, `sentence`, `facts[]`, `rows[]` (`label`, `value`, `tone`) |
+| `figures[]` | The [steering figures](steering.md): `id`, `title`, `sentence`, `facts[]`, `rows[]` (`label`, `value`, `tone`, and optional `note` and `jobs`) |
 
 A fact is `{ "label": "...", "value": "..." }`.
+
+A row of the figures `split` and `kinds` stands for jobs, to be drawn. `note` is a second line of words about it. `jobs` is
+`{ "planned": 32, "other": 5, "none": 1 }`: how many went where they were meant to, how many somewhere else (for `split` a
+fallback or asked for there, for `kinds` another machine than the preferred one), and how many are on no machine. The rows of
+`split` together hold every entry of the window.
 
 ### `job`
 
