@@ -86,6 +86,20 @@ starts as a child process. The messages are in [docs/app-protocol.md](docs/app-p
 - Without a usable config it sends one `problem` line and waits: start it again once the config is there.
 - While the window is hidden it polls a quarter as often. A `persistent` machine keeps its pace.
 
+### Desktop app
+
+`app/` is the Windows app over the engine (Rust and Slint; it needs Node.js 22 or newer to run). It lives in the tray:
+**Ctrl+Alt+M** shows and hides its window, closing the window only hides it, and Quit in the tray's menu ends it. Its
+settings are in `%APPDATA%\machine-monitor\app.json`, the engine's log in `%LOCALAPPDATA%\machine-monitor\`.
+
+```powershell
+cd app
+cargo run --release -- --demo            # also --config <file>, --replay <file.jsonl>, --engine <script>, --tray, --light
+cargo test --workspace                   # plain `cargo test` runs the root package only
+cargo clippy --workspace --all-targets -- -D warnings
+.\installer\build.ps1                    # release exe, engine folder and per-user setup (Inno Setup 6) in installer\output
+```
+
 ## Config
 
 The config is a JSON file **outside the repository**. It is data only; it is never run as code. The complete example
@@ -568,6 +582,7 @@ src/            the monitor, in modules:
                   policy.mjs                          the job policy: checking, matching and the verdict on a job
                   leakcheck.mjs                       leak scan
 collectors/     the built-in collectors, one file each
+app/            the desktop app: crates/gui (window, tray, settings), crates/platform (Windows), installer
 public/         the page, plain ES modules, no build:
                   index.html, style.css, app.js                      the command window skeleton, styles (tokens, motion), boot / poll / selection
                   model.js, format.js, url.js, list-model.js         pure: state model, grouping, activity diff; formatting; address fragment (#sel=); the list sections
