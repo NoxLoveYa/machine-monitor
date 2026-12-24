@@ -11,8 +11,12 @@ use std::{
 
 use windows_sys::Win32::{
     Foundation::{HWND, POINT, RECT},
-    Graphics::Gdi::{
-        GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint, MonitorFromWindow,
+    Graphics::{
+        Dwm::{DWMWA_CLOAK, DwmSetWindowAttribute},
+        Gdi::{
+            GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint,
+            MonitorFromRect, MonitorFromWindow,
+        },
     },
     UI::WindowsAndMessaging::{
         GA_ROOTOWNER, GetAncestor, GetClassNameW, GetCursorPos, GetForegroundWindow, GetWindowRect,
@@ -21,6 +25,8 @@ use windows_sys::Win32::{
         SetForegroundWindow, SetWindowPos, ShowWindow,
     },
 };
+
+use crate::settings::Bounds;
 
 /// The window that had the focus before the last [`show`].
 // shortcut: recorded on show only; if focus moves to and from our window without a show, hiding returns to the
@@ -39,6 +45,79 @@ pub fn toggle_action(visible: bool, minimised: bool, in_front: bool) -> Toggle {
         Toggle::Hide
     } else {
         Toggle::Show
+    }
+}
+
+/// Whether the window, or a dialog of it, has the keyboard.
+pub fn is_in_front(window: isize) -> bool {
+    in_front(window as HWND)
+}
+
+/// A cloaked window is there for Windows (it can be drawn into and has the keyboard) and is not on the screen.
+/// For the moment between [`show`] and the first picture of a window that was never drawn.
+pub fn cloak(window: isize, on: bool) {
+    let on = i32::from(on);
+    // SAFETY: the attribute takes a BOOL, which outlives the call; a dead handle fails harmlessly.
+    unsafe {
+        DwmSetWindowAttribute(
+            window as HWND,
+            DWMWA_CLOAK as u32,
+            (&raw const on).cast(),
+            mem::size_of::<i32>() as u32,
+        );
+    }
+}
+
+/// Where the window is, to be remembered. `None` while it is minimised or maximised: that is no size of its own.
+pub fn bounds(window: isize) -> Option<Bounds> {
+    let window = window as HWND;
+    // SAFETY: `rect` is a valid out pointer; a dead handle fails.
+    unsafe {
+        let mut rect: RECT = mem::zeroed();
+        if IsIconic(window) != 0 || IsZoomed(window) != 0 || GetWindowRect(window, &mut rect) == 0 {
+            return None;
+        }
+        Some(Bounds {
+            x: rect.left,
+            y: rect.top,
+            width: u32::try_from(rect.right - rect.left).ok()?,
+            height: u32::try_from(rect.bottom - rect.top).ok()?,
+        })
+    }
+}
+
+/// Puts the window where it was remembered, inside the work area of the nearest monitor that is still there.
+pub fn place(window: isize, bounds: Bounds) {
+    let window = window as HWND;
+    let to = |at: i32, by: u32| at.saturating_add(by.min(i32::MAX as u32) as i32);
+    let rect = RECT {
+        left: bounds.x,
+        top: bounds.y,
+        right: to(bounds.x, bounds.width),
+        bottom: to(bounds.y, bounds.height),
+    };
+    // SAFETY: every pointer is a valid in or out pointer of the right type; a dead handle fails.
+    unsafe {
+        let monitor = MonitorFromRect(&rect, MONITOR_DEFAULTTONEAREST);
+        let mut info: MONITORINFO = mem::zeroed();
+        info.cbSize = mem::size_of::<MONITORINFO>() as u32;
+        if GetMonitorInfoW(monitor, &mut info) == 0 {
+            return;
+        }
+        let at = fit(rect, info.rcWork, true);
+        let flags = SWP_NOZORDER | SWP_NOACTIVATE;
+        // Twice: a DPI aware window that changes its monitor resizes itself on the way.
+        for _ in 0..2 {
+            SetWindowPos(
+                window,
+                ptr::null_mut(),
+                at.left,
+                at.top,
+                at.right - at.left,
+                at.bottom - at.top,
+                flags,
+            );
+        }
     }
 }
 

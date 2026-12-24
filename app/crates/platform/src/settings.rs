@@ -33,6 +33,8 @@ pub struct Bounds {
 #[serde(default, rename_all = "camelCase")]
 pub struct Settings {
     pub hotkey: Hotkey,
+    /// The user wants no global key; [`Self::hotkey`] is then not registered.
+    pub hotkey_off: bool,
     pub theme: Theme,
     pub start_with_windows: bool,
     /// `None` until the window was moved or sized.
@@ -47,6 +49,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             hotkey: Hotkey::DEFAULT,
+            hotkey_off: false,
             theme: Theme::System,
             start_with_windows: false,
             window: None,
@@ -60,13 +63,13 @@ impl Default for Settings {
 #[derive(Debug)]
 pub struct Loaded {
     pub settings: Settings,
-    /// Set when the file was broken and set aside: text for the user.
+    /// Set when the file was broken and set aside, or its key was not one: text for the user.
     pub message: Option<String>,
 }
 
 impl Settings {
     /// A missing file gives the defaults. A file that is not valid settings is renamed to `*.broken-<time>`, and
-    /// the defaults come back with a message.
+    /// the defaults come back with a message. A key that is not one costs only the key: the default takes its place.
     ///
     /// An error means the file is there but could not be read or set aside: use the defaults and do not
     /// [`save`](Self::save), or the user's file is lost.
@@ -83,11 +86,8 @@ impl Settings {
         };
         // Notepad may put a byte order mark in front.
         let text = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes);
-        match serde_json::from_slice(text) {
-            Ok(settings) => Ok(Loaded {
-                settings,
-                message: None,
-            }),
+        match parse(text) {
+            Ok((settings, message)) => Ok(Loaded { settings, message }),
             Err(error) => {
                 let seconds = SystemTime::now()
                     .duration_since(UNIX_EPOCH)
@@ -120,6 +120,23 @@ impl Settings {
         drop(file);
         fs::rename(&temporary, path)
     }
+}
+
+/// The settings of a file, and what was wrong with its key.
+fn parse(text: &[u8]) -> serde_json::Result<(Settings, Option<String>)> {
+    let mut value: serde_json::Value = serde_json::from_slice(text)?;
+    let mut message = None;
+    if let Some(object) = value.as_object_mut()
+        && let Some(key) = object.get("hotkey")
+        && key.as_str().and_then(|k| k.parse::<Hotkey>().ok()).is_none()
+    {
+        message = Some(format!(
+            "The settings file has no usable key ({key}). The key is {} again.",
+            Hotkey::DEFAULT
+        ));
+        object.remove("hotkey");
+    }
+    Ok((serde_json::from_value(value)?, message))
 }
 
 #[cfg(test)]
@@ -167,7 +184,7 @@ mod tests {
 
     #[test]
     fn a_broken_file_is_set_aside() {
-        for broken in ["not json", "{\"hotkey\":\"Ctrl+Nothing\"}", "[]"] {
+        for broken in ["not json", "{\"theme\":\"pink\"}", "[]"] {
             let dir = tempfile::tempdir().unwrap();
             let path = dir.path().join("app.json");
             fs::write(&path, broken).unwrap();
@@ -178,6 +195,23 @@ mod tests {
             assert!(!path.exists());
             let kept = fs::read_dir(dir.path()).unwrap().next().unwrap().unwrap();
             assert_eq!(fs::read_to_string(kept.path()).unwrap(), broken);
+        }
+    }
+
+    #[test]
+    fn a_key_that_is_not_one_costs_only_the_key() {
+        for key in ["\"Ctrl+Nothing\"", "7", "null"] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("app.json");
+            let text = format!("{{\"hotkey\":{key},\"theme\":\"dark\",\"hotkeyOff\":true}}");
+            fs::write(&path, &text).unwrap();
+
+            let loaded = Settings::load(&path).unwrap();
+            assert_eq!(loaded.settings.hotkey, Hotkey::DEFAULT, "{key}");
+            assert_eq!(loaded.settings.theme, Theme::Dark);
+            assert!(loaded.settings.hotkey_off);
+            assert!(loaded.message.unwrap().contains("Ctrl+Alt+M"));
+            assert_eq!(fs::read_to_string(&path).unwrap(), text, "left in place");
         }
     }
 

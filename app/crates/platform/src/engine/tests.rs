@@ -147,7 +147,7 @@ fn a_crash_is_followed_by_a_restart() {
         assert_eq!(state(&events), EngineState::Running);
         assert_eq!(
             state(&events),
-            EngineState::Stopped(StopReason::Exited(Some(3)))
+            EngineState::Stopped(StopReason::Exited(Some(3), String::new()))
         );
     }
     drop(engine); // in the middle of a wait

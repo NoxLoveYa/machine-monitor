@@ -56,19 +56,34 @@ impl CappedLog {
         }
     }
 
-    /// Copies everything until the stream ends. The stream is drained even with no file, or the engine would
-    /// stop on a full pipe.
-    pub fn drain(&mut self, mut from: impl Read) {
+    /// Copies everything until the stream ends, and returns the last line that says something. The stream is
+    /// drained even with no file, or the engine would stop on a full pipe.
+    pub fn drain(&mut self, mut from: impl Read) -> String {
         let mut buffer = [0; 8 * 1024];
+        let mut tail = Vec::new();
         loop {
             match from.read(&mut buffer) {
-                Ok(0) => return,
-                Ok(count) => self.write(&buffer[..count]),
+                Ok(0) => break,
+                Ok(count) => {
+                    self.write(&buffer[..count]);
+                    tail.extend_from_slice(&buffer[..count]);
+                    tail.drain(..tail.len().saturating_sub(TAIL));
+                }
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
-                Err(_) => return,
+                Err(_) => break,
             }
         }
+        last_line(&tail)
     }
+}
+
+/// As much of a last line as is kept.
+const TAIL: usize = 500;
+
+fn last_line(output: &[u8]) -> String {
+    let text = String::from_utf8_lossy(output);
+    let line = text.lines().rev().find(|line| !line.trim().is_empty());
+    line.unwrap_or_default().trim().to_owned()
 }
 
 #[cfg(test)]
@@ -96,5 +111,15 @@ mod tests {
         let mut source: &[u8] = &[1; 100_000];
         CappedLog::open(dir.path(), 10).drain(&mut source);
         assert!(source.is_empty());
+    }
+
+    #[test]
+    fn the_last_line_that_says_something_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut log = CappedLog::open(&dir.path().join("engine.log"), 10_000);
+        assert_eq!(log.drain(&b"first\nlast words\r\n\n  \n"[..]), "last words");
+        assert_eq!(log.drain(&b""[..]), "");
+        let long = [b'x'; 2000];
+        assert_eq!(log.drain(&long[..]).len(), TAIL);
     }
 }

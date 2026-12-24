@@ -8,6 +8,7 @@ mod log;
 use std::{
     ffi::OsString,
     io::{self, BufReader, Write},
+    mem,
     os::windows::{
         io::{AsRawHandle, FromRawHandle, OwnedHandle},
         process::CommandExt,
@@ -60,8 +61,8 @@ pub enum StopReason {
     NotFound,
     /// It could not be started.
     Failed(String),
-    /// It ended on its own, with this exit code.
-    Exited(Option<i32>),
+    /// It ended on its own, with this exit code and this last line of its stderr (may be empty).
+    Exited(Option<i32>, String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -219,6 +220,7 @@ fn run_once<F: Fn(EngineEvent) + Send + Sync + 'static>(
     on_event(EngineEvent::State(EngineState::Running));
 
     let log_path = config.log.clone();
+    let said = Arc::new(Mutex::new(String::new()));
     let on_line = Arc::clone(on_event);
     let threads = [
         thread::Builder::new()
@@ -233,7 +235,13 @@ fn run_once<F: Fn(EngineEvent) + Send + Sync + 'static>(
             }),
         thread::Builder::new()
             .name("engine-err".into())
-            .spawn(move || log::CappedLog::open(&log_path, LOG_CAP).drain(stderr)),
+            .spawn({
+                let said = Arc::clone(&said);
+                move || {
+                    let last = log::CappedLog::open(&log_path, LOG_CAP).drain(stderr);
+                    *said.lock().unwrap_or_else(|e| e.into_inner()) = last;
+                }
+            }),
     ];
 
     let handles = [child.as_raw_handle(), shared.stop.as_raw_handle()];
@@ -261,7 +269,8 @@ fn run_once<F: Fn(EngineEvent) + Send + Sync + 'static>(
     } else if !all_started {
         failed(io::Error::other("cannot start the pipe threads"))
     } else {
-        Some(StopReason::Exited(status))
+        let last = mem::take(&mut *said.lock().unwrap_or_else(|e| e.into_inner()));
+        Some(StopReason::Exited(status, last))
     }
 }
 
