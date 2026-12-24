@@ -35,6 +35,8 @@ pub(crate) enum Act {
     Errors,
     ConfigFolder,
     Theme(Theme),
+    /// The list of the keys.
+    Keys,
     Hide,
     Quit,
     Nothing,
@@ -215,6 +217,7 @@ impl App {
             Act::Errors => self.show_errors(true),
             Act::ConfigFolder => self.open_config_folder(),
             Act::Theme(theme) => self.pick_theme(theme),
+            Act::Keys => self.show_keys(),
             Act::Hide => self.host.put_away(),
             Act::Quit => self.host.quit(),
             Act::Nothing => {}

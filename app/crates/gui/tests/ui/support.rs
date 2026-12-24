@@ -334,13 +334,16 @@ pub fn press(c: &Ctx, keys: &[Key]) {
 }
 
 pub fn ctrl(c: &Ctx, text: &str) {
-    let control = SharedString::from(Key::Control);
+    holding(c, Key::Control, text);
+}
+
+/// Types `text` while `key` is down.
+pub fn holding(c: &Ctx, key: Key, text: &str) {
+    let key = SharedString::from(key);
     let w = c.window.window();
-    w.dispatch_event(WindowEvent::KeyPressed {
-        text: control.clone(),
-    });
+    w.dispatch_event(WindowEvent::KeyPressed { text: key.clone() });
     press_text(c, text);
-    w.dispatch_event(WindowEvent::KeyReleased { text: control });
+    w.dispatch_event(WindowEvent::KeyReleased { text: key });
 }
 
 // ---- The menu of a card ----

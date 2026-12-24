@@ -4,6 +4,7 @@ import {
     Words,
 } from "@nuk/nuk.slint";
 import { Columns, Group, ReadingKeys, Setting } from "../page.slint";
+import { KeysUi } from "../keys/state.slint";
 import { LicenceLine, SettingsUi } from "state.slint";
 
 // The key of the window: a button that shows it and records another one, and a line about it that may need more room
@@ -150,6 +151,26 @@ export component SettingsScreen inherits PageScreen {
                     }
 
                     key := KeySetting { }
+
+                    Setting {
+                        title: "Single keys";
+                        help: "1 2 3 for the pages, / to find, and more.";
+
+                        Button {
+                            cross-axis-self-alignment: center;
+                            text: "See all";
+                            name: "See all keyboard shortcuts";
+                            small: true;
+                            clicked => { KeysUi.called(); }
+                        }
+
+                        Switch {
+                            cross-axis-self-alignment: center;
+                            name: "Single keys";
+                            checked: SettingsUi.single-keys;
+                            toggled(on) => { SettingsUi.single-keys-toggled(on); }
+                        }
+                    }
 
                     Setting {
                         title: "Start with Windows";

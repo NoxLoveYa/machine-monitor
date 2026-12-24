@@ -14,8 +14,11 @@ or over SSH.
 - **Ctrl+Alt+M** shows and hides the window. Closing the window only hides it; **Quit** in the tray menu ends the app.
 - **Ctrl+K** finds pages, machines, projects and jobs by a few letters, and does what the app can do: mark alerts read,
   mute, change the theme, open the config folder, hide the window, quit.
+- **Single keys**: `1` `2` `3` for the three pages, `/` to find, `n` for the alerts, `r` marks an alert read there and
+  `Shift+R` all of them, Esc goes back, `?` lists every key. They rest while you type, and a switch in the settings turns
+  them off.
 - A failed job or a machine that stops answering raises a Windows notice while the window is not in front.
-- Settings: the key, the theme, start with Windows, notices.
+- Settings: the key, single keys, the theme, start with Windows, notices.
 
 ## Install
 

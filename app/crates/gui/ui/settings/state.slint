@@ -31,6 +31,8 @@ export global SettingsUi {
     callback autostart-toggled(bool);
     in property <bool> notices;
     callback notices-toggled(bool);
+    in property <bool> single-keys;
+    callback single-keys-toggled(bool);
 
     in property <string> config-folder;
     callback open-config-folder();

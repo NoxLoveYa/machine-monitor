@@ -12,7 +12,8 @@ fn every_text_has_the_contrast_of_wcag_aa() {
         c.dark(dark);
         let t = c.window.global::<Tokens<'_>>();
         let of = |c: Color| [c.red(), c.green(), c.blue()].map(f32::from);
-        // The page, the log, rows under the pointer and bands, menus and dialogs, and what is chosen in them.
+        // The page, the log, rows under the pointer and bands, menus, dialogs and the palette, and what is
+        // chosen in them and the key caps.
         let grounds = [
             t.get_page(),
             t.get_sheet(),

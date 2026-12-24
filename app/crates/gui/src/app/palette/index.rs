@@ -90,6 +90,8 @@ impl App {
             0 => "All of them are read".to_owned(),
             n => format!("{n} not read"),
         };
+        let single = self.prefs().settings().single_keys;
+        let key = |key| if single { key } else { "" };
         let page = |screen, title, sub: &str, icon| {
             Entry::new(Act::Go(screen), "Page", title, sub, icon).under("Go to")
         };
@@ -114,10 +116,10 @@ impl App {
             );
             let alerts = page(Screen::Alerts, "Alerts", &unread, glyphs.get_bell());
             all.extend([
-                now.also("home start"),
-                jobs.also("history"),
-                figures.also("statistics"),
-                alerts.also("notices"),
+                now.also("home start").keys(key("1")),
+                jobs.also("history").keys(key("2")),
+                figures.also("statistics").keys(key("3")),
+                alerts.also("notices").keys(key("N")),
             ]);
         }
         let settings = page(
@@ -145,7 +147,12 @@ impl App {
             let sub = words::count(unread as usize, "alert", "alerts");
             let act = Act::ReadAlert("all".into());
             let read = action(act, "Mark all alerts read", &sub, icons.get_check());
-            all.push(read.under("Do").also("clear dismiss"));
+            // The key works only there.
+            let key = match settings.single_keys && s.screen == Screen::Alerts {
+                true => "Shift+R",
+                false => "",
+            };
+            all.push(read.under("Do").also("clear dismiss").keys(key));
         }
         let shown = match (s.screen, &s.focus, &s.page) {
             (Screen::Job, _, Some((id, _))) | (Screen::Now, Focus::Job(id), _) => Some(id),
@@ -205,13 +212,17 @@ impl App {
                 });
             }
         }
-        let key = match settings.hotkey_off {
+        let global = match settings.hotkey_off {
             true => String::new(),
             false => settings.hotkey.display_name(),
         };
+        let (title, sub) = ("Keyboard shortcuts", "Every key of this window");
+        let keys = action(Act::Keys, title, sub, icons.get_info());
+        let key = if settings.single_keys { "?" } else { "" };
+        all.push(keys.keys(key).under("Do").also("help hotkeys"));
         let (title, sub) = ("Hide the window", "It goes on in the tray");
         let hide = action(Act::Hide, title, sub, icons.get_minimise());
-        all.push(hide.keys(&key).under("Do").also("close tray"));
+        all.push(hide.keys(&global).under("Do").also("close tray"));
         let sub = "Ends the app and its notices";
         let quit = action(Act::Quit, "Quit", sub, icons.get_close());
         all.push(quit.under("Do").also("exit end stop"));

@@ -8,6 +8,7 @@ mod figures;
 mod input;
 mod job;
 mod jobs;
+mod keys;
 mod link;
 mod log;
 mod machine;
@@ -90,6 +91,7 @@ pub(crate) struct State {
     config: problem::ProblemState,
     palette: palette::PaletteState,
     input: input::InputState,
+    keys: keys::KeysState,
     models: Models,
 }
 
@@ -215,6 +217,7 @@ impl App {
                 config: problem::ProblemState::default(),
                 palette: palette::PaletteState::default(),
                 input: input::InputState::default(),
+                keys: keys::KeysState::default(),
                 models: Models::default(),
             }),
             toast_timer: Timer::default(),
@@ -239,6 +242,7 @@ impl App {
         app.wire_figures(window);
         app.wire_settings(window);
         app.wire_palette(window);
+        app.wire_keys(window);
         app.refresh_reduced_motion();
         app.refresh();
         app

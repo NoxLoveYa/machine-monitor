@@ -6,6 +6,7 @@ mod figures;
 mod icons;
 mod job;
 mod jobs;
+mod keys;
 mod link;
 mod menus;
 mod now;

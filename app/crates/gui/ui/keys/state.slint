@@ -1,0 +1,21 @@
+// The single keys and the list of all keys. Rust: `src/app/keys.rs`.
+
+export struct KeyLine {
+    // The heading above it, or nothing.
+    group: string,
+    // Any of them does it.
+    keys: [string],
+    text: string,
+    spoken: string,
+}
+
+export global KeysUi {
+    // A character nothing on the screen used, typed without Ctrl, Alt or Win. True: it was a shortcut.
+    callback typed(string, bool) -> bool;
+    // The list.
+    in-out property <bool> open;
+    in property <[KeyLine]> lines;
+    // The single keys are on.
+    in property <bool> single;
+    callback called();
+}

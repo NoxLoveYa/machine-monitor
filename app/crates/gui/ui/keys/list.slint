@@ -1,0 +1,74 @@
+import { Dialog, Label, Tokens, Words } from "@nuk/nuk.slint";
+import { Reading } from "../page.slint";
+import { KeyCap } from "cap.slint";
+import { KeysUi } from "state.slint";
+
+// Every key of the window under each other: what it does, and the keys at the right as in a menu.
+component KeyLines inherits Reading {
+    out property <length> whole: rows.preferred-height;
+
+    name: "Keyboard shortcuts";
+
+    rows := VerticalLayout {
+        x: 0px;
+        // The bar has its own room.
+        width: root.width - (root.bar ? 14px : 0px);
+        alignment: start;
+
+        for line in KeysUi.lines: VerticalLayout {
+            if line.group != "": Label {
+                height: 34px;
+                vertical-alignment: center;
+                text: line.group;
+                font-weight: Tokens.weight-strong;
+            }
+
+            HorizontalLayout {
+                height: 32px;
+                spacing: 6px;
+                accessible-role: list-item;
+                accessible-label: line.spoken;
+
+                Words {
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    text: line.text;
+                    overflow: elide;
+                    accessible-role: none;
+                }
+
+                for key in line.keys: KeyCap {
+                    cross-axis-self-alignment: center;
+                    text: key;
+                }
+            }
+        }
+    }
+}
+
+export component KeysDialog inherits Dialog {
+    open: KeysUi.open;
+    title: "Keyboard shortcuts";
+    text: KeysUi.single ? "" : "Single keys are off in the settings.";
+    main: "Close";
+    cancel: "";
+    accepted => { KeysUi.open = false; }
+    cancelled => { KeysUi.open = false; }
+    // The key that opened it closes it.
+    key(event) => {
+        if (event.text == "?" && KeysUi.single && !event.repeat) {
+            KeysUi.open = false;
+            return accept;
+        }
+        return reject;
+    }
+
+    VerticalLayout {
+        padding-top: 8px;
+
+        KeyLines {
+            // The dialog stays in the window; its other parts take the rest.
+            height: min(self.whole, Tokens.window-height - (KeysUi.single ? 200px : 250px));
+        }
+    }
+}

@@ -40,6 +40,8 @@ pub struct Settings {
     /// `None` until the window was moved or sized.
     pub window: Option<Bounds>,
     pub notices: bool,
+    /// `1`, `/`, `?` and the other keys without Ctrl do something.
+    pub single_keys: bool,
     /// Fields this version does not know; written back as they were.
     #[serde(flatten)]
     pub unknown: serde_json::Map<String, serde_json::Value>,
@@ -54,6 +56,7 @@ impl Default for Settings {
             start_with_windows: false,
             window: None,
             notices: true,
+            single_keys: true,
             unknown: serde_json::Map::new(),
         }
     }

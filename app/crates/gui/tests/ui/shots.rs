@@ -247,6 +247,7 @@ fn palette() {
         ("ct api", "letters"),
         ("zzz", "nothing"),
         ("threads", "long"),
+        ("alerts", "page"),
     ] {
         c.window.global::<PaletteUi<'_>>().set_search("".into());
         press_text(&c, search);
@@ -258,6 +259,25 @@ fn palette() {
     page(&c, "palette-760x520-dark");
     press_text(&c, "cargo test");
     page(&c, "palette-cargo-760x520-dark");
+}
+
+#[test]
+fn keys() {
+    let c = Ctx::with(samples::busy());
+    let kept = Kept::default().given_to(&c);
+    press_text(&c, "?");
+    both(&c, "shortcuts");
+    resize(760, 520);
+    settle();
+    page(&c, "shortcuts-760x520-dark");
+    press(&c, &[Key::Escape]);
+    kept.settings.borrow_mut().single_keys = false;
+    resize(1100, 720);
+    settle();
+    open(&c, Button, "Settings");
+    both(&c, "settings-single-keys-off");
+    open(&c, Button, "See all");
+    both(&c, "shortcuts-single-keys-off");
 }
 
 #[test]

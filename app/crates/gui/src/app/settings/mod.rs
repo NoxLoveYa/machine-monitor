@@ -72,6 +72,9 @@ impl App {
         on!(self, ui, on_notices_toggled, |a, on| {
             a.change(|s| s.notices = on);
         });
+        on!(self, ui, on_single_keys_toggled, |a, on| {
+            a.change(|s| s.single_keys = on);
+        });
         on!(self, ui, on_open_config_folder, |a| a.open_config_folder());
         on!(self, ui, on_open_licences, |a| a.open_licences());
         on!(self, ui, on_trouble_clicked, |a| a.fix_trouble());
@@ -226,6 +229,7 @@ impl App {
         ui.set_theme(theme.unwrap_or(0) as i32);
         ui.set_autostart(settings.start_with_windows);
         ui.set_notices(settings.notices);
+        ui.set_single_keys(settings.single_keys);
         ui.set_config_folder(folder.to_string_lossy().as_ref().into());
         self.refresh_key(&ui, &settings);
     }
