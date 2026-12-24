@@ -65,7 +65,7 @@ fn a_new_key_is_recorded_as_it_is_pressed() {
     );
     assert_eq!(key_note(&c), "", "Shift is no AltGr");
     // What is let go of afterwards is not for the recorder.
-    assert!(!c.app.key_event(letter('K'), false));
+    assert!(!c.app.key_event(letter('K'), false, false));
 }
 
 #[test]
@@ -123,7 +123,7 @@ fn a_key_that_cannot_be_it_says_why_and_the_next_one_can() {
     // Windows keeps the press of a key that another program holds: only its release arrives.
     *kept.taken.borrow_mut() = Some("Ctrl+F9".parse().unwrap());
     hold(&c, &[CTRL]);
-    c.app.key_event(F9, false);
+    c.app.key_event(F9, false, true);
     assert!(
         key_note(&c).starts_with("Ctrl+F9 belongs to another program."),
         "{}",

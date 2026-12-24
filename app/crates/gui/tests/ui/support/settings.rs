@@ -93,7 +93,7 @@ pub fn letter(letter: char) -> u32 {
 /// Holds all of `keys` down.
 pub fn hold(c: &Ctx, keys: &[u32]) {
     for key in keys {
-        assert!(c.app.key_event(*key, true), "only the recorder hears it");
+        assert!(c.app.key_event(*key, true, false), "only the recorder hears it");
     }
     settle();
 }
@@ -101,7 +101,7 @@ pub fn hold(c: &Ctx, keys: &[u32]) {
 /// Lets go of them, the last one first.
 pub fn release(c: &Ctx, keys: &[u32]) {
     for key in keys.iter().rev() {
-        c.app.key_event(*key, false);
+        c.app.key_event(*key, false, false);
     }
     settle();
 }

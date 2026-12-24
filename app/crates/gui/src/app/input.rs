@@ -51,16 +51,16 @@ impl App {
                     return self.is_recording();
                 };
                 let down = event.state == ElementState::Pressed;
-                // A key that is held is one press.
-                (event.repeat && self.is_recording()) || self.key_event(scancode, down)
+                self.key_event(scancode, down, event.repeat)
             }
             _ => false,
         }
     }
 
     /// A key goes down or up; `scancode` is that of Windows, with `0xE0` before the ones of the extended keys. True:
-    /// it was for the recorder.
-    pub fn key_event(&self, scancode: u32, down: bool) -> bool {
+    /// it was for the recorder. `repeat` is the word of winit, which also says it of the release of a key whose press
+    /// never came.
+    pub fn key_event(&self, scancode: u32, down: bool, repeat: bool) -> bool {
         let is_modifier = {
             let held = &mut self.state.borrow_mut().input.held;
             modifier(held, scancode).map(|on| *on = down).is_some()
@@ -68,7 +68,10 @@ impl App {
         if !self.is_recording() {
             return false;
         }
-        self.recorded(scancode, down && !is_modifier);
+        // A key that is held is one press.
+        if !(down && repeat) {
+            self.recorded(scancode, down && !is_modifier);
+        }
         true
     }
 }
