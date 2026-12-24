@@ -4,22 +4,25 @@
 //! `--replay <file.jsonl>` plays a file instead. `--engine <script>` names the engine's script, `--demo` and
 //! `--config <file>` are handed on to it. `--light` starts in the light theme.
 
+mod logger;
+
 use std::{path::PathBuf, process::ExitCode};
 
 use gui::{Launch, source::Engine};
 
 fn main() -> ExitCode {
+    logger::start();
     let launch = match launch(std::env::args().skip(1)) {
         Ok(launch) => launch,
         Err(e) => {
-            eprintln!("{e}");
+            log::error!("{e}");
             return ExitCode::from(2);
         }
     };
     match gui::run(launch) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("{e}");
+            log::error!("{e}");
             ExitCode::FAILURE
         }
     }
