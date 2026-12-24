@@ -111,7 +111,8 @@ export component LogView inherits Rectangle {
     keys := KeyScope {
         y: 52px;
         height: max(0px, parent.height - 52px - 12px);
-        enabled: root.count > 0;
+        // Without lines Tab passes it. It is not off then: it has the focus while a log loads, and Esc must work.
+        focus-on-tab-navigation: root.count > 0;
         accessible-role: AccessibleRole.text;
         accessible-label: LogUi.title + ". " + LogUi.line;
         key-pressed(event) => {
