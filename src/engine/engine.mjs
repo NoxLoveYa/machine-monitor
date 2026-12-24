@@ -4,7 +4,7 @@ import { setSteering } from '../../public/journal-model.js';
 import { normalizeState } from '../../public/model.js';
 import { targetOf } from './alerts.mjs';
 import { describeJob, jobDetail, listedItems } from './jobs.mjs';
-import { alertTone, buildView } from './view.mjs';
+import { alertTone, buildStatus, buildView } from './view.mjs';
 import { tidy } from './words.mjs';
 
 const TICK_MS = 1000; // a view at most this often
@@ -54,13 +54,13 @@ export function createEngine({ writer, source = null, problem = null, book, demo
       ready ||= state.machines.every((m) => m.status !== 'connecting');
       const { alerts, news } = ready ? book.refresh(state, state.generatedAt) : { alerts: [], news: [] };
       sendNotices(news);
-      if (visible) {
-        const view = tidy(buildView(state, state.generatedAt, { history: source.history(), alerts, isRead: book.isRead }));
-        const text = JSON.stringify({ ...view, at: 0 });
-        if (text !== lastView) {
-          lastView = text;
-          writer.send(view);
-        }
+      // hidden: only what the tray shows, so that it stays true
+      const about = { history: visible ? source.history() : undefined, alerts, isRead: book.isRead };
+      const view = tidy(visible ? buildView(state, state.generatedAt, about) : buildStatus(state, state.generatedAt, about));
+      const text = JSON.stringify({ ...view, at: 0 });
+      if (text !== lastView) {
+        lastView = text;
+        writer.send(view);
       }
       sendJob();
       book.flush();
@@ -90,9 +90,9 @@ export function createEngine({ writer, source = null, problem = null, book, demo
       if (typeof on !== 'boolean' || on === visible) return;
       visible = on;
       source?.pace(on ? 1 : HIDDEN_PACE);
-      if (!on) return writer.drop('view');
       lastView = '';
-      if (source) {
+      writer.drop(on ? 'status' : 'view'); // what is queued and unsent is out of date
+      if (on && source) {
         tick();
         every();
       }

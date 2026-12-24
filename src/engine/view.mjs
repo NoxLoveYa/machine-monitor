@@ -132,19 +132,31 @@ function freshFailures(state, now) {
   return rows.length + runFailures(state, now, FAILED_FRESH_SEC).length;
 }
 
+// The part of a view a hidden window still needs for its tray icon: the sentence and the counts.
+export function buildStatus(state, now, { alerts = [], isRead = () => false, list = buildList(state, now) } = {}) {
+  const { running, waiting, lanes } = list.counts;
+  return {
+    type: 'status',
+    at: secs(now),
+    sentence: fleetLede({ running, waiting, lanes }).hi,
+    counts: { running, waiting, failed: freshFailures(state, now), unread: bellOf(alerts, isRead).count },
+  };
+}
+
 // state: normalizeState of the monitor's state. alerts: the open alerts (notify-model.js); isRead(alert).
 export function buildView(state, now, { history = { machines: {} }, alerts = [], isRead = () => false } = {}) {
   const list = buildList(state, now);
   const items = listedItems(state, now, list);
   const jobs = items.map((item) => describeJob(state, item, now));
   const { running, waiting, lanes } = list.counts;
+  const { at, sentence, counts } = buildStatus(state, now, { alerts, isRead, list });
   const lede = fleetLede({ running, waiting, lanes });
   return {
     type: 'view',
-    at: secs(now),
-    sentence: lede.hi,
+    at,
+    sentence,
     notes: lede.lo ? lede.lo.replace(/\.$/, '').split('; ').map((n) => `${cap(n)}.`) : [],
-    counts: { running, waiting, failed: freshFailures(state, now), unread: bellOf(alerts, isRead).count },
+    counts,
     machines: machinesOf(state, now, { history, jobs, lanes }),
     projects: projectsOf(state, now, jobs, items),
     jobs,

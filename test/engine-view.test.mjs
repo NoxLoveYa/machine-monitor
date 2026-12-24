@@ -194,7 +194,7 @@ test('a view is sent again only after a change', () => {
   assert.equal(t.take('view').length, 1);
 });
 
-test('a hidden window polls slower and gets notices but no view; shown again, it gets one at once', () => {
+test('a hidden window polls slower and gets notices and the status but no view; shown again, it gets one at once', () => {
   const world = oneMachine();
   const t = setup(world);
   t.engine.start();
@@ -202,10 +202,14 @@ test('a hidden window polls slower and gets notices but no view; shown again, it
   t.say({ type: 'visible', on: false });
   world.goDown();
   t.engine.tick();
-  assert.deepEqual(t.sent.splice(0).map((m) => m.type), ['notice']);
+  const hidden = t.sent.splice(0);
+  assert.deepEqual(hidden.map((m) => m.type), ['notice', 'status']);
+  assert.deepEqual(Object.keys(hidden[1]), ['type', 'at', 'sentence', 'counts']);
+  t.engine.tick();
+  assert.equal(t.sent.length, 0, 'the status too is sent only after a change');
   t.say({ type: 'visible', on: true });
   assert.equal(t.take('view').length, 1);
-  assert.deepEqual([world.paces, t.dropped], [[4, 1], ['view']]);
+  assert.deepEqual([world.paces, t.dropped], [[4, 1], ['view', 'status']]);
   t.say({ type: 'quit' });
   assert.equal(world.stops(), 1);
 });
