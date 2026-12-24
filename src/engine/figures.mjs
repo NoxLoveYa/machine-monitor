@@ -3,7 +3,7 @@
 // a second line (`note`) and how many jobs it is, to be drawn (`jobs: { planned, other, none }`).
 
 import { coarse, duration } from '../model/format.js';
-import { desktopWaitWords, hasSource, isGroup, isLiveEntry, placementWords, splitStats } from '../model/journal-model.js';
+import { desktopWaitWords, hasSource, isGone, isGroup, isLiveEntry, machineOf, placementWords, splitStats } from '../model/journal-model.js';
 import { jobTitle } from '../model/label.js';
 import { nameOfIn } from '../model/list-model.js';
 import { runsOf } from '../model/model.js';
@@ -39,7 +39,8 @@ function splitFigures(state, nameOf) {
   const outside = w.waiting + w.nowhere.jobs + w.groups;
   if (outside) {
     const gates = w.groups && `${plural(w.groups, 'gate')} that only ${w.groups === 1 ? 'starts' : 'start'} other jobs`;
-    rows.push(jobsRow('No machine', `${outside} more`, [w.waiting && `${w.waiting} waiting`, w.nowhere.jobs && `${w.nowhere.jobs} never ran`, gates], { none: outside }));
+    const left = state.journal.entries.filter((e) => isGone(e) && !isGroup(e) && !machineOf(e)).length; // they wait for nobody any more
+    rows.push(jobsRow('No machine', `${outside} more`, [w.waiting > left && `${w.waiting - left} waiting`, left && `${left} that nobody follows any more`, w.nowhere.jobs && `${w.nowhere.jobs} never ran`, gates], { none: outside }));
   }
   const live = w.live - gone;
   const parts = [w.finished && `the last ${w.finished} finished`, live && `${live} running or waiting`, gone && `${gone} that nobody follows any more`].filter(Boolean);

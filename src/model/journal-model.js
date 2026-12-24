@@ -114,7 +114,7 @@ const bump = (o, k, n = 1) => {
   o[k] = (o[k] || 0) + n;
 };
 // A live entry whose dispatcher process is gone: nothing updates it, so it is neither running nor waiting (the same test as model.js).
-const isGone = (e) => isLiveEntry(e) && (e.dispatcherGone === true || e.ownerAlive === false);
+export const isGone = (e) => isLiveEntry(e) && (e.dispatcherGone === true || e.ownerAlive === false);
 
 // The figures of a window of entries. -> { window: { finished, live, groups, waiting, nowhere: { jobs, infra } }, gone,
 //   machines: { name: { jobs, busyMs, infraMs, fallbacks, owner, failures, infra, byClass: { class: busyMs }, classJobs: { class: n } } },

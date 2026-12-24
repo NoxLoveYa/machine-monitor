@@ -39,6 +39,8 @@ test('no job yet, or none on a machine: the split says so and nothing divides by
   const waiting = figures((entries) => entries.filter((e) => e.state === 'waiting'));
   assert.deepEqual([waiting.split.sentence, waiting.kinds], ['No job has run on a machine yet', undefined]);
   assert.deepEqual(waiting.split.rows.map((r) => r.value), ['No job', 'No job', 'No job', '3 more']);
+  const left = figures((entries) => entries.filter((e) => e.state === 'waiting').map((e, i) => (i ? e : { ...e, ownerAlive: false, dispatcherGone: true })));
+  assert.equal(left.split.rows.at(-1).note, '2 waiting, 1 that nobody follows any more');
 });
 
 test('the sentences of the ends: all here, none here, a kind without a preferred machine', () => {
