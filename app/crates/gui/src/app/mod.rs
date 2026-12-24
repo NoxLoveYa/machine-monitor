@@ -2,6 +2,10 @@
 //! has a file here that writes its global (`refresh_...`) and answers its callbacks. A change of anything ends in
 //! [`App::refresh`], which writes only what is different.
 
+mod alerts;
+mod clock;
+mod figures;
+mod input;
 mod job;
 mod jobs;
 mod link;
@@ -9,7 +13,10 @@ mod log;
 mod machine;
 mod menu;
 mod motion;
+mod mute;
+mod notice;
 mod now;
+mod settings;
 mod shell;
 mod stage;
 mod words;
@@ -27,8 +34,11 @@ use crate::{
     MainWindow, Screen,
     draw::hues::Hues,
     host::Host,
+    prefs::Prefs,
     protocol::{Detail, Job, Machine, Message, Problem, Request, View},
 };
+
+pub use notice::Notices;
 
 /// The way to the engine.
 pub trait Wire {
@@ -70,6 +80,12 @@ pub(crate) struct State {
     machine: machine::MachineState,
     jobs: jobs::JobsState,
     log: log::LogState,
+    alerts: alerts::AlertsState,
+    mute: mute::MuteState,
+    notice: notice::NoticeState,
+    figures: figures::FiguresState,
+    settings: settings::SettingsState,
+    input: input::InputState,
     models: Models,
 }
 
@@ -114,6 +130,10 @@ pub struct App {
     window: slint::Weak<MainWindow>,
     wire: Rc<dyn Wire>,
     host: Rc<dyn Host>,
+    prefs: RefCell<Rc<dyn Prefs>>,
+    notices: RefCell<Option<Rc<dyn Notices>>>,
+    /// Seconds since midnight where the user is.
+    clock: Cell<fn() -> u32>,
     state: RefCell<State>,
     toast_timer: Timer,
     link_timer: Timer,
@@ -160,6 +180,9 @@ impl App {
             window: window.as_weak(),
             wire,
             host,
+            prefs: RefCell::new(Rc::new(settings::InMemory::default())),
+            notices: RefCell::new(None),
+            clock: Cell::new(clock::seconds_today),
             state: RefCell::new(State {
                 view: None,
                 got: Duration::ZERO,
@@ -180,6 +203,12 @@ impl App {
                 machine: machine::MachineState::default(),
                 jobs: jobs::JobsState::default(),
                 log: log::LogState::default(),
+                alerts: alerts::AlertsState::default(),
+                mute: mute::MuteState::default(),
+                notice: notice::NoticeState::default(),
+                figures: figures::FiguresState::default(),
+                settings: settings::SettingsState::default(),
+                input: input::InputState::default(),
                 models: Models::default(),
             }),
             toast_timer: Timer::default(),
@@ -198,6 +227,10 @@ impl App {
         app.wire_jobs(window);
         app.wire_job(window);
         app.wire_log(window);
+        app.wire_alerts(window);
+        app.wire_mute(window);
+        app.wire_figures(window);
+        app.wire_settings(window);
         app.refresh_reduced_motion();
         app.refresh();
         app
@@ -239,14 +272,23 @@ impl App {
                 s.link.works();
                 s.problem = Some(problem);
             }
-            // Part 2 shows them: `src/app/alerts.rs`.
             Message::Notice(notice) => {
-                ::log::debug!("notice: {}", notice.title);
+                self.notice(notice);
                 return;
             }
             Message::Unknown => return,
         }
         self.refresh();
+    }
+
+    /// Another clock on the wall, for tests: seconds since midnight.
+    pub fn set_clock(&self, clock: fn() -> u32) {
+        self.clock.set(clock);
+    }
+
+    /// The time of the engine, for tests.
+    pub fn seconds(&self) -> f64 {
+        self.time()
     }
 
     /// The time of the engine, which can run on another clock: `at` of the last view and what passed since.
@@ -275,6 +317,10 @@ impl App {
                 self.refresh_job();
                 self.refresh_log();
             }
+            Screen::Alerts => self.refresh_alerts(),
+            Screen::Figures => self.refresh_figures(),
+            Screen::Settings => self.refresh_settings(),
+            Screen::Licences => {}
         }
         self.refresh_stage();
         self.refresh_menu();

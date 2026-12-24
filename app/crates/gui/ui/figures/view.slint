@@ -1,0 +1,120 @@
+import { Empty, H3, Head, Icon, Icons, Label, PageScreen, Tokens, Words } from "@nuk/nuk.slint";
+import { Columns, Reading } from "../page.slint";
+import { FigureBlock, FiguresUi } from "state.slint";
+
+component Block inherits VerticalLayout {
+    in property <FigureBlock> figure;
+
+    padding-bottom: 30px;
+
+    Label {
+        text: root.figure.title;
+        font-weight: Tokens.weight-strong;
+    }
+
+    Rectangle { height: 2px; }
+
+    HorizontalLayout {
+        spacing: 8px;
+
+        if root.figure.strong: VerticalLayout {
+            padding-top: 4px;
+            alignment: start;
+
+            Icon {
+                glyph: Icons.alert;
+                tint: Tokens.ink;
+            }
+        }
+
+        H3 {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            text: root.figure.sentence;
+            wrap: word-wrap;
+        }
+    }
+
+    if root.figure.lines.length > 0: Rectangle { height: 8px; }
+
+    for line in root.figure.lines: HorizontalLayout {
+        padding-top: 4px;
+        padding-bottom: 4px;
+        spacing: 16px;
+
+        Words {
+            width: Tokens.narrow ? 220px : 190px;
+            vertical-alignment: top;
+            text: line.label;
+            font-size: Tokens.text-small;
+            font-weight: line.strong ? Tokens.weight-title : Tokens.weight-strong;
+            wrap: word-wrap;
+        }
+
+        Words {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            vertical-alignment: top;
+            text: line.value;
+            color: line.strong ? Tokens.ink : Tokens.soft;
+            font-size: Tokens.text-small;
+            wrap: word-wrap;
+        }
+    }
+}
+
+// What the last hours cost and where. A sentence each, then the lines behind it.
+export component FiguresScreen inherits PageScreen {
+    property <bool> any: FiguresUi.left.length > 0;
+
+    entered => {
+        if (root.any) { reading.take-focus(); }
+    }
+
+    Head {
+        page: true;
+        title: "Figures";
+        sub: root.any ? "How your machines were used, and what waiting and failures cost." : "";
+    }
+
+    reading := Reading {
+        name: "Figures";
+        visible: root.any;
+        content-y <=> FiguresUi.place;
+        content-height: columns.height + 40px;
+
+        columns := Columns {
+            x: Tokens.gutter;
+            y: 4px;
+            width: reading.width - 2 * Tokens.gutter;
+            share: 0.5;
+            between: 0px;
+            left-height: left.preferred-height;
+            right-height: right.preferred-height;
+
+            left := VerticalLayout {
+                x: 0px;
+                y: 0px;
+                width: columns.left-width;
+                height: self.preferred-height;
+
+                for figure in FiguresUi.left: Block { figure: figure; }
+            }
+
+            right := VerticalLayout {
+                x: columns.right-x;
+                y: columns.right-y;
+                width: columns.right-width;
+                height: self.preferred-height;
+
+                for figure in FiguresUi.right: Block { figure: figure; }
+            }
+        }
+    }
+
+    if !root.any: Empty {
+        vertical-stretch: 100;
+        title: "No figures yet";
+        text: "Once jobs have run, this page says how long they waited and what was lost.";
+    }
+}

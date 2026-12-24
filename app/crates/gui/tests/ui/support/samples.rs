@@ -46,6 +46,14 @@ pub fn quiet() -> View {
     view
 }
 
+/// The same without an alert.
+pub fn calm() -> View {
+    let mut view = quiet();
+    view.alerts.clear();
+    view.counts.unread = 0;
+    view
+}
+
 pub fn all_away() -> View {
     let mut view = quiet();
     let words = [

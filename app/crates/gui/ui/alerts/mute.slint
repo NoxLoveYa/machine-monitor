@@ -1,0 +1,50 @@
+import { Dialog, Ground, Segments, Soft, Tokens, Words } from "@nuk/nuk.slint";
+import { MuteUi } from "state.slint";
+
+// Asks what to mute and for how long, from the menu of a job, a machine or an alert.
+export component MuteDialog inherits Dialog {
+    open: MuteUi.open;
+    title: MuteUi.title;
+    text: "It stays in the list of alerts, without notices.";
+    main: "Mute";
+    accepted => { MuteUi.accepted(); }
+    cancelled => { MuteUi.cancelled(); }
+
+    VerticalLayout {
+        padding-top: 18px;
+        spacing: 10px;
+        alignment: start;
+
+        if MuteUi.things.length > 1: HorizontalLayout {
+            alignment: start;
+
+            Segments {
+                name: "What to mute";
+                on: Ground.pop;
+                choices: MuteUi.things;
+                current: MuteUi.thing;
+                picked(i) => { MuteUi.thing-picked(i); }
+            }
+        }
+
+        HorizontalLayout {
+            alignment: start;
+
+            Segments {
+                name: "For how long";
+                on: Ground.pop;
+                choices: [{ text: "1 hour" }, { text: "8 hours" }, { text: "Until tomorrow" }];
+                current: MuteUi.time;
+                picked(i) => { MuteUi.time-picked(i); }
+            }
+        }
+
+        Words {
+            text: MuteUi.line;
+            font-size: Tokens.text-small;
+            font-weight: Tokens.weight-strong;
+            wrap: word-wrap;
+            accessible-live-region: AccessibleLiveness.polite;
+        }
+    }
+}

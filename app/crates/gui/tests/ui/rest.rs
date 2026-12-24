@@ -1,6 +1,6 @@
 //! A window with nothing to tell rests: no timer of the light, no picture drawn again.
 
-use gui::protocol::Request;
+use gui::{Screen, protocol::Request};
 use slint::platform::software_renderer::PremultipliedRgbaColor;
 
 use crate::support::{Ctx, HEIGHT, WIDTH, advance, redraw_into, samples, settle};
@@ -40,6 +40,19 @@ fn the_light_moves_only_while_something_runs_and_somebody_looks() {
     c.host.reduced_motion.set(true);
     c.app.refresh_reduced_motion();
     assert!(!c.app.is_moving(), "no motion is asked for");
+}
+
+#[test]
+fn the_new_pages_rest() {
+    let c = Ctx::with(samples::calm());
+    for screen in [Screen::Alerts, Screen::Figures, Screen::Settings] {
+        c.app.go(screen);
+        settle();
+        assert!(!c.app.is_moving());
+        // The ages are looked at again once in a minute.
+        let count = drawn(60);
+        assert!(count <= 1, "{screen:?}: {count} pictures in a minute");
+    }
 }
 
 #[test]

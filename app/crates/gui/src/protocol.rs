@@ -57,11 +57,14 @@ pub enum Tone {
     Quiet,
 }
 
-lenient! {
-    pub struct Target {
-        pub kind: String,
-        pub id: String,
-    }
+/// What an alert or a mute is about: `job`, `machine`, `project` or `alerts`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Target {
+    #[serde(deserialize_with = "or_default")]
+    pub kind: String,
+    #[serde(deserialize_with = "or_default")]
+    pub id: String,
 }
 
 lenient! {
@@ -220,7 +223,15 @@ lenient! {
         pub title: String,
         pub sentence: String,
         pub facts: Vec<Fact>,
-        pub rows: Vec<serde_json::Value>,
+        pub rows: Vec<FigureRow>,
+    }
+}
+
+lenient! {
+    pub struct FigureRow {
+        pub label: String,
+        pub value: String,
+        pub tone: Tone,
     }
 }
 
@@ -311,6 +322,11 @@ pub enum Request {
     Read {
         id: String,
     },
+    /// No notice for what `target` covers before `until` (Unix seconds); a past time lifts it.
+    Mute {
+        target: Target,
+        until: u64,
+    },
     Quit,
 }
 
@@ -368,5 +384,16 @@ mod tests {
         assert_eq!(Request::Close.line(), "{\"type\":\"close\"}\n");
         let hidden = Request::Visible { on: false };
         assert_eq!(hidden.line(), "{\"type\":\"visible\",\"on\":false}\n");
+        let mute = Request::Mute {
+            target: Target {
+                kind: "machine".into(),
+                id: "build-box".into(),
+            },
+            until: 1_798_078_675,
+        };
+        assert_eq!(
+            mute.line(),
+            "{\"type\":\"mute\",\"target\":{\"kind\":\"machine\",\"id\":\"build-box\"},\"until\":1798078675}\n"
+        );
     }
 }

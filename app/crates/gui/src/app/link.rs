@@ -94,13 +94,9 @@ impl App {
         self.refresh_open();
     }
 
-    fn open_config_folder(&self) {
-        let path = {
-            let s = self.state.borrow();
-            s.problem.as_ref().map(|p| p.path.clone())
-        };
-        if let Some(folder) = path.as_deref().and_then(|p| Path::new(p).parent()) {
-            self.open_folder(folder);
+    pub(super) fn open_config_folder(&self) {
+        if let Some(folder) = self.config_folder() {
+            self.open_folder(&folder);
         }
     }
 

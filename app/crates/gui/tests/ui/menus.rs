@@ -34,6 +34,7 @@ fn a_card_does_everything_its_job_can() {
         "Copy log path",
         "Open the log's folder",
         "Copy what failed",
+        "Mute notices",
     ];
     assert_eq!(texts(&rows), all);
     assert!(

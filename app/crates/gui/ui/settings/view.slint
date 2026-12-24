@@ -1,0 +1,290 @@
+import { AboutSlint, Palette } from "std-widgets.slint";
+import {
+    Button, ButtonKind, Head, Icon, Icons, Label, PageBody, PageScreen, Segments, Soft, Switch, Tokens, Words,
+} from "@nuk/nuk.slint";
+import { Columns, Group, Reading, Setting } from "../page.slint";
+import { LicenceLine, SettingsUi } from "state.slint";
+
+// The key of the window: a button that shows it and records another one, and a line about it that may need more room
+// than the help of other settings.
+component KeySetting inherits VerticalLayout {
+    public function take-focus() { key.focus(); }
+
+    HorizontalLayout {
+        height: 60px;
+        spacing: 24px;
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 1px;
+
+            Words {
+                min-width: 0px;
+                text: "Key for this window";
+                font-weight: Tokens.weight-strong;
+                overflow: elide;
+            }
+
+            Label {
+                min-width: 0px;
+                text: SettingsUi.recording ? "Esc keeps the key you have." : "Shows it from anywhere, and puts it away again.";
+                overflow: elide;
+            }
+        }
+
+        HorizontalLayout {
+            horizontal-stretch: 0;
+            spacing: 4px;
+
+            if SettingsUi.has-key && !SettingsUi.recording: Button {
+                cross-axis-self-alignment: center;
+                icon: Icons.close;
+                tip: "Use no key";
+                kind: ButtonKind.quiet;
+                small: true;
+                clicked => {
+                    key.focus();
+                    SettingsUi.clear-key();
+                }
+            }
+
+            key := Button {
+                cross-axis-self-alignment: center;
+                min-width: 132px;
+                small: true;
+                open: SettingsUi.recording;
+                text: SettingsUi.key;
+                name: SettingsUi.recording ? "Press the keys. " + SettingsUi.key : "Key for this window: " + SettingsUi.key;
+                accessible-live-region: AccessibleLiveness.polite;
+                clicked => {
+                    if (SettingsUi.recording) { SettingsUi.cancel-record(); } else { SettingsUi.record(); }
+                }
+                changed has-focus => {
+                    if (!self.has-focus && SettingsUi.recording) { SettingsUi.cancel-record(); }
+                }
+            }
+        }
+    }
+
+    if SettingsUi.key-note != "": HorizontalLayout {
+        padding-bottom: 8px;
+        spacing: 8px;
+
+        Icon {
+            cross-axis-self-alignment: start;
+            size: 16px;
+            glyph: SettingsUi.key-refused ? Icons.alert : Icons.info;
+            tint: SettingsUi.key-refused ? Tokens.ink : Tokens.soft;
+        }
+
+        Words {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            vertical-alignment: top;
+            text: SettingsUi.key-note;
+            color: SettingsUi.key-refused ? Tokens.ink : Tokens.soft;
+            font-size: Tokens.text-label;
+            wrap: word-wrap;
+            accessible-live-region: SettingsUi.key-refused ? AccessibleLiveness.assertive : AccessibleLiveness.polite;
+        }
+    }
+}
+
+// Settings. Every change applies at once.
+export component SettingsScreen inherits PageScreen {
+    property <bool> dark: Tokens.dark;
+
+    // The mark of Slint follows the style's own palette.
+    changed dark => { Palette.color-scheme = root.dark ? ColorScheme.dark : ColorScheme.light; }
+    init => { Palette.color-scheme = root.dark ? ColorScheme.dark : ColorScheme.light; }
+    entered => {
+        if (SettingsUi.to-key) {
+            SettingsUi.to-key = false;
+            key.take-focus();
+        } else if (SettingsUi.to-licences) {
+            SettingsUi.to-licences = false;
+            licences.focus();
+        } else {
+            theme.focus-chosen();
+        }
+    }
+
+    Head {
+        page: true;
+        title: "Settings";
+        sub: "Every change applies at once.";
+    }
+
+    PageBody {
+        content-y <=> SettingsUi.place;
+        // The title of a group stays in view.
+        above: 40px;
+
+        columns := Columns {
+            left-height: of-app.preferred-height;
+            right-height: of-rest.preferred-height;
+
+            of-app := VerticalLayout {
+                x: 0px;
+                y: 0px;
+                width: columns.left-width;
+                height: self.preferred-height;
+
+                Group {
+                    title: "Window";
+                    first: true;
+
+                    Setting {
+                        title: "Theme";
+                        help: "System follows Windows.";
+
+                        theme := Segments {
+                            cross-axis-self-alignment: center;
+                            name: "Theme";
+                            choices: [{ text: "System" }, { text: "Dark" }, { text: "Light" }];
+                            current: SettingsUi.theme;
+                            picked(i) => { SettingsUi.theme-picked(i); }
+                        }
+                    }
+
+                    key := KeySetting { }
+
+                    Setting {
+                        title: "Start with Windows";
+                        help: "Sits in the tray and keeps an eye on your machines.";
+
+                        Switch {
+                            cross-axis-self-alignment: center;
+                            name: "Start with Windows";
+                            checked: SettingsUi.autostart;
+                            toggled(on) => { SettingsUi.autostart-toggled(on); }
+                        }
+                    }
+                }
+
+                Group {
+                    title: "Notices";
+
+                    Setting {
+                        title: "Tell me when something needs a look";
+                        help: "As a notice of Windows, while this window is not in front.";
+
+                        Switch {
+                            cross-axis-self-alignment: center;
+                            name: "Tell me when something needs a look";
+                            checked: SettingsUi.notices;
+                            toggled(on) => { SettingsUi.notices-toggled(on); }
+                        }
+                    }
+                }
+            }
+
+            of-rest := VerticalLayout {
+                x: columns.right-x;
+                y: columns.right-y;
+                width: columns.right-width;
+                height: self.preferred-height;
+
+                Group {
+                    title: "Machines";
+                    first: true;
+
+                    Setting {
+                        title: "Config folder";
+                        help: "Which machines are watched, and how.";
+
+                        Button {
+                            cross-axis-self-alignment: center;
+                            text: "Open folder";
+                            small: true;
+                            tip: SettingsUi.config-folder;
+                            enabled: SettingsUi.config-folder != "";
+                            clicked => { SettingsUi.open-config-folder(); }
+                        }
+                    }
+                }
+
+                Group {
+                    title: "About";
+
+                    Setting {
+                        title: "Version";
+                        help: "Made with Rust and Slint.";
+
+                        Soft {
+                            cross-axis-self-alignment: center;
+                            text: SettingsUi.version;
+                        }
+                    }
+
+                    Setting {
+                        title: "Licences";
+                        help: "The work of others in machine-monitor.";
+
+                        licences := Button {
+                            cross-axis-self-alignment: center;
+                            text: "Read them";
+                            small: true;
+                            clicked => {
+                                SettingsUi.to-licences = true;
+                                SettingsUi.open-licences();
+                            }
+                        }
+                    }
+
+                    // Slint's licence asks for this mark on the page.
+                    HorizontalLayout {
+                        padding-top: 16px;
+                        alignment: start;
+
+                        Rectangle {
+                            width: 106px;
+                            height: 104px;
+
+                            // The mark has a margin of its own.
+                            AboutSlint { x: -12px; }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// The licences of everything in the app: a text to read.
+export component LicencesScreen inherits PageScreen {
+    // Only the lines in view exist, because the licences of all libraries have thousands.
+    property <int> first: max(0, floor(-text.content-y / text.line) - 1);
+    property <int> count: min(SettingsUi.licence-lines.length - root.first, ceil(text.visible-height / text.line) + 2);
+
+    entered => { text.take-focus(); }
+
+    Head {
+        page: true;
+        back: true;
+        back-tip: "Back to Settings";
+        title: "Licences";
+        sub: "machine-monitor is built on the work of others.";
+    }
+
+    text := Reading {
+        name: "Licences";
+        content-height: (SettingsUi.licence-lines.length + 2) * self.line;
+
+        for i in root.count: Words {
+            property <LicenceLine> entry: SettingsUi.licence-lines[root.first + i];
+
+            x: Tokens.gutter;
+            y: (root.first + i) * text.line;
+            width: root.width - 2 * Tokens.gutter;
+            height: text.line;
+            text: self.entry.text;
+            color: self.entry.heading ? Tokens.ink : Tokens.soft;
+            font-size: self.entry.heading ? Tokens.text-h3 : Tokens.text-small;
+            font-weight: self.entry.heading ? Tokens.weight-title : Tokens.weight-text;
+            letter-spacing: self.entry.heading ? Tokens.track-h3 : 0px;
+            overflow: elide;
+        }
+    }
+}

@@ -3,6 +3,7 @@
 //! own and so has its own platform.
 
 pub mod samples;
+pub mod settings;
 pub mod spoken;
 
 use std::{

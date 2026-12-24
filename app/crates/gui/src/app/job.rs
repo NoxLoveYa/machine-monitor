@@ -118,6 +118,7 @@ impl App {
         ui.set_back_tip(
             match from {
                 Some(Screen::Jobs) => "Jobs",
+                Some(Screen::Alerts) => "Alerts",
                 _ => "Now",
             }
             .into(),

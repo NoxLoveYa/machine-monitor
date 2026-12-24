@@ -1,0 +1,159 @@
+import {
+    Band, Button, Curve, Empty, GroupCard, Head, Icon, Icons, Label, PageScreen, ScrollArea, Tokens, Words,
+} from "@nuk/nuk.slint";
+import { Glyphs } from "../state.slint";
+import { AlertRow, AlertsUi } from "state.slint";
+
+component AlertLine inherits GroupCard {
+    in property <AlertRow> alert;
+
+    accessible-role: list-item;
+    name: root.alert.spoken;
+    group: "alerts";
+    columns: 1;
+    ring-offset: -2px;
+    border-radius: Tokens.radius-card;
+    background: root.hover ? Tokens.tone : transparent;
+    animate background { duration: Tokens.dur-fast; easing: Curve.ease-out; }
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 14px;
+        spacing: 16px;
+
+        // On the gutter, as the keys of a job are on theirs.
+        Rectangle {
+            cross-axis-self-alignment: center;
+            width: 34px;
+            height: 34px;
+            border-radius: Tokens.radius-control;
+            background: root.alert.unread ? Tokens.ink : root.hover ? Tokens.tone-2 : Tokens.tone;
+            animate background { duration: Tokens.dur-fast; easing: Curve.ease-out; }
+
+            Icon {
+                size: 17px;
+                glyph: root.alert.icon;
+                tint: root.alert.unread ? Tokens.on-ink : Tokens.soft;
+            }
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 1px;
+
+            Words {
+                min-width: 0px;
+                preferred-width: 0px;
+                text: root.alert.title;
+                font-weight: root.alert.unread ? Tokens.weight-title : Tokens.weight-strong;
+                overflow: elide;
+                accessible-role: none;
+            }
+
+            if root.alert.sub != "": Label {
+                min-width: 0px;
+                preferred-width: 0px;
+                text: root.alert.sub;
+                overflow: elide;
+                accessible-role: none;
+            }
+        }
+
+        Label {
+            width: 92px;
+            horizontal-alignment: right;
+            text: root.alert.time;
+            accessible-role: none;
+        }
+    }
+}
+
+// Everything that needed a look. A row opens what it is about; its menu marks it as read and mutes it.
+export component AlertsScreen inherits PageScreen {
+    property <length> line: 58px;
+
+    pure function shows(i: int) -> bool {
+        ((i + 2) * root.line > -list.content-y && (i - 1) * root.line < list.visible-height - list.content-y) || i == AlertsUi.stop
+    }
+
+    entered => {
+        head.back-focused = AlertsUi.rows.length == 0;
+        AlertsUi.entered();
+    }
+
+    head := Head {
+        page: true;
+        back: true;
+        back-tip: "Now";
+        title: "Alerts";
+        sub: AlertsUi.sub;
+
+        if AlertsUi.any-unread: Button {
+            text: "Mark all read";
+            icon: Icons.check;
+            clicked => { AlertsUi.read-all(); }
+        }
+    }
+
+    if AlertsUi.mutes != "": VerticalLayout {
+        padding-left: Tokens.gutter;
+        padding-right: Tokens.gutter;
+        padding-bottom: 12px;
+
+        Band {
+            icon: Glyphs.bell-off;
+            text: AlertsUi.mutes;
+            action: AlertsUi.mutes-action;
+            clicked => { AlertsUi.lift(); }
+        }
+    }
+
+    list := ScrollArea {
+        property <int> called: AlertsUi.called;
+        // The called line is made by the scroll when it is not there yet, and then takes the focus.
+        changed called => {
+            if (self.called >= 0) { self.reveal(self.called * root.line, root.line + 12px); }
+        }
+        vertical-stretch: 1;
+        visible: AlertsUi.rows.length > 0;
+        content-y <=> AlertsUi.place;
+        content-height: AlertsUi.rows.length * root.line + 28px;
+
+        Rectangle {
+            // The icon, not the tone under the pointer, stands on the gutter.
+            x: Tokens.gutter - 12px;
+            y: 0px;
+            width: root.width - 2 * self.x;
+            height: AlertsUi.rows.length * root.line;
+            accessible-role: AccessibleRole.list;
+            accessible-label: "Alerts";
+            accessible-item-count: AlertsUi.rows.length;
+
+            for row[i] in AlertsUi.rows: Rectangle {
+                y: i * root.line;
+                height: root.line;
+
+                if root.shows(i): AlertLine {
+                    y: 1px;
+                    height: root.line - 2px;
+                    alert: row;
+                    index: i;
+                    count: AlertsUi.rows.length;
+                    tab-stop: i == AlertsUi.stop;
+                    called <=> AlertsUi.called;
+                    clicked => { AlertsUi.row-clicked(i); }
+                    focus-moved(on) => {
+                        if (on) { AlertsUi.stop = i; }
+                    }
+                }
+            }
+        }
+    }
+
+    if AlertsUi.rows.length == 0: Empty {
+        vertical-stretch: 100;
+        title: "Nothing needs a look";
+        text: "A failed job, a machine that stops answering: it shows up here, and stays until it is old.";
+    }
+}

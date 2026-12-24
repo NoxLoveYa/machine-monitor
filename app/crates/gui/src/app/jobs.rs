@@ -154,6 +154,19 @@ impl App {
         });
     }
 
+    /// Every job of a project.
+    pub(super) fn show_project(&self, id: &str) {
+        if let Some(window) = self.window.upgrade() {
+            window.global::<JobsUi<'_>>().set_search("".into());
+        }
+        self.filter(|jobs| {
+            jobs.filter = Filter::All;
+            jobs.project = Some(id.to_owned());
+            jobs.search.clear();
+        });
+        self.go(Screen::Jobs);
+    }
+
     /// Another filter starts at the top.
     fn filter(&self, change: impl FnOnce(&mut super::jobs::JobsState)) {
         change(&mut self.state.borrow_mut().jobs);

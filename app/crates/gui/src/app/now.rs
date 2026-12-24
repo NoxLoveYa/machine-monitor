@@ -46,7 +46,9 @@ impl State {
     }
 
     pub(super) fn is_fresh_failure(&self, job: &Job) -> bool {
-        job.is_broken() && job.ended.is_none_or(|at| self.view_time() - at < FRESH)
+        // The engine counts them, by the same rule: with none there is nothing to look at.
+        let any = self.view.as_ref().is_some_and(|v| v.counts.failed > 0);
+        any && job.is_broken() && job.ended.is_none_or(|at| self.view_time() - at < FRESH)
     }
 
     /// The projects with their jobs, in the engine's order; jobs of no project come last.
@@ -80,7 +82,7 @@ impl State {
     }
 
     /// "npm test failed on Studio Mac 6m ago, and 2 more", with the newest first.
-    fn trouble(&self, now: f64) -> Option<(String, String)> {
+    fn trouble(&self, now: f64) -> Option<String> {
         let jobs = self.view.iter().flat_map(|v| &v.jobs);
         let mut broken: Vec<&Job> = jobs.filter(|j| self.is_fresh_failure(j)).collect();
         broken.sort_by(|a, b| b.ended.unwrap_or(0.0).total_cmp(&a.ended.unwrap_or(0.0)));
@@ -95,7 +97,7 @@ impl State {
             n => format!(", and {n} more"),
         };
         let text = format!("{} failed{on}{}{more}", job.title, ago.unwrap_or_default());
-        Some((text, job.id.clone()))
+        Some(text)
     }
 }
 
@@ -112,12 +114,8 @@ impl App {
         }
         on!(self, ui, on_title_picked, |a, i| a.pick_machine(i));
         on!(self, ui, on_sub_clicked, |a| {
-            let s = a.state.borrow();
-            let trouble = s.trouble(s.view_time());
-            drop(s);
-            if let Some((_, id)) = trouble {
-                a.look_at(Focus::Job(id));
-            }
+            // It names the newest one only: all of them are there.
+            a.go(Screen::Alerts);
         });
         on!(self, ui, on_details, |a| {
             let focus = a.state.borrow().focus.clone();
@@ -234,8 +232,8 @@ impl App {
                 strong = trouble.is_some() || !view.notes.is_empty();
                 leads = trouble.is_some();
                 let sub = match trouble {
-                    Some((text, _)) if notes.is_empty() => text,
-                    Some((text, _)) => format!("{notes} {text}"),
+                    Some(text) if notes.is_empty() => text,
+                    Some(text) => format!("{notes} {text}"),
                     None if notes.is_empty() => overview(&s),
                     None => notes,
                 };

@@ -2,11 +2,16 @@
 
 use gui::{
     NowUi, Screen,
-    protocol::{Message, Problem},
+    protocol::{Message, Notice, Problem, Tone},
 };
-use slint::ComponentHandle;
+use slint::{ComponentHandle, platform::Key};
 
-use crate::support::{Ctx, resize, samples, settle, shot};
+use crate::support::{
+    Ctx, choose, press, resize, right_click, samples,
+    settings::{ALT, CTRL, Kept, hold, letter, release},
+    settle, shot,
+    spoken::AccessibleRole::{Button, ListItem},
+};
 
 /// Leaves the keyboard ring out: a window that is used with the mouse.
 fn both(c: &Ctx, name: &str) {
@@ -65,6 +70,63 @@ fn job() {
         c.answer();
         both(&c, name);
     }
+}
+
+#[test]
+fn alerts_and_figures() {
+    let c = Ctx::with(samples::busy());
+    c.app.go(Screen::Alerts);
+    settle();
+    both(&c, "alerts");
+    c.show(samples::calm());
+    shot("alerts-empty-dark");
+    c.show(samples::busy());
+    right_click(&c, c.named(ListItem, "Not read. npm test").middle());
+    choose(&c, "Mute notices");
+    both(&c, "mute");
+    press(&c, &[Key::Escape]);
+    c.app.set_in_front(true);
+    c.app.message(Message::Notice(Notice {
+        id: "n".into(),
+        title: "cargo test api-server failed on Build Box".into(),
+        tone: Tone::Failed,
+        target: samples::busy().alerts[0].target.clone(),
+        ..Notice::default()
+    }));
+    shot("notice-dark");
+    c.app.go(Screen::Figures);
+    settle();
+    both(&c, "figures");
+}
+
+#[test]
+fn settings() {
+    let c = Ctx::with(samples::busy());
+    let kept = Kept::default().given_to(&c);
+    c.app.go(Screen::Settings);
+    settle();
+    both(&c, "settings");
+    c.click_on(Button, "Key for this window");
+    shot("settings-recording-empty-dark");
+    hold(&c, &[CTRL, ALT]);
+    shot("settings-recording-dark");
+    *kept.taken.borrow_mut() = Some("Ctrl+Alt+M".parse().unwrap());
+    hold(&c, &[letter('M')]);
+    release(&c, &[CTRL, ALT, letter('M')]);
+    both(&c, "settings-key-taken");
+    c.app.back();
+    resize(760, 520);
+    shot("small-settings-760x520-dark");
+    c.app.go(Screen::Alerts);
+    shot("small-alerts-dark");
+    c.app.go(Screen::Figures);
+    shot("small-figures-dark");
+    c.app.go(Screen::Licences);
+    resize(1100, 720);
+    c.app.go(Screen::Settings);
+    settle();
+    c.click_on(Button, "Read them");
+    both(&c, "licences");
 }
 
 #[test]

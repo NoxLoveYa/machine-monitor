@@ -1,0 +1,22 @@
+// How the machines were used. Rust: `src/app/figures.rs`.
+
+export struct FigureLine {
+    label: string,
+    value: string,
+    // It needs a look: in `ink`, with the sign.
+    strong: bool,
+}
+
+export struct FigureBlock {
+    title: string,
+    // The answer; the lines under it say where it comes from.
+    sentence: string,
+    strong: bool,
+    lines: [FigureLine],
+}
+
+export global FiguresUi {
+    in property <[FigureBlock]> left;
+    in property <[FigureBlock]> right;
+    in-out property <length> place;
+}

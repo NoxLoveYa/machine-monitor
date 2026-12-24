@@ -10,7 +10,7 @@ use crate::{
     AppUi, FocusMode, Glyphs, MainWindow, MenuRow, Screen, Shell, Tokens, protocol::Request,
 };
 
-/// How long a message stays; an error longer, so there is time to read it.
+/// How long a message stays; an error and one with a button longer, so there is time for it.
 const TOAST_TIME: Duration = Duration::from_secs(5);
 const TOAST_LONG: Duration = Duration::from_secs(8);
 
@@ -32,13 +32,22 @@ impl App {
             a.update_motion();
         });
         on!(self, shell, on_theme_changed, |a| a.theme_changed());
-        on!(self, shell, on_toast_clicked, |a| a.end_toast());
+        on!(self, shell, on_toast_clicked, |a| {
+            a.end_toast();
+            a.open_noticed();
+        });
 
         let ui = window.global::<AppUi<'_>>();
         ui.set_machines(ModelRc::from(self.state.borrow().shell.machines.clone()));
         on!(self, ui, on_go, |a, i| {
-            a.go(if i == 0 { Screen::Now } else { Screen::Jobs });
+            a.go(match i {
+                0 => Screen::Now,
+                1 => Screen::Jobs,
+                _ => Screen::Figures,
+            });
         });
+        on!(self, ui, on_open_alerts, |a| a.go(Screen::Alerts));
+        on!(self, ui, on_open_settings, |a| a.go(Screen::Settings));
         on!(self, ui, on_machine_picked, |a, i| a.pick_machine(i));
     }
 
@@ -55,6 +64,7 @@ impl App {
         };
         if from != screen {
             self.close_card_menu();
+            self.cancel_record();
         }
         // First what it shows, then the screen itself: it opens with its content.
         self.refresh();
@@ -86,7 +96,12 @@ impl App {
         };
         match (screen, focus) {
             (Screen::Job, _) => self.go(page.map_or(Screen::Now, |(_, from)| from)),
-            (Screen::Jobs, _) => self.go(Screen::Now),
+            (Screen::Licences, _) => self.go(Screen::Settings),
+            // A key that is recorded ends first.
+            (Screen::Settings, _) if self.is_recording() => self.cancel_record(),
+            (Screen::Jobs | Screen::Alerts | Screen::Figures | Screen::Settings, _) => {
+                self.go(Screen::Now);
+            }
             (Screen::Now, Focus::All) => {
                 self.close_card_menu();
                 self.host.put_away();
@@ -146,10 +161,17 @@ impl App {
         let ui = window.global::<AppUi<'_>>();
         let s = self.state.borrow();
         let chosen = rows.iter().find(|r| r.checked).cloned().unwrap_or_default();
-        let place = match (s.screen, &s.page) {
-            (Screen::Now, _) | (Screen::Job, Some((_, Screen::Now))) => 0,
-            _ => 1,
+        let shown = match (s.screen, &s.page) {
+            (Screen::Job, Some((_, from))) => *from,
+            (screen, _) => screen,
         };
+        let place = match shown {
+            Screen::Now => 0,
+            Screen::Jobs | Screen::Job => 1,
+            Screen::Figures => 2,
+            Screen::Alerts | Screen::Settings | Screen::Licences => -1,
+        };
+        ui.set_unread(s.view.as_ref().map_or(0, |v| v.counts.unread as i32));
         ui.set_place(place);
         ui.set_machine(chosen.text);
         ui.set_machine_icon(chosen.icon);
@@ -157,6 +179,7 @@ impl App {
         sync_model(&s.shell.machines, rows);
         drop(s);
         self.refresh_link(&window);
+        self.refresh_trouble();
     }
 
     // ---- Who looks ----
@@ -205,24 +228,33 @@ impl App {
 
     /// Says that something is done.
     pub(crate) fn toast(&self, text: &str) {
-        self.show_toast(text, false);
+        self.show_toast(text, "", false);
     }
 
     /// Says calmly what went wrong.
     pub(crate) fn show_error(&self, text: &str) {
-        self.show_toast(text, true);
+        self.show_toast(text, "", true);
     }
 
-    fn show_toast(&self, text: &str, error: bool) {
+    /// `action` is the text of its button; without one it has none.
+    pub(super) fn show_toast(&self, text: &str, action: &str, error: bool) {
         let Some(window) = self.window.upgrade() else {
             return;
         };
         let shell = window.global::<Shell<'_>>();
         shell.set_toast_text(text.into());
+        shell.set_toast_action(action.into());
         shell.set_toast_error(error);
         shell.set_toast_open(true);
+        if action.is_empty() {
+            self.state.borrow_mut().notice.shown = None;
+        }
         let weak = self.me.clone();
-        let time = if error { TOAST_LONG } else { TOAST_TIME };
+        let time = if error || !action.is_empty() {
+            TOAST_LONG
+        } else {
+            TOAST_TIME
+        };
         self.toast_timer
             .start(TimerMode::SingleShot, time, move || {
                 if let Some(app) = weak.upgrade() {

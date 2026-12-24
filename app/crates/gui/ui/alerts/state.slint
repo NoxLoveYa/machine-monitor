@@ -1,0 +1,49 @@
+import { Choice } from "@nuk/nuk.slint";
+
+// What needed a look, newest first. Rust: `src/app/alerts.rs`, the dialog `src/app/mute.rs`.
+
+export struct AlertRow {
+    title: string,
+    // What it belongs to, and what the engine adds.
+    sub: string,
+    time: string,
+    icon: string,
+    unread: bool,
+    // The whole of it for assistive technology.
+    spoken: string,
+}
+
+export global AlertsUi {
+    in property <string> sub;
+    in property <[AlertRow]> rows;
+    in property <bool> any-unread;
+    callback read-all();
+
+    in-out property <length> place;
+    // The row to give the focus, or -1; the one Tab goes to.
+    in-out property <int> called: -1;
+    in-out property <int> stop;
+    callback row-clicked(int);
+    callback entered();
+
+    // The mutes in force, as one sentence, or nothing.
+    in property <string> mutes;
+    in property <string> mutes-action;
+    callback lift();
+}
+
+// The question what to mute, and for how long.
+export global MuteUi {
+    in property <bool> open;
+    in property <string> title;
+    // What it can be about; one alone is in the title.
+    in property <[Choice]> things;
+    in property <int> thing;
+    callback thing-picked(int);
+    in property <int> time;
+    callback time-picked(int);
+    // What the choice means: "No notice about Build Box until 14:20."
+    in property <string> line;
+    callback accepted();
+    callback cancelled();
+}

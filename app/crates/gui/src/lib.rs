@@ -133,6 +133,9 @@ fn hook_window(window: &MainWindow, app: &Rc<App>) {
         let Some(app) = weak.upgrade() else {
             return EventResult::Propagate;
         };
+        if app.window_event(event) {
+            return EventResult::PreventDefault;
+        }
         match event {
             // An open menu takes the wheel from the page: the page scrolls, and the menu does not stay behind.
             WindowEvent::MouseWheel { .. } => app.close_card_menu(),

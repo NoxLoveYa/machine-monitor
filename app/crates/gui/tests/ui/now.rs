@@ -1,6 +1,9 @@
 //! The first screen: choosing a machine or a job, and the way back.
 
-use gui::{AppUi, NowUi, Screen, protocol::Request};
+use gui::{
+    AppUi, NowUi, Screen,
+    protocol::{JobState, Request},
+};
 use slint::{ComponentHandle, Model, platform::Key};
 
 use crate::support::{
@@ -105,6 +108,32 @@ fn every_project_has_its_group_known_or_not() {
 }
 
 #[test]
+fn failures_of_hours_ago_leave_the_screens_dark() {
+    let mut view = samples::busy();
+    let c = Ctx::with(view.clone());
+    assert!(c.named(Button, "Studio Mac. ").name.contains(", Failed"));
+    for job in &mut view.jobs {
+        if job.state == JobState::Failed {
+            job.ended = job.ended.map(|at| at - 2.0 * 3600.0);
+        }
+    }
+    c.show(view.clone());
+    let quiet = |c: &Ctx| {
+        ["Workstation. ", "Build Box. ", "Studio Mac. "]
+            .iter()
+            .all(|m| !c.named(Button, m).name.contains(", Failed"))
+    };
+    assert!(quiet(&c));
+    assert!(!c.window.global::<NowUi<'_>>().get_sub_leads());
+
+    // The engine has the last word: it counts none, whatever the clock says.
+    view = samples::busy();
+    view.counts.failed = 0;
+    c.show(view);
+    assert!(quiet(&c));
+}
+
+#[test]
 fn a_job_that_is_gone_is_not_chosen_any_more() {
     let c = Ctx::with(samples::busy());
     c.click_on(RadioButton, "cargo build. ");
@@ -112,13 +141,6 @@ fn a_job_that_is_gone_is_not_chosen_any_more() {
     view.jobs.retain(|j| j.title != "cargo build");
     c.show(view);
     assert_eq!(c.title(), "7 running, 3 waiting.");
-}
-
-#[test]
-fn the_newest_failure_is_one_click_away() {
-    let c = Ctx::with(samples::busy());
-    c.click_on(Button, "Ghidra, app-bundle-old failed on Studio Mac");
-    assert_eq!(c.title(), "Ghidra, app-bundle-old");
 }
 
 #[test]

@@ -88,6 +88,7 @@ fn a_machine_is_reached_with_the_keys() {
     w.press(&[Tab], "Further in the strip");
     w.press(&[Tab], "Now");
     w.press(&[Tab], "Jobs");
+    w.press(&[Tab], "Figures");
     w.press(&[Tab], "All machines");
     w.press(&[Enter, Down, Down, Enter], "Build Box");
     assert_eq!(c.title(), "Build Box");
@@ -120,11 +121,15 @@ fn tab_goes_around_every_screen_at_the_smallest_size() {
     let c = Ctx::with(samples::busy());
     resize(760, 520);
     let w = Walk::new(&c);
-    for go in [0, 1, 2, 3] {
+    for go in 0..8 {
         match go {
             0 => {}
             1 => c.app.show_machine("build-box"),
             2 => c.app.go(Screen::Jobs),
+            3 => c.app.go(Screen::Alerts),
+            4 => c.app.go(Screen::Figures),
+            5 => c.app.go(Screen::Settings),
+            6 => c.app.go(Screen::Licences),
             _ => {
                 c.app.open_page(samples::TESTS_FAILED);
                 c.answer();

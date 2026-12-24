@@ -6,7 +6,7 @@ use std::{path::Path, rc::Rc};
 use slint::{ComponentHandle, ModelRc, VecModel};
 
 use super::{App, Focus, on, sync_model};
-use crate::{AppUi, CardMenu, Glyphs, Icons, MainWindow, MenuRow, Screen};
+use crate::{AppUi, CardMenu, Glyphs, Icons, MainWindow, MenuRow, Screen, protocol::Target};
 
 /// What a row does.
 #[derive(Debug, Clone, PartialEq)]
@@ -20,7 +20,19 @@ pub(crate) enum Act {
         said: &'static str,
     },
     Folder(String),
+    /// What an alert is about; it is read then.
+    OpenAlert(String),
+    ReadAlert(String),
+    /// Asks what of these to mute.
+    Mute(Vec<Target>),
     Nothing,
+}
+
+/// What a menu is about.
+#[derive(Debug, Clone, PartialEq)]
+enum About {
+    Card(Focus),
+    Alert(String),
 }
 
 #[derive(Default)]
@@ -36,10 +48,10 @@ pub(crate) struct MenuState {
 struct Open {
     group: String,
     index: i32,
-    target: Focus,
+    target: About,
 }
 
-fn row(text: &str, icon: slint::SharedString) -> MenuRow {
+pub(super) fn row(text: &str, icon: slint::SharedString) -> MenuRow {
     MenuRow {
         text: text.into(),
         icon,
@@ -75,16 +87,20 @@ impl App {
         act.cloned().unwrap_or(Act::Nothing)
     }
 
-    fn target(&self, group: &str, i: i32) -> Option<Focus> {
+    fn target(&self, group: &str, i: i32) -> Option<About> {
         let s = self.state.borrow();
         let id = match group {
-            "machines" => return s.stage.machine(i).cloned().map(Focus::Machine),
+            "machines" => {
+                let id = s.stage.machine(i).cloned()?;
+                return Some(About::Card(Focus::Machine(id)));
+            }
+            "alerts" => return s.alerts.id(i).cloned().map(About::Alert),
             "lanes" => s.stage.job(i),
             "cards" => s.now.job(i),
             "jobs" => s.jobs.job(i),
             _ => None,
         };
-        id.cloned().map(Focus::Job)
+        id.cloned().map(|id| About::Card(Focus::Job(id)))
     }
 
     /// Fills the menu for card `index` of `group`. False: it has none.
@@ -96,7 +112,7 @@ impl App {
             let mut s = self.state.borrow_mut();
             // The engine tells the command and the log of a job only while it is open.
             s.asked = match &target {
-                Focus::Job(id) => Some(id.clone()),
+                About::Card(Focus::Job(id)) => Some(id.clone()),
                 _ => None,
             };
             s.menu.open = Some(Open {
@@ -123,12 +139,16 @@ impl App {
             return;
         };
         let (name, rows) = match &open.target {
-            Focus::All => return,
-            Focus::Machine(id) => {
+            About::Card(Focus::All) => return,
+            About::Alert(id) => {
+                let name = self.state.borrow().alert(id).map(|a| a.title.clone());
+                (name.unwrap_or_default(), self.alert_menu(id))
+            }
+            About::Card(Focus::Machine(id)) => {
                 let name = self.state.borrow().machine_name(Some(id)).to_owned();
                 (name, self.machine_menu(id))
             }
-            Focus::Job(id) => {
+            About::Card(Focus::Job(id)) => {
                 let s = self.state.borrow();
                 let name = s.job(id).map(|j| j.title.clone()).unwrap_or_default();
                 drop(s);
@@ -174,6 +194,9 @@ impl App {
             }
             Act::Copy { text, said } => self.copy(&text, said),
             Act::Folder(path) => self.open_folder(Path::new(&path)),
+            Act::OpenAlert(id) => self.open_alert(&id),
+            Act::ReadAlert(id) => self.read_alert(&id),
+            Act::Mute(targets) => self.ask_mute(targets),
             Act::Nothing => {}
         }
     }
@@ -247,6 +270,9 @@ impl App {
                 row("Copy what failed", icons.get_copy()),
             ));
         }
+        let mut mute = row("Mute notices", glyphs.get_bell_off());
+        mute.gap = true;
+        rows.push((Act::Mute(s.mutes_of_job(id)), mute));
         rows
     }
 
@@ -291,6 +317,13 @@ impl App {
                 (Act::Details(job.id.clone()), row)
             }));
         }
+        let mut mute = row("Mute notices", glyphs.get_bell_off());
+        mute.gap = true;
+        let target = Target {
+            kind: "machine".into(),
+            id: id.to_owned(),
+        };
+        rows.push((Act::Mute(vec![target]), mute));
         rows
     }
 }

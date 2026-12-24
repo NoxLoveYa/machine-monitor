@@ -1,0 +1,47 @@
+// The settings and the licences. Rust: `src/app/settings/`.
+
+export struct LicenceLine {
+    text: string,
+    // The name of a work.
+    heading: bool,
+}
+
+export global SettingsUi {
+    in-out property <length> place;
+
+    // The key that pops the window up. While it is recorded `key` is what is held down so far.
+    in property <string> key;
+    in property <bool> has-key;
+    in property <bool> recording;
+    // What to know about the key, or why the one that was pressed cannot be it.
+    in property <string> key-note;
+    in property <bool> key-refused;
+    callback record();
+    callback cancel-record();
+    callback clear-key();
+    // The page opens at the key: its trouble led here.
+    in-out property <bool> to-key;
+    // Back from the licences, at the button that led there.
+    in-out property <bool> to-licences;
+
+    // 0 follows Windows, 1 is dark, 2 is light.
+    in property <int> theme;
+    callback theme-picked(int);
+    in property <bool> autostart;
+    callback autostart-toggled(bool);
+    in property <bool> notices;
+    callback notices-toggled(bool);
+
+    in property <string> config-folder;
+    callback open-config-folder();
+    in property <string> version;
+
+    // Trouble of the start, one after the other: a sentence, and what can be done about it.
+    in property <string> trouble;
+    in property <string> trouble-action;
+    callback trouble-clicked();
+    callback trouble-closed();
+
+    callback open-licences();
+    in property <[LicenceLine]> licence-lines;
+}
