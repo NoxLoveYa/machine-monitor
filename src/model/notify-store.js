@@ -1,11 +1,6 @@
-// The browser's alert state (docs/ux-redesign/alerts.md, "Where the read state lives"): which alerts were read, the History log and the
-// episodes that are open, in one `localStorage` value. The server stays GET-only. Everything goes through this module (isRead, markRead,
-// markAllRead, history, subscribe), so that a shared store on the server could replace it later without touching the views.
-// Storage that is blocked, full, or holds something that is not ours never throws: the state is then reset or kept in memory only.
-// Several tabs share the value. A write is never a replacement of what another tab wrote: it first takes what the storage holds now
-// (`latest`) and merges its own state into that: the stored episode id and `firstAt` win, the History log is the union by id, a read mark
-// is the union by id (a History record of one id: the later occurrence wins, see `mergeLog`). Both unions give the same text in either argument order (see `mergeRead`, `mergeLog`), or two tabs would write each
-// other's merge back for ever. A tab that commits the same memory twice writes nothing.
+// The alert state: which alerts were read, the History log and the episodes that are open, as one JSON text in the storage
+// the engine gives (engine/alerts.mjs keeps it in a file). It has one writer. Storage that is full, blocked, or holds
+// something that is not ours never throws: the state is then reset or kept in memory only.
 
 import { LAST_SLACK_MS, sevRank } from './notify-model.js';
 
@@ -56,33 +51,13 @@ export function pruneLog(log, now) {
   return [...log].filter((r) => now - r.endedAt <= LOG_MAX_AGE_MS).sort((a, b) => a.endedAt - b.endedAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)).slice(-LOG_MAX);
 }
 
-// A read mark and a History record with their keys in one fixed order, so that equal records have equal text.
-const normRead = (r) => ({ at: r.at, lastAt: r.lastAt, sev: r.sev });
+// A History record with its keys in one fixed order, so that equal records have equal text.
 const normLog = (r) => ({ id: r.id, key: r.key, sev: r.sev, kind: r.kind, title: r.title, firstAt: r.firstAt, lastAt: r.lastAt, endedAt: r.endedAt, end: r.end, ref: r.ref });
 const cmpText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
-// The union of two read maps by id. Where both hold the id the winner does not depend on the argument order (two tabs that merge each
-// other's maps must end with the same text, or each write makes the other tab write again): the later `at`, then the milder `sev` (what
-// `commit` lowers a mark to, keeping its `at`), then the later `lastAt`, then the smaller text. Pure.
-export function mergeRead(a, b) {
-  const out = {};
-  for (const id of [...new Set([...Object.keys(a), ...Object.keys(b)])].sort(cmpText)) {
-    const x = a[id] && normRead(a[id]);
-    const y = b[id] && normRead(b[id]);
-    if (!x || !y) {
-      out[id] = x ?? y;
-      continue;
-    }
-    const d = x.at - y.at || sevRank(x.sev) - sevRank(y.sev) || x.lastAt - y.lastAt || cmpText(JSON.stringify(y), JSON.stringify(x));
-    out[id] = d >= 0 ? x : y;
-  }
-  return out;
-}
-
-// The union of two History logs by id, in log order (oldest first). Where both hold the id the winner does not depend on the argument
-// order: the later `lastAt` (an episode that reopened under its id and ended again is the later occurrence, and a tab that slept still
-// holds the first end), then the earlier `endedAt` (the tab that saw the end first), then the smaller text. Pure.
-export function mergeLog(a, b) {
+// The union of two History logs by id, in log order (oldest first). Where both hold the id, the later `lastAt` wins (an
+// episode that reopened under its id and ended again is the later occurrence), then the earlier `endedAt`.
+function mergeLog(a, b) {
   const byId = new Map();
   for (const r of [...a, ...b].map(normLog)) {
     const had = byId.get(r.id);
@@ -92,36 +67,24 @@ export function mergeLog(a, b) {
   return [...byId.values()].sort((x, y) => x.endedAt - y.endedAt || cmpText(x.id, y.id));
 }
 
-// A cheap signature of a memory: when it is the same as at the last commit (and nobody else wrote), there is nothing to merge or write.
+// A cheap signature of a memory: when it is the same as at the last commit, there is nothing to merge or write.
 const signature = (m) => `${JSON.stringify(m.open)}|${JSON.stringify(m.watch ?? {})}|${m.log.length}|${m.log.at(-1)?.id ?? ''}`;
 
-// storage: a localStorage-like { getItem, setItem } (default: the page's; null: none, the state lives in memory). target: an object with
-// addEventListener, for the `storage` event of another tab. now: () => ms.
-export function createNotifyStore({ storage, target, now = Date.now } = {}) {
-  let store = storage;
-  if (store === undefined) {
-    try {
-      store = typeof localStorage !== 'undefined' ? localStorage : null; // reading the property itself throws where storage is blocked
-    } catch {
-      store = null;
-    }
-  }
-  const listeners = new Set();
+// storage: { getItem, setItem } (null: none, the state lives in memory). now: () => ms.
+export function createNotifyStore({ storage, now = Date.now } = {}) {
   let data = fresh();
   let saved = ''; // the text last written or read: nothing is written when nothing changed
-  let known = ''; // the text the storage held when we last looked (a write that failed does not change it)
   let lastSig = ''; // the signature of the memory committed last
   let bad = false; // the stored text was not ours
 
   function read() {
     let text = null;
     try {
-      text = store ? store.getItem(STORE_KEY) : null;
+      text = storage ? storage.getItem(STORE_KEY) : null;
     } catch {
       text = null;
     }
     bad = false;
-    known = typeof text === 'string' ? text : '';
     if (text === null || text === undefined) return fresh();
     let parsed = null;
     try {
@@ -134,38 +97,7 @@ export function createNotifyStore({ storage, target, now = Date.now } = {}) {
     return parsed ?? fresh(); // not ours: reset (the next write replaces it)
   }
 
-  // What another tab wrote since we looked: merged into ours. The open episodes and the watch list are adopted as they are (the
-  // writer of them is `commit`, which always starts from a fresh `memory()`). -> whether anything new was found
-  function latest() {
-    if (!store) return false;
-    let text;
-    try {
-      text = store.getItem(STORE_KEY);
-    } catch {
-      return false;
-    }
-    if (typeof text !== 'string' || text === known) return false;
-    known = text;
-    let other = null;
-    try {
-      other = cleaned(JSON.parse(text));
-    } catch {
-      other = null;
-    }
-    if (!other) {
-      saved = ''; // not ours: the next write replaces it
-      return true;
-    }
-    saved = text;
-    // a record whose episode is open in the stored value reopened there (the committing tab dropped it): it is no History any more, and
-    // keeping it would have this tab write it back, and the other tab drop it again
-    const ids = new Set(Object.values(other.open).map((o) => o.id));
-    data = { v: 1, read: mergeRead(data.read, other.read), log: mergeLog(data.log, other.log).filter((r) => !ids.has(r.id)), open: other.open, watch: other.watch };
-    return true;
-  }
-
-  // The same state always gives the same text, whatever order a tab merged it in: two tabs that hold the same state never see a
-  // difference to write over each other.
+  // The same state always gives the same text, so that nothing is written when nothing changed.
   const byKey = (o) => Object.fromEntries(Object.entries(o).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
 
   function snapshot() {
@@ -179,7 +111,7 @@ export function createNotifyStore({ storage, target, now = Date.now } = {}) {
     data.log = pruneLog(data.log, t);
     for (const [id, r] of Object.entries(data.read)) if (t - r.at > READ_MAX_AGE_MS) delete data.read[id];
     const ids = Object.keys(data.read);
-    // the oldest go first; the same `at` (Mark all read) goes by id, so that two tabs prune the same marks
+    // the oldest go first; the same `at` (mark all read) goes by id
     if (ids.length > READ_MAX) for (const id of ids.sort((a, b) => data.read[a].at - data.read[b].at || (a < b ? -1 : a > b ? 1 : 0)).slice(0, ids.length - READ_MAX)) delete data.read[id];
     let text = JSON.stringify(snapshot());
     while (text.length > STORE_MAX_BYTES && data.log.length) {
@@ -189,52 +121,19 @@ export function createNotifyStore({ storage, target, now = Date.now } = {}) {
     if (text === saved) return;
     saved = text;
     try {
-      if (store) {
-        store.setItem(STORE_KEY, text);
-        known = text;
-      }
+      if (storage) storage.setItem(STORE_KEY, text);
     } catch {
-      /* storage that is full or blocked: the state lasts until the page is closed */
+      /* storage that is full or blocked: the state lasts as long as the process */
     }
   }
 
-  const notify = () => {
-    for (const fn of [...listeners]) fn();
-  };
-
   const markRead = (alerts) => {
-    latest();
     for (const a of [].concat(alerts)) data.read[a.id] = { at: now(), lastAt: a.lastAt, sev: a.sev };
     write();
-    notify();
   };
 
   data = read();
   if (bad) write(); // a value that was not ours is replaced at once
-  if (target && typeof target.addEventListener === 'function') {
-    // Another tab wrote (or the storage was cleared): merge what it holds into this tab's state, as `latest` does, never replace it (a read
-    // mark of this tab that the other tab's commit has not seen yet would be lost in both). When the merge holds something the storage
-    // does not, it is written back once; the other tab then finds nothing new and writes nothing.
-    target.addEventListener('storage', (e) => {
-      if (e && e.key !== undefined && e.key !== null && e.key !== STORE_KEY) return;
-      let text = null;
-      try {
-        text = store ? store.getItem(STORE_KEY) : null;
-      } catch {
-        text = null;
-      }
-      if (typeof text !== 'string') {
-        if (!store) return;
-        saved = ''; // the value is gone: this tab's state goes back
-        known = '';
-      } else {
-        if (!e || e.key === undefined || e.key === null) known = ''; // storage.clear(): look at the value again
-        if (!latest()) return;
-      }
-      write();
-      notify();
-    });
-  }
 
   return {
     // Is this alert read? Read stays read until it happens again (a later `lastAt`) or gets worse (a higher severity).
@@ -243,19 +142,17 @@ export function createNotifyStore({ storage, target, now = Date.now } = {}) {
       return Boolean(r) && alert.lastAt <= r.lastAt + LAST_SLACK_MS && sevRank(alert.sev) >= sevRank(r.sev);
     },
     markRead,
-    markAllRead: markRead,
     // The History records, newest first.
     history: () => [...data.log].sort((a, b) => b.endedAt - a.endedAt),
-    // The episodes' memory for notify-model.trackAlerts: { open, log, watch }, as the storage holds it now (another tab's writes included).
+    // The episodes' memory for notify-model.trackAlerts: { open, log, watch }.
     memory() {
-      latest();
       return { open: { ...data.open }, log: [...data.log], watch: { ...data.watch } };
     },
-    // Merges a memory into the stored state and writes it when that changed anything. Never replaces: the stored id and `firstAt` of an
-    // episode stay, the stored History records stay, the read marks of other tabs stay.
+    // Merges a memory into the stored state and writes it when that changed anything. An open episode keeps its id and
+    // `firstAt`, the History records stay.
     commit(memory) {
       const sig = signature(memory);
-      if (!latest() && sig === lastSig) return;
+      if (sig === lastSig) return;
       lastSig = sig;
       const open = {};
       for (const [key, o] of Object.entries(memory.open)) {
@@ -271,17 +168,7 @@ export function createNotifyStore({ storage, target, now = Date.now } = {}) {
         const r = data.read[o.id];
         if (r && sevRank(o.sev) > sevRank(r.sev)) data.read[o.id] = { ...r, sev: o.sev };
       }
-      const before = saved;
       write();
-      if (saved !== before) notify();
-    },
-    subscribe(fn) {
-      listeners.add(fn);
-      return () => listeners.delete(fn);
-    },
-    reload() {
-      data = read();
-      notify();
     },
   };
 }

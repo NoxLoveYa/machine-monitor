@@ -1,8 +1,8 @@
 import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
-import { LOG_MAX, LOG_MAX_AGE_MS, mergeLog, mergeRead, pruneLog, STORE_KEY, STORE_MAX_BYTES, createNotifyStore } from '../src/model/notify-store.js';
+import { LOG_MAX, LOG_MAX_AGE_MS, pruneLog, STORE_KEY, STORE_MAX_BYTES, createNotifyStore } from '../src/model/notify-store.js';
 
-// The alert state of this browser (public/notify-store.js): read marks, the History log, the open episodes, in one localStorage value.
+// The alert state (src/model/notify-store.js): read marks, the History log, the open episodes, as one JSON text.
 
 const NOW = 1_800_000_000_000;
 const DAY = 86_400_000;
@@ -31,7 +31,7 @@ test('14: invalid JSON, another version or another shape: the store starts empty
     const hostile = { getItem() { throw new Error('blocked'); }, setItem() { throw new Error('full'); } };
     const store = createNotifyStore({ storage: hostile, now: () => NOW });
     store.markRead(alertOf());
-    assert.equal(store.isRead(alertOf()), true, 'kept in memory for the life of the page');
+    assert.equal(store.isRead(alertOf()), true, 'kept in memory for the life of the process');
     store.commit({ open: {}, log: [record(1)] });
     assert.equal(store.history().length, 1);
     assert.doesNotThrow(() => createNotifyStore({ storage: null, now: () => NOW }).markRead(alertOf()));
@@ -94,7 +94,7 @@ test('read stays read until it happens again or gets worse; a store writes only 
   store.markRead(a);
   assert.deepEqual([store.isRead(a), store.isRead({ ...a, lastAt: a.lastAt + 4000 }), store.isRead({ ...a, lastAt: a.lastAt + 6000 })], [true, true, false], 'a later occurrence (past the second or two of jitter) is unread again');
   assert.deepEqual([store.isRead({ ...a, sev: 'info' }), store.isRead({ ...a, sev: 'error' })], [true, false], 'a milder severity stays read, a worse one is unread');
-  store.markAllRead([alertOf({ id: 'b#1' }), alertOf({ id: 'c#1' })]);
+  store.markRead([alertOf({ id: 'b#1' }), alertOf({ id: 'c#1' })]);
   assert.equal(store.isRead({ id: 'b#1', lastAt: NOW, sev: 'error' }), true);
   sets = 0;
   const memory = store.memory();
@@ -107,44 +107,31 @@ test('read stays read until it happens again or gets worse; a store writes only 
 
 const episode = (over = {}) => ({ id: 'k#1', firstAt: 1, lastAt: 2, sev: 'error', kind: 'job-failed', title: 't', ...over });
 
-test('C1: a commit adds to what the storage holds: another tab\'s read marks, History records, episode ids and first times stay', () => {
+test('an open episode keeps its id and first time; the next store reads what was committed; a reopened episode leaves the History', () => {
   const storage = memoryStorage();
-  const A = createNotifyStore({ storage, now: () => NOW });
-  const B = createNotifyStore({ storage, now: () => NOW });
-  A.commit({ open: { k: episode({ firstAt: 5 }) }, log: [record(1)] });
-  B.markRead(alertOf({ id: 'z#1' }));
-  // B's own memory is older than A's write: it commits another id for the same key, and its own History record
-  B.commit({ open: { k: episode({ id: 'k#9', firstAt: 9 }) }, log: [record(2)] });
-  const C = createNotifyStore({ storage, now: () => NOW });
-  assert.equal(C.memory().open.k.id, 'k#1', 'the stored episode id wins');
-  assert.equal(C.memory().open.k.firstAt, 5);
-  assert.deepEqual(C.history().map((r) => r.id).sort(), ['k1#1', 'k2#1'], 'both records');
-  assert.equal(C.isRead({ id: 'z#1', lastAt: NOW, sev: 'error' }), true, 'and the read mark');
-  // a record whose episode is open again is no longer History
-  A.commit({ open: { x: episode({ id: 'k1#1', firstAt: 1 }) }, log: [] });
-  assert.deepEqual(A.history().map((r) => r.id), ['k2#1']);
+  const store = createNotifyStore({ storage, now: () => NOW });
+  store.commit({ open: { k: episode({ firstAt: 5 }) }, log: [record(1)] });
+  store.commit({ open: { k: episode({ id: 'k#9', firstAt: 9 }) }, log: [record(2)] });
+  const next = createNotifyStore({ storage, now: () => NOW });
+  assert.deepEqual([next.memory().open.k.id, next.memory().open.k.firstAt], ['k#1', 5]);
+  assert.deepEqual(next.history().map((r) => r.id).sort(), ['k1#1', 'k2#1'], 'both records');
+  next.commit({ open: { x: episode({ id: 'k1#1', firstAt: 1 }) }, log: [] });
+  assert.deepEqual(next.history().map((r) => r.id), ['k2#1']);
 });
 
-test('L2: a commit of the memory that was committed last, with nobody else having written, touches nothing: not the storage, not the listeners', () => {
+test('L2: a commit of the memory that was committed last writes nothing', () => {
   const storage = memoryStorage();
   let sets = 0;
   const counted = { getItem: (k) => storage.getItem(k), setItem: (k, v) => { sets++; storage.setItem(k, v); } };
   const store = createNotifyStore({ storage: counted, now: () => NOW });
-  let calls = 0;
-  store.subscribe(() => calls++);
   const memory = { open: { k: episode() }, log: [record(1)], watch: { 'journal:main': NOW } };
   store.commit(memory);
-  assert.deepEqual([sets, calls], [1, 1]);
+  assert.equal(sets, 1);
   store.commit(memory);
   store.commit({ ...memory, open: { ...memory.open } });
-  assert.deepEqual([sets, calls], [1, 1], 'the same memory: nothing');
+  assert.equal(sets, 1, 'the same memory: nothing');
   store.commit({ ...memory, watch: {} });
-  assert.deepEqual([sets, calls], [2, 2], 'the page forgot a flag: that is a change');
-  // another tab wrote in between: the next commit looks again, even for the same memory
-  const other = createNotifyStore({ storage, now: () => NOW });
-  other.markRead(alertOf({ id: 'z#1' }));
-  store.commit({ ...memory, watch: {} });
-  assert.equal(store.isRead({ id: 'z#1', lastAt: NOW, sev: 'error' }), true, 'it took what the other tab wrote');
+  assert.equal(sets, 2, 'a flag was forgotten: that is a change');
 });
 
 test('L3: an alert that got milder keeps its read mark, which follows it down: a later rise is unread again', () => {
@@ -175,31 +162,6 @@ test('L3: the read marks are capped at 500, the oldest go first', () => {
   assert.equal(store.isRead(alertOf({ id: 'a0#1' })), false);
 });
 
-test('subscribe: a change calls the listeners; another tab\'s change (the storage event) is read and announced; an unrelated key is ignored', () => {
-  const storage = memoryStorage();
-  let handler;
-  const target = { addEventListener: (type, fn) => type === 'storage' && (handler = fn) };
-  const store = createNotifyStore({ storage, target, now: () => NOW });
-  let calls = 0;
-  const stop = store.subscribe(() => calls++);
-  store.markRead(alertOf());
-  assert.equal(calls, 1);
-  // another tab wrote
-  const other = createNotifyStore({ storage, now: () => NOW });
-  other.markRead(alertOf({ id: 'z#1' }));
-  assert.equal(store.isRead({ id: 'z#1', lastAt: NOW, sev: 'error' }), false, 'not yet: the event has not come');
-  handler({ key: 'something-else' });
-  assert.equal(calls, 1);
-  handler({ key: STORE_KEY });
-  assert.equal(calls, 2);
-  assert.equal(store.isRead({ id: 'z#1', lastAt: NOW, sev: 'error' }), true, 'the two tabs are in step');
-  handler({ key: null }); // storage.clear()
-  assert.equal(calls, 3);
-  stop();
-  store.markRead(alertOf({ id: 'q#1' }));
-  assert.equal(calls, 3, 'unsubscribed');
-});
-
 test('R1/R3: an open episode keeps its origins and when it began to be held; the same state is the same text whatever the order it was merged in', () => {
   const storage = memoryStorage();
   const open = { 'wait:builder:busy': { id: 'wait:builder:busy#1', firstAt: 1, lastAt: 1, sev: 'warning', kind: 'long-wait', title: 'w', origins: ['main', 'mini'], heldAt: NOW } };
@@ -214,59 +176,4 @@ test('R1/R3: an open episode keeps its origins and when it began to be held; the
   s1.markRead(marks);
   s2.markRead([...marks].reverse());
   assert.equal(one.map.get(STORE_KEY), two.map.get(STORE_KEY));
-});
-
-// L1: a merge of two tabs' state gives the same text whichever side is `a`: the tabs merge each other's writes in any order.
-const seeded = (seed) => () => {
-  seed = (seed * 1664525 + 1013904223) >>> 0;
-  return seed / 2 ** 32;
-};
-const pick = (rnd, list) => list[Math.floor(rnd() * list.length)];
-
-test('L1: mergeRead gives the same text in either order (table: same `at`, milder sev, later lastAt)', () => {
-  const m = (at, sev, lastAt) => ({ at, sev, lastAt });
-  const cases = [
-    [m(5, 'error', 1), m(5, 'warning', 1)], // commit lowered one tab's mark and kept its `at`
-    [m(5, 'warning', 1), m(5, 'info', 1)],
-    [m(5, 'error', 1), m(5, 'error', 2)],
-    [m(5, 'error', 2), m(6, 'critical', 1)],
-    [m(5, 'error', 1), m(5, 'error', 1)],
-  ];
-  for (const [x, y] of cases) {
-    const ab = JSON.stringify(mergeRead({ k: x }, { k: y }));
-    assert.equal(JSON.stringify(mergeRead({ k: y }, { k: x })), ab, JSON.stringify([x, y]));
-  }
-  assert.deepEqual(mergeRead({ k: m(5, 'error', 1) }, { k: m(5, 'warning', 1) }).k.sev, 'warning', 'the milder wins on one `at`');
-  assert.deepEqual(mergeRead({ k: m(5, 'error', 1) }, { k: m(6, 'error', 1) }).k.at, 6, 'the later `at` still wins');
-});
-
-test('L1: mergeRead is commutative, associative and idempotent on random maps', () => {
-  const rnd = seeded(7);
-  const mapOf = () => {
-    const out = {};
-    for (let i = 0; i < 6; i++) if (rnd() < 0.7) out[`id${i}`] = { at: pick(rnd, [1, 2, 3]), sev: pick(rnd, ['critical', 'error', 'warning', 'info']), lastAt: pick(rnd, [1, 2, 3]) };
-    return out;
-  };
-  const text = (x) => JSON.stringify(x);
-  for (let n = 0; n < 300; n++) {
-    const a = mapOf(), b = mapOf(), c = mapOf();
-    assert.equal(text(mergeRead(a, b)), text(mergeRead(b, a)));
-    assert.equal(text(mergeRead(mergeRead(a, b), c)), text(mergeRead(a, mergeRead(b, c))));
-    assert.equal(text(mergeRead(a, a)), text(mergeRead(mergeRead(a, a), a)));
-  }
-});
-
-test('L1: mergeLog and pruneLog give the same text in either order, records of one id included', () => {
-  const rnd = seeded(11);
-  const logOf = () => Array.from({ length: 6 }, (_, i) => record(i % 4, { lastAt: NOW - pick(rnd, [1, 2, 3]) * 500, endedAt: NOW - pick(rnd, [1, 2, 3]) * 1000, end: pick(rnd, ['fixed', 'resolved', 'expired']), title: pick(rnd, ['a', 'b']) })).filter(() => rnd() < 0.8);
-  for (let n = 0; n < 300; n++) {
-    const a = logOf(), b = logOf();
-    const ab = JSON.stringify(mergeLog(a, b));
-    assert.equal(JSON.stringify(mergeLog(b, a)), ab);
-    assert.equal(JSON.stringify(pruneLog(mergeLog(a, b), NOW)), JSON.stringify(pruneLog(mergeLog([...b].reverse(), [...a].reverse()), NOW)));
-    assert.equal(new Set(JSON.parse(ab).map((r) => r.id)).size, JSON.parse(ab).length, 'one record per id');
-  }
-  // the same record with its keys in another order is the same text
-  const r = record(1);
-  assert.equal(JSON.stringify(mergeLog([r], [])), JSON.stringify(mergeLog([Object.fromEntries(Object.entries(r).reverse())], [])));
 });
