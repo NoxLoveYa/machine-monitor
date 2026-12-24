@@ -1,15 +1,14 @@
 // The page's model: pure functions from /api/state (v1 or v2) to what the views draw. No DOM, no clock, no globals:
 // the time is always an argument, so every function here can be tested with invented data.
 
-import { agoShort, awayState, VERB } from './format.js';
+import { agoShort, VERB } from './format.js';
 import { fixedSinceOf, hasFailed, isExpectedFail, isFailure, isFixable, isGroup, isInfra, isLiveEntry, parentKey } from './journal-model.js';
-import { jobKey } from './url.js';
 
 const LIVE = new Set(['online', 'degraded']);
 const RUNNING_LIKE = new Set(['running', 'degraded', 'queued']);
+const jobKey = (machineId, jobId) => `${machineId}/${jobId}`;
 export const FAILED_FRESH_SEC = 3600; // a failure this fresh is "failed on Mac 3m ago", "attention" in the lists and the palette
 const TILE_FAILED_SEC = 900; // the red "1 failed" on a fleet tile
-const MOOD_FAILED_SEC = 900;
 const SENTENCE_CLAUSES = 3;
 const STATE_ORDER = { running: 0, degraded: 1, queued: 2, failed: 3, stopped: 4, done: 4 };
 
@@ -70,7 +69,7 @@ function cleanJournal(j) {
 // --- the job journal's entries among the jobs
 // A process row the server linked to a journal entry (journalId) or folded into one (foldedInto: the dispatcher) is that entry's: the
 // entry is the row, the process row leaves the lists (it stays in the machine's own data).
-export const isMerged = (j) => Boolean(j.journalId || j.foldedInto);
+const isMerged = (j) => Boolean(j.journalId || j.foldedInto);
 
 // The process rows of a machine that the lists show: not the ones that are a journal entry's. (The server keeps the links of a machine
 // that stops answering, so its rows stay merged.)
@@ -81,7 +80,7 @@ export const visibleJobs = (state, m) => m.jobs.filter((j) => !isMerged(j));
 // An annotated row whose entry is counted: a live entry whose dispatcher and machine answer. When the entry is listed as unknown (its
 // dispatcher stopped answering), the row is the only sign of the work, so it counts as a job again.
 export const isCoveredRow = (state, j) => Boolean(j.inWorktreeOf) && runsOf(state).some((r) => r.e.key === j.inWorktreeOf && isLiveEntry(r.e) && r.originLive && isLive(r.m));
-export const countedJobs = (state, m) => visibleJobs(state, m).filter((j) => !isCoveredRow(state, j));
+const countedJobs = (state, m) => visibleJobs(state, m).filter((j) => !isCoveredRow(state, j));
 
 // What an entry reads as in the job states of the page: running, queued (waiting), done, failed (infra and the time limit too), stopped.
 function jobStateOfEntry(e, wantedGate = false, fixed = false) {
@@ -157,7 +156,7 @@ export function runsOf(state) {
 }
 
 // The entries that ran (or run) on machine `id`, leaves only.
-export const runsOn = (state, id) => runsOf(state).filter((r) => r.e.ranOn === id && !isGroup(r.e));
+const runsOn = (state, id) => runsOf(state).filter((r) => r.e.ranOn === id && !isGroup(r.e));
 
 // The failed runs younger than `limitSec`, newest first: [{ e, m, j, age }]. A gate (group) that failed because of a job of its own is
 // not listed again: the job is the failure, or, when the job failed as expected, nothing is. A gate whose failing job is gone from the
@@ -400,169 +399,10 @@ export function groupSentence(group, now) {
   return [...clauses.slice(0, SENTENCE_CLAUSES), { verb: `+${more} more`, machines: [], tone: 'gray', more }];
 }
 
-const eventOf = (next, type, m, extra = {}) => ({ id: `${next.generatedAt}:${type}:${extra.jobKey || m?.id || ''}`, at: next.generatedAt, type, machineId: m?.id, machineName: m ? m.name || m.id : undefined, seeded: false, ...extra });
-
 // What a job's group reads as in the feed and the list: "App / wt-x", a label, or nothing.
 export function groupOfJob(job, projects) {
   if (job.projectId) return `${projects.find((p) => p.id === job.projectId)?.name || job.projectId} / ${job.worktree || 'main'}`;
   return job.project || undefined;
-}
-
-const FINISHED = new Set(['done', 'failed', 'stopped']);
-const jobMap = (m) => new Map(m.jobs.map((j) => [jobKey(m.id, j.id), j]));
-
-// The events of one machine's jobs the page did not see happen: running jobs as `started` at `generatedAt − elapsedSec`, finished
-// jobs as `done`/`failed` at `generatedAt − finishedAgoSec`. All `seeded: true`. Queued jobs are not events.
-function seedMachine(state, m) {
-  const out = [];
-  for (const j of m.jobs) {
-    const key = jobKey(m.id, j.id);
-    const info = { jobKey: key, label: j.label, group: groupOfJob(j, state.projects), machineId: m.id, machineName: m.name || m.id, seeded: true };
-    if (j.state === 'running' || j.state === 'degraded') {
-      out.push({ id: `seed:${key}:started`, at: state.generatedAt - finite(j.elapsedSec, 0) * 1000, type: 'started', ...info });
-    } else if (FINISHED.has(j.state)) {
-      out.push({ id: `seed:${key}:${j.state}`, at: state.generatedAt - finite(j.finishedAgoSec, 0) * 1000, type: j.state, ...(j.durationSec === undefined ? {} : { durationSec: j.durationSec }), ...info });
-    }
-  }
-  return out;
-}
-
-// Turns a series of normalized snapshots into events. Stateful, because one snapshot can lie: a collector that failed to parse
-// drops its jobs for a poll while the machine stays online, and an offline blip keeps the machine's old data. Per machine it
-// remembers the last jobs it saw live, and the keys it already reported as done or failed.
-//   step(next) -> events since the previous step, oldest first. The first step only takes a baseline and gives []. A machine that gets data later (added by a config reload, first poll answered late) gives seeded events.
-//   wentOffline -> Set of the machine ids that went offline during this session and have not come back (for `mood`).
-// Jobs are compared only for a live machine whose `updatedAt` changed, against what it last reported live, so a stale or offline
-// machine never invents "ended" events and a job that finished during a blip is not lost. A machine with collector errors, or
-// degraded, may be missing jobs it still has: its remembered jobs stay and nothing "ends" until it is clean again.
-// A done/failed key is reported once; it can be reported again after the job was seen running, queued or degraded (a new run).
-export function createFeed() {
-  const known = new Map(); // machine id -> { updatedAt, jobs: Map(key -> { job, at }) }
-  const reported = new Set();
-  const wentOffline = new Set();
-  let prev = null;
-
-  const remember = (m, at, entries = new Map()) => {
-    for (const [key, job] of jobMap(m)) entries.set(key, { job, at });
-    known.set(m.id, { updatedAt: m.updatedAt, jobs: entries });
-  };
-  const seed = (next, m) => {
-    const events = seedMachine(next, m).filter((e) => !(FINISHED.has(e.type) && reported.has(e.jobKey)));
-    for (const e of events) if (FINISHED.has(e.type)) reported.add(e.jobKey);
-    // A machine removed and added again seeds the same jobs again: the poll time keeps the ids unique.
-    return events.map((e) => ({ ...e, id: `${next.generatedAt}:${e.id}` }));
-  };
-
-  function jobEvents(next, m, rec) {
-    const events = [];
-    const unsure = m.status === 'degraded' || Object.keys(m.collectorErrors || {}).length > 0;
-    const now = jobMap(m);
-    for (const [key, j] of now) {
-      const was = rec.jobs.get(key)?.job;
-      if (!FINISHED.has(j.state)) reported.delete(key);
-      const info = { jobKey: key, label: j.label, group: groupOfJob(j, next.projects) };
-      if (was && was.state === j.state) continue;
-      if (j.state === 'running') {
-        if (!was || was.state !== 'degraded') events.push(eventOf(next, 'started', m, info));
-      } else if (j.state === 'queued') events.push(eventOf(next, 'queued', m, info));
-      else if (j.state === 'degraded') events.push(eventOf(next, 'degraded', m, info));
-      else if (FINISHED.has(j.state) && !reported.has(key)) {
-        reported.add(key);
-        const durationSec = j.durationSec ?? durationOf(was, rec.jobs.get(key)?.at, next);
-        const at = Number.isFinite(j.finishedAgoSec) ? next.generatedAt - j.finishedAgoSec * 1000 : next.generatedAt;
-        events.push({ ...eventOf(next, j.state, m, { ...info, ...(durationSec === undefined ? {} : { durationSec }) }), at });
-      }
-    }
-    if (unsure) {
-      remember(m, next.generatedAt, rec.jobs);
-      return events;
-    }
-    for (const [key, { job: j, at }] of rec.jobs) {
-      if (now.has(key) || (j.state !== 'running' && j.state !== 'degraded')) continue;
-      const durationSec = durationOf(j, at, next);
-      events.push(eventOf(next, 'ended', m, { jobKey: key, label: j.label, group: groupOfJob(j, prev.projects), ...(durationSec === undefined ? {} : { durationSec }) }));
-    }
-    remember(m, next.generatedAt);
-    return events;
-  }
-
-  return {
-    wentOffline,
-    step(next) {
-      if (!prev) {
-        for (const m of next.machines) {
-          if (m.updatedAt == null) continue;
-          remember(m, next.generatedAt);
-          for (const e of seedMachine(next, m)) if (FINISHED.has(e.type)) reported.add(e.jobKey);
-        }
-        prev = next;
-        return [];
-      }
-      const events = [];
-      const before = new Map(prev.machines.map((m) => [m.id, m]));
-      const after = new Set(next.machines.map((m) => m.id));
-      for (const m of prev.machines) {
-        if (after.has(m.id)) continue;
-        events.push(eventOf(next, 'machine-removed', m));
-        known.delete(m.id);
-        wentOffline.delete(m.id);
-      }
-      for (const m of next.machines) {
-        const p = before.get(m.id);
-        if (!p) events.push(eventOf(next, 'machine-added', m));
-        else {
-          // a machine the scheduler disabled or put in maintenance is expected to be down: no "offline" event while it is
-          if (isLive(p) && m.status === 'offline' && !awayState(m)) {
-            events.push(eventOf(next, 'offline', m));
-            wentOffline.add(m.id);
-          } else if (p.status === 'offline' && isLive(m) && !awayState(p)) {
-            events.push(eventOf(next, 'online', m));
-            wentOffline.delete(m.id);
-          }
-          if (m.paused && !p.paused) events.push(eventOf(next, 'paused', m));
-          else if (!m.paused && p.paused) events.push(eventOf(next, 'resumed', m));
-        }
-        const rec = known.get(m.id);
-        if (m.updatedAt == null) continue; // no data yet
-        if (!rec) {
-          remember(m, next.generatedAt);
-          events.push(...seed(next, m));
-        } else if (isLive(m) && m.updatedAt !== rec.updatedAt) events.push(...jobEvents(next, m, rec));
-      }
-      const pe = prev.config.error;
-      const ne = next.config.error;
-      const config = (detail) => events.push({ id: `${next.generatedAt}:config:${detail}`, at: next.generatedAt, type: 'config', detail, seeded: false });
-      if (ne && (!pe || pe.at !== ne.at)) config('error');
-      else if (!ne && next.config.generation > prev.config.generation) config('applied');
-      else if (!ne && pe) config('cleared');
-      prev = next;
-      return events.sort((a, b) => a.at - b.at); // stable: events at the same time keep the order above
-    },
-  };
-}
-
-// How long a job ran: its last known elapsed time plus the time since it was last seen. One rule for finished and ended jobs.
-function durationOf(was, seenAt, next) {
-  if (!was || !Number.isFinite(was.elapsedSec)) return undefined;
-  return Math.round(was.elapsedSec + Math.max(0, (next.generatedAt - seenAt) / 1000));
-}
-
-// The mood of the page background: `bad` = a job failed in the last 15 minutes, or a machine that went offline during this session
-// (`wentOffline` from createFeed, a Set of ids) is still offline; `warn` = a degraded machine or job, a job the job policy flags, or a
-// config error; else `ok`.
-export function mood(state, wentOffline = new Set(), now) {
-  const extra = sinceSec(state, now);
-  if (state.machines.some((m) => visibleJobs(state, m).some((j) => j.state === 'failed' && finishedAge(m, j, now, extra) < MOOD_FAILED_SEC))) return 'bad';
-  if (runFailures(state, now, MOOD_FAILED_SEC).length) return 'bad';
-  if (state.machines.some((m) => m.status === 'offline' && wentOffline.has(m.id) && !awayState(m))) return 'bad';
-  if (state.machines.some((m) => m.status === 'degraded') || state.machines.some((m) => m.jobs.some((j) => jobState(m, j) === 'degraded')) || state.machines.some((m) => m.jobs.some((j) => policyOf(m, j) === 'warn')) || state.config.error) return 'warn';
-  return 'ok';
-}
-
-// Seconds a live machine's running job has gone on since the machine's data was taken (elapsed time, the ETA); 0 for a machine that
-// is not live, whose numbers are frozen. (A finished job's age is finishedAge: that one keeps counting.)
-export function jobSince(machine, now) {
-  return isLive(machine) && machine.updatedAt ? Math.max(0, (now - machine.updatedAt) / 1000) : 0;
 }
 
 // How a job of a machine that is not live reads: "last seen 3m ago". Its numbers are frozen at the machine's last report, so the
@@ -574,8 +414,6 @@ export function lastSeen(machine, now) {
 // What the page may claim about a job: its own state, except 'stale' for a job that was running, degraded or queued on a machine
 // that is not live (offline, paused, connecting): its numbers are the last report's, so the page never calls it running.
 export const jobState = (machine, job) => (!isLive(machine) && RUNNING_LIKE.has(job.state) ? 'stale' : job.state);
-export const isStale = (machine, job) => jobState(machine, job) === 'stale';
-
 // A job's progress: `ratio` 0..1 (null without a total), `pct` whole percent (null), `estimate` (the total is a guess), the
 // collector's `label`, and `etaSec` (null when the collector gave none). `since`: see jobSince.
 export function progressOf(job, since = 0) {

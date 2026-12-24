@@ -1,10 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { fleetOf, mood, normalizeState, policyOf, policyWords } from '../src/model/model.js';
-import { buildList, machineJobRows, resolveSelection } from '../src/model/list-model.js';
-import { deriveAlerts } from '../src/model/notify-model.js';
+import { fleetOf, normalizeState, policyOf, policyWords } from '../src/model/model.js';
+import { deriveAlerts } from './support/alerts.mjs';
 
-// The job policy on the page (the server's `job.policy`, see src/policy.mjs): words, a corner dot, the alerts and the counts.
+// The job policy in the engine (the server's `job.policy`, see src/policy.mjs): words, the alerts and the counts.
 
 const T = 1_700_000_000_000;
 const machine = (id, jobs, extra = {}) => ({ id, name: id === 'main' ? 'Main' : 'Builder', os: 'linux', transport: 'local', status: 'online', updatedAt: T - 1000, health: { cpu: { pct: 10, cores: 4 } }, jobs, ...extra });
@@ -31,31 +30,16 @@ test('policyWords: short for a row, whole for the banner; the reason is part of 
   assert.equal(policyWords(job('a', FALLBACK), true), 'Runs here as a fallback — remotes offline');
 });
 
-test('a flagged job row says it in words and with the warn dot; a fallback says it in words only', () => {
-  const s = state([machine('main', [job('warned', WARN), job('fell-back', FALLBACK), job('plain')])]);
-  const rows = Object.fromEntries(machineJobRows(s, s.machines[0], T).map((r) => [r.title, r]));
-  assert.match(rows.warned.sub, /should run on another machine$/);
-  assert.equal(rows.warned.st, 'warn');
-  assert.match(rows['fell-back'].sub, /runs here as a fallback: remotes offline$/);
-  assert.equal(rows['fell-back'].st, null);
-  assert.doesNotMatch(rows.plain.sub, /another machine|fallback/);
-  assert.match(rows.warned.search, /another machine/);
-});
-
 test('a machine with warned jobs (not fallbacks) is one alert that opens the first of them; the count says how many (the Overview\'s lede is about steering, not policy)', () => {
   const s = state([machine('main', [job('warned', WARN), job('fell-back', FALLBACK), job('plain')]), machine('builder', [job('other', WARN)])]);
-  const list = buildList(s, T);
   const alerts = deriveAlerts(s, T);
   assert.deepEqual(alerts.map((a) => [a.key, a.sev, a.title, a.items]), [
     ['policy:builder', 'warning', '1 job should run on another machine', ['job:builder/other']],
     ['policy:main', 'warning', '1 job should run on another machine', ['job:main/warned']],
   ]);
-  assert.equal(list.sections.find((x) => x.id === 'attention'), undefined, 'no list section: the alerts are behind the bell');
-  assert.equal(resolveSelection(s, 'notice:policy'), null, 'the old pane is gone');
   // no warning: nothing about it
   const calmState = state([machine('main', [job('plain'), job('fell-back', FALLBACK)])]);
   assert.deepEqual(deriveAlerts(calmState, T), []);
-  assert.equal(buildList(calmState, T).sections.find((x) => x.id === 'attention'), undefined);
 });
 
 test('many warnings are one alert: an offline machine and the config error (critical) come first', () => {
@@ -72,16 +56,9 @@ test('many warnings are one alert: an offline machine and the config error (crit
   assert.equal(alerts[2].items.length, 11, 'the alert lists all of them');
 });
 
-test('a warned job turns the page mood to warn; a fallback does not', () => {
-  assert.equal(mood(state([machine('main', [job('plain'), job('fb', FALLBACK)])]), new Set(), T), 'ok');
-  assert.equal(mood(state([machine('main', [job('w', WARN)])]), new Set(), T), 'warn');
-  assert.equal(mood(state([machine('main', [job('w', WARN)], { status: 'offline' })]), new Set(), T), 'ok', 'a machine that does not answer has no verdict');
-});
-
 test('a warning of a machine that does not answer is not shown: its jobs are stale', () => {
   const s = state([machine('main', [job('warned', WARN)], { status: 'offline' })]);
   assert.deepEqual(deriveAlerts(s, T).filter((a) => a.kind === 'policy'), [], 'no policy alert either');
-  assert.doesNotMatch(machineJobRows(s, s.machines[0], T)[0].sub, /another machine/);
 });
 
 test('the machine summary counts the warnings (fallbacks are not warnings)', () => {

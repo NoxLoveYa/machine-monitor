@@ -8,7 +8,6 @@ import { loadCollectors } from './collectors.mjs';
 import { resolveConfigFile, UsageError } from './configfile.mjs';
 import { addMachine, removeMachine, listMachines, expandMachines, migrateConfig } from './machinecmds.mjs';
 import { Poller } from './poller.mjs';
-import { killAll } from './runner.mjs';
 import { SCENARIOS } from './demo.mjs';
 import { runEngine } from './engine/run.mjs';
 import { scan, scanHistory, formatHits } from './leakcheck.mjs';

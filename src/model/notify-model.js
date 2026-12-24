@@ -9,14 +9,14 @@ import { jobTitle } from './label.js';
 import { groupJobs, groupSel, jobGroupSel, policyOf, POLICY_WARN, runsOf, visibleJobs } from './model.js';
 import { countedEntries, dailyOf, dayOf, desktopUse, failedStepOf, gateRepeats, idleOf, idleSignals, idleWords, IDLE_ALERT_MS, isGate } from './steer-model.js';
 
-export const SEVERITIES = ['critical', 'error', 'warning', 'info'];
+const SEVERITIES = ['critical', 'error', 'warning', 'info'];
 export const sevRank = (sev) => SEVERITIES.indexOf(sev);
-export const MACHINE_DOWN_MS = 30_000; // a machine is "down" after 2 polls or this long without an answer, whichever is later
-export const GONE_GRACE_MS = 2 * 60_000; // a dispatcher is "gone" after its entries have been silent this long, and the flag has been seen this long
-export const GONE_POLL_MS = 3000; // ... or, when the entries have been silent for longer, after the flag was seen for one poll
+const MACHINE_DOWN_MS = 30_000; // a machine is "down" after 2 polls or this long without an answer, whichever is later
+const GONE_GRACE_MS = 2 * 60_000; // a dispatcher is "gone" after its entries have been silent this long, and the flag has been seen this long
+const GONE_POLL_MS = 3000; // ... or, when the entries have been silent for longer, after the flag was seen for one poll
 export const FAILURE_EXPIRES_MS = 8 * 3_600_000; // an unread, unfixed failure hides after 8 hours (owner, 2026-12-13)
 export const NOTE_EXPIRES_MS = 24 * 3_600_000; // a fail-first run that passed, a short-estimate desktop use, an infra retry: 24 hours
-export const REOPEN_MS = 5 * 60_000; // a key that comes back within this reopens its old episode
+const REOPEN_MS = 5 * 60_000; // a key that comes back within this reopens its old episode
 export const HOLD_MAX_MS = 3_600_000; // an alert with no `expiresAt` that is held for a source that cannot be read: at most this long, then it ends as resolved
 // `lastAt` of a failure is worked out from a machine's report time and the "finished N s ago" it gave, so it jitters by a second or two
 // from one poll to the next: a later `lastAt` is a new occurrence only when it is later by more than this.
@@ -288,9 +288,6 @@ export function deriveAll(state, now, seen = {}, watch = {}) {
   return { open: alerts.filter((a) => !a.expiresAt || now <= a.expiresAt), expired: alerts.filter((a) => a.expiresAt && now > a.expiresAt), fixed, watch: nextWatch, down };
 }
 
-// The open alerts of a state: the list, in order (critical first, then the newest). Same input, same output.
-export const deriveAlerts = (state, now, seen = {}, watch = {}) => deriveAll(state, now, seen, watch).open;
-
 // --- episodes and history
 // A condition that goes on is not a new occurrence: its `lastAt` never moves later while the alert stays open (it is the time its oldest
 // part began, and that part leaving would otherwise make a read alert unread).
@@ -378,7 +375,7 @@ export function trackAlerts(memory, derived, now, { baseline = false } = {}) {
 }
 
 // --- what the views ask
-export const countsForBell = (a) => a.sev !== 'info';
+const countsForBell = (a) => a.sev !== 'info';
 // The unread alerts, all severities (the panel's Unread tab).
 export const unreadOf = (alerts, isRead) => alerts.filter((a) => !isRead(a));
 // The bell: how many unread alerts of warning or above, and whether one of them is an error or worse (the only red).
@@ -386,17 +383,3 @@ export function bellOf(alerts, isRead) {
   const unread = unreadOf(alerts, isRead).filter(countsForBell);
   return { count: unread.length, error: unread.some((a) => a.sev === 'critical' || a.sev === 'error') };
 }
-// The Overview's "Needs you": the unread alerts of warning or above, most severe first, at most `limit`.
-export const needsYou = (alerts, isRead, limit = 3) => unreadOf(alerts, isRead).filter(countsForBell).slice(0, limit);
-
-// The panel's headings: one per branch, the fleet last. -> [{ key, title, alerts }]
-export function groupAlerts(alerts) {
-  const groups = new Map();
-  for (const a of alerts) {
-    if (!groups.has(a.group)) groups.set(a.group, { key: a.group, title: a.groupTitle, alerts: [] });
-    groups.get(a.group).alerts.push(a);
-  }
-  return [...groups.values()].sort((a, b) => (a.key === EMPTY_GROUP) - (b.key === EMPTY_GROUP));
-}
-
-export const SEVERITY_WORDS = { critical: ['●', 'DOWN'], error: ['✕', 'ERROR'], warning: ['▲', 'WARN'], info: ['i', 'INFO'] };

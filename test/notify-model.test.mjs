@@ -1,13 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { normalizeState } from '../src/model/model.js';
-import { bellOf, deriveAll, deriveAlerts, FAILURE_EXPIRES_MS, groupAlerts, HOLD_MAX_MS, idOf, needsYou, NOTE_EXPIRES_MS, trackAlerts, unreadOf } from '../src/model/notify-model.js';
-import { buildList } from '../src/model/list-model.js';
+import { bellOf, deriveAll, FAILURE_EXPIRES_MS, HOLD_MAX_MS, idOf, NOTE_EXPIRES_MS, trackAlerts, unreadOf } from '../src/model/notify-model.js';
+import { deriveAlerts } from './support/alerts.mjs';
 import { createNotifyStore } from '../src/model/notify-store.js';
 import { dayOf } from '../src/model/steer-model.js';
 
-// Alerts (public/notify-model.js, docs/ux-redesign/alerts.md): derived from the state, one per group key, with episodes and a read state
-// kept apart in the store. Invented names; the numbers in the test names are the acceptance checks of docs/ux-redesign/components-and-checks.md.
+// Alerts (src/model/notify-model.js): derived from the state, one per group key, with episodes and a read state
+// kept apart in the store. Invented names.
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -16,7 +16,7 @@ const machine = (id, over = {}) => ({ id, name: id[0].toUpperCase() + id.slice(1
 const MACHINES = () => ['main', 'builder', 'mini'].map((id) => machine(id));
 const stateOf = (entries, machines = MACHINES(), extra = {}) => normalizeState({ generatedAt: NOW, config: { version: 2 }, projects: [], machines, ...extra, journal: { entries, sources: [{ machine: 'main', name: 'job-journal', ok: true, entries: entries.length, live: 0, skipped: {} }] } });
 
-// A finished entry as /api/state serves it; `ago`: minutes since it ended. It failed, unless `passed`.
+// A finished entry as the engine holds it; `ago`: minutes since it ended. It failed, unless `passed`.
 function entry(id, ago, over = {}) {
   const ended = NOW - ago * MIN;
   return {
@@ -96,23 +96,19 @@ test('the gate-repeats alert takes its project from a gate of the worktree: a la
   const alert = deriveAlerts(state, NOW).find((a) => a.kind === 'gate-repeats');
   assert.equal(alert.target, 'project:A/main');
   assert.deepEqual(alert.items, ['project:A/main']);
-  const rows = buildList(state, NOW, { alertItems: new Set(alert.items) }).sections.find((s) => s.id === 'projects').rows.map((r) => r.sel);
-  assert.deepEqual(rows, ['project:A/main']);
   // no gate names a project: the newest entry of the worktree does
   const bare = ['g1', 'g2', 'g3', 'g4'].map((id) => gate(id, { projectId: undefined }));
   const fallback = deriveAlerts(stateOf([...bare, leaf('ja', { updated: NOW - 80 * MIN }), leaf('jb', { projectId: 'B', updated: NOW - MIN })], MACHINES(), projects), NOW).find((a) => a.kind === 'gate-repeats');
   assert.equal(fallback.target, 'project:B/main');
 });
 
-test('1: a failure alert that was read is not in the bell and not in "Needs you"', () => {
+test('1: a failure alert that was read is not in the bell', () => {
   const store = storeAt();
   const [alert] = deriveAlerts(stateOf([entry('bad', 10)]), NOW);
   assert.deepEqual([alert.sev, alert.kind, alert.title, alert.target], ['error', 'job-failed', 'cargo test core failed on Builder', 'run:main/job-journal/bad']);
   assert.deepEqual(bellOf([alert], store.isRead), { count: 1, error: true });
-  assert.deepEqual(needsYou([alert], store.isRead), [alert]);
   store.markRead(alert);
   assert.deepEqual(bellOf([alert], store.isRead), { count: 0, error: false });
-  assert.deepEqual(needsYou([alert], store.isRead), []);
   assert.deepEqual(unreadOf([alert], store.isRead), [], 'and not in the Unread tab; it is in All, muted');
 });
 
@@ -325,8 +321,6 @@ test('12: the bell counts the unread alerts of warning or above: as many as the 
   assert.ok(bellOf(alerts, store.isRead).count < unread.length, 'and not in the bell');
   store.markRead(alerts.find((a) => a.kind === 'job-failed'));
   assert.equal(bellOf(alerts, store.isRead).count, unread.filter((a) => a.sev !== 'info').length - 1);
-  assert.ok(needsYou(alerts, store.isRead).every((a) => a.sev !== 'info'), 'no info alert in "Needs you"');
-  assert.ok(needsYou(alerts, store.isRead, 2).length <= 2);
 });
 
 test('13: the same state and time give the same alerts in the same order: critical first, then the newest', () => {
@@ -564,15 +558,10 @@ test('the kinds job-hung and limit: a run that hit its time limit, or whose atte
   assert.deepEqual(trackAlerts(EMPTY, deriveAll(stateOf([limit]), NOW), NOW).fresh.map((a) => a.kind), ['job-hung']);
 });
 
-test('alerts of one branch are grouped under one heading, the fleet last; a long command gives an id that fits an address', () => {
-  const alerts = deriveAlerts(stateOf([entry('a', 10), entry('b', 20, { worktree: 'parser', command: 'cargo test -p net', label: 'cargo test -p net' }), waiting('w', 15)], [machine('main'), machine('builder', { status: 'offline', updatedAt: NOW - 5 * MIN }), machine('mini')]), NOW);
-  const groups = groupAlerts(alerts);
-  assert.deepEqual(groups.map((g) => g.title), ['docs', 'parser', 'Fleet']);
-  assert.equal(groups.at(-1).alerts.every((a) => a.group === 'Fleet'), true);
+test('a long command gives a short alert id', () => {
   const long = `cargo test ${'-p x '.repeat(60)}`;
   const [one] = deriveAlerts(stateOf([entry('l', 10, { command: long, label: long })]), NOW);
   assert.ok(one.id.length < 150, one.id);
-  assert.match(decodeURIComponent(encodeURIComponent(`alert:${one.id}`)), /^alert:.{1,200}$/);
   assert.equal(idOf('fail:a', 5), 'fail:a#5');
 });
 

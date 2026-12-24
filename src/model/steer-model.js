@@ -15,12 +15,12 @@ import { awayState, coarse } from './format.js';
 import { desktopWaitMs, hasFailed, isExpectedFail, isFailure, isGroup, isInfra, isLiveEntry, KEEP, machineOf, parentKey, reasonKind, windowOf } from './journal-model.js';
 import { runsOf } from './model.js';
 
-export const SLOW_WAIT_MS = 5 * 60_000; // "waited over 5 min"
+const SLOW_WAIT_MS = 5 * 60_000; // "waited over 5 min"
 export const GATE_REPEAT_LIMIT = 3; // more gates than this for one worktree on one day is a repeat to look at
-export const IDLE_NOTICE_MS = 60_000; // a machine idle this long while jobs wait is listed
+const IDLE_NOTICE_MS = 60_000; // a machine idle this long while jobs wait is listed
 export const IDLE_ALERT_MS = 10 * 60_000; // and this long is a row in Needs attention
-export const P90_MIN_JOBS = 5; // fewer waits than this have no p90 worth showing: the line says how many there are instead
-export const BUSY_CPU_PCT = 50; // a machine whose CPU is this busy now is not idle, whatever the journal says it runs
+const P90_MIN_JOBS = 5; // fewer waits than this have no p90 worth showing: the line says how many there are instead
+const BUSY_CPU_PCT = 50; // a machine whose CPU is this busy now is not idle, whatever the journal says it runs
 const DISPATCH_GRACE_MS = 30_000; // a job that waited less than this waited for the dispatch, not for room
 
 const num = (v) => (Number.isFinite(v) ? v : undefined);

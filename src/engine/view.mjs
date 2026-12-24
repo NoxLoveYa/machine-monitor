@@ -1,7 +1,7 @@
 // The `view` message: everything the app draws, from one state of the monitor (docs/app-protocol.md).
 
 import { awayState, bytes, coarse, degrees, OS_NAME, queueLine, watts } from '../model/format.js';
-import { buildList, groupText, machineWaitingRows } from '../model/list-model.js';
+import { buildList, groupText, machineWaiting } from '../model/list-model.js';
 import { FAILED_FRESH_SEC, finishedAge, gpusOf, groupJobs, isLive, runFailures, sinceSec, visibleJobs } from '../model/model.js';
 import { bellOf } from '../model/notify-model.js';
 import { fleetLede } from '../model/overview-model.js';
@@ -88,7 +88,7 @@ function machinesOf(state, now, { history, jobs, lanes }) {
       battery,
       history: { cpu: column(1), memory: column(2), gpu: column(3) },
       jobs: mine.map((j) => j.id),
-      waiting: machineWaitingRows(state, m, now).map((r) => r.sel),
+      waiting: machineWaiting(state, m),
       facts: machineFacts(m, gpus),
     };
   });

@@ -1,10 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
-import { jobChips, jobTitle, startsWithLauncher, tokenize } from '../src/model/label.js';
-import { buildList } from '../src/model/list-model.js';
-import { deriveAlerts } from '../src/model/notify-model.js';
-import { buildIndex } from '../src/model/palette.js';
+import { jobTitle, startsWithLauncher, tokenize } from '../src/model/label.js';
+import { buildView } from '../src/engine/view.mjs';
+import { deriveAlerts } from './support/alerts.mjs';
 import { normalizeState } from '../src/model/model.js';
 
 // Readable job titles (docs/ux-redesign/layout.md, "Job titles"): the launcher goes, the script or test name stays.
@@ -61,27 +60,26 @@ test('18: a producer label that is not the command is kept; a gate is "gate" wit
   assert.equal(jobTitle({ label: '' }), 'job');
 });
 
-test('M4: the audit table: a wrapper script is a chip, the test name after `--` shows, node\'s value flags are skipped, script blocks are stripped, a cut label is its command', () => {
+test('M4: the audit table: a wrapper script is stripped, the test name after `--` shows, node\'s value flags are skipped, script blocks are stripped, a cut label is its command', () => {
   const e = (command, over = {}) => ({ label: command, command, kind: 'test', class: 'win-run', attempts: [], ...over });
   const table = [
-    ['powershell -NoProfile -File scripts\\tests\\queue.test.ps1', 'queue.test.ps1', []],
-    ['powershell -NoProfile -File scripts\\on-test-desktop.ps1 cargo test -p app-launcher --test m0 some_test -- --nocapture', 'cargo test app-launcher · m0 · some_test', ['test desktop']],
-    ['cargo test -p app-core --test resolver -- resolve_a resolve_b --exact', 'cargo test app-core · resolver · resolve_a +1', []],
-    ['cargo test -p app-core --test resolver -- --test-threads 1 resolve_a', 'cargo test app-core · resolver · resolve_a', []],
-    ['powershell -NoProfile -File scripts\\gate.ps1 -Full', 'gate.ps1 -Full', []],
-    ['node --test', 'node --test', []],
-    ['node --test test/a.test.mjs test/b.test.mjs', 'a.test.mjs +1', []],
-    ['node --test-timeout 60000 test/a.test.mjs', 'a.test.mjs', []],
-    ['powershell -NoProfile -File scripts\\job.ps1 -- cargo test -p x', 'cargo test x', []],
-    ['powershell -NoProfile -Command "& { cargo test -p x }"', 'cargo test x', []],
-    ['pwsh -NoProfile -File scripts/tests/x.test.ps1 -Name "a b"', 'x.test.ps1 -Name a b', []],
-    ['& "C:\\Program Files\\PowerShell\\7\\pwsh.exe" -File x.ps1', 'x.ps1', []],
-    ['   ', 'job', []],
-    ['\u0000\u0001', 'job', []],
+    ['powershell -NoProfile -File scripts\\tests\\queue.test.ps1', 'queue.test.ps1'],
+    ['powershell -NoProfile -File scripts\\on-test-desktop.ps1 cargo test -p app-launcher --test m0 some_test -- --nocapture', 'cargo test app-launcher · m0 · some_test'],
+    ['cargo test -p app-core --test resolver -- resolve_a resolve_b --exact', 'cargo test app-core · resolver · resolve_a +1'],
+    ['cargo test -p app-core --test resolver -- --test-threads 1 resolve_a', 'cargo test app-core · resolver · resolve_a'],
+    ['powershell -NoProfile -File scripts\\gate.ps1 -Full', 'gate.ps1 -Full'],
+    ['node --test', 'node --test'],
+    ['node --test test/a.test.mjs test/b.test.mjs', 'a.test.mjs +1'],
+    ['node --test-timeout 60000 test/a.test.mjs', 'a.test.mjs'],
+    ['powershell -NoProfile -File scripts\\job.ps1 -- cargo test -p x', 'cargo test x'],
+    ['powershell -NoProfile -Command "& { cargo test -p x }"', 'cargo test x'],
+    ['pwsh -NoProfile -File scripts/tests/x.test.ps1 -Name "a b"', 'x.test.ps1 -Name a b'],
+    ['& "C:\\Program Files\\PowerShell\\7\\pwsh.exe" -File x.ps1', 'x.ps1'],
+    ['   ', 'job'],
+    ['\u0000\u0001', 'job'],
   ];
-  for (const [command, title, chips] of table) {
+  for (const [command, title] of table) {
     assert.equal(jobTitle(e(command)), title, JSON.stringify(command));
-    assert.deepEqual(jobChips(e(command, { outcome: 'ok', placement: { kind: 'fastest' }, attempts: [{ n: 1, outcome: 'ok' }] })).map((c) => c.text), chips, `chips of ${JSON.stringify(command)}`);
   }
   assert.equal(jobTitle({}), 'job');
   assert.equal(jobTitle({ label: null, command: null }), 'job');
@@ -103,25 +101,12 @@ test('tokenize and startsWithLauncher', () => {
   assert.equal(startsWithLauncher(''), false);
 });
 
-test('chips: one at most, the most telling first; a cargo --release run says so when nothing else does', () => {
-  const e = (over = {}) => ({ label: 'cargo test -p core', command: 'cargo test -p core', kind: 'test', attempts: [{ n: 1, machine: 'a', outcome: 'ok' }], placement: { kind: 'fastest' }, outcome: 'ok', ...over });
-  assert.deepEqual(jobChips(e()), []);
-  assert.deepEqual(jobChips(e({ attempts: [{ n: 1, outcome: 'ok' }, { n: 2, outcome: 'ok' }] })).map((c) => c.text), ['retried']);
-  assert.deepEqual(jobChips(e({ placement: { kind: 'fallback' }, attempts: [{ n: 1 }, { n: 2 }] })).map((c) => c.text), ['fallback'], 'fallback before retried');
-  assert.deepEqual(jobChips(e({ placement: { kind: 'owner' } })).map((c) => c.text), ['-Local']);
-  assert.deepEqual(jobChips(e({ outcome: 'infra', placement: { kind: 'fallback' }, attempts: [{ n: 1, outcome: 'infra' }, { n: 2 }] })).map((c) => c.text), ['infra'], 'infra first');
-  assert.deepEqual(jobChips(e({ expect: 'fail', outcome: 'failed', exit: 1 })).map((c) => c.text), ['failed as expected']);
-  assert.deepEqual(jobChips(e({ command: 'cargo build --release -p core', label: 'cargo build --release -p core' })).map((c) => c.text), ['release']);
-  assert.deepEqual(jobChips(e({ command: 'cargo build --release -p core', label: 'cargo build --release -p core', attempts: [{ n: 1 }, { n: 2 }] })).map((c) => c.text), ['retried'], 'release gives way to a telling chip');
-  assert.deepEqual(jobChips({ label: 'a process' }), [], 'a process row has no attempts');
-});
-
 // The shared 100-entry fixture and a state of it: no title anywhere starts with a launcher.
 const DIR = new URL('./fixtures/journal-100/', import.meta.url);
 const raw = readdirSync(DIR).filter((f) => f.endsWith('.json') && f !== 'expected.json').map((f) => JSON.parse(readFileSync(new URL(f, DIR), 'utf8')));
 const NOW = Math.max(...raw.map((e) => e.updated)) + 60_000;
 
-test('17: no title (list row, job pane heading, alert, palette result) starts with a launcher, over every label and command of journal-100', () => {
+test('17: no title (job, alert) starts with a launcher, over every label and command of journal-100', () => {
   assert.ok(raw.length >= 100);
   for (const e of raw) {
     for (const text of [e.label, e.command]) {
@@ -141,10 +126,9 @@ test('17: no title (list row, job pane heading, alert, palette result) starts wi
   const failing = entries.filter((e) => e.state === 'done').slice(0, 5).map((e) => ({ ...e, state: 'failed', outcome: 'failed', exit: 1, times: { ...e.times, ended: NOW - 60_000 }, updated: NOW - 60_000 }));
   const state = normalizeState({ generatedAt: NOW, config: { version: 2 }, projects: [], machines: MACHINES, journal: { entries: [...failing, ...entries.filter((e) => !failing.some((f) => f.id === e.id))], sources: [{ machine: 'main', name: 'job-journal', ok: true, entries: entries.length, live: 0, skipped: {} }] } });
   const titles = [
-    ...buildList(state, NOW).rows.map((r) => r.title),
-    ...buildIndex(state, NOW).filter((i) => i.type === 'job').map((i) => i.title),
+    ...buildView(state, NOW, { alerts: deriveAlerts(state, NOW) }).jobs.map((j) => j.title),
     ...deriveAlerts(state, NOW).map((a) => a.title),
   ];
-  assert.ok(titles.length > 50 && deriveAlerts(state, NOW).length > 0);
+  assert.ok(titles.length > 30 && deriveAlerts(state, NOW).length > 0);
   for (const title of titles) assert.doesNotMatch(title, LAUNCHED, title);
 });

@@ -5,10 +5,9 @@
 //   todayOf     one line from steer-model.js: the day's jobs and busy time, wait p90, the time lost
 
 import { awayState, coarse, queueLine } from './format.js';
-import { hasSource } from './journal-model.js';
 import { fleetOf, lastSeen } from './model.js';
 import { machineDown } from './notify-model.js';
-import { countedEntries, dailyOf, dayLine, dayOf, idleOf, idleSignals, lostTime, slotCap, waitFigures } from './steer-model.js';
+import { countedEntries, idleOf, idleSignals, slotCap } from './steer-model.js';
 
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
@@ -75,16 +74,4 @@ export function fleetLede({ running, waiting, lanes = [] }) {
   const lo = facts.slice(0, 2).join('; ');
   const hi = running || waiting ? `${running ? `${running} running` : 'nothing running'}, ${waiting ? `${waiting} waiting` : 'none waiting'}.` : facts.length ? 'Nothing running.' : 'All quiet.';
   return { hi, lo: lo ? `${lo}.` : '' };
-}
-
-// The Today line: "212 jobs · 6h 40m busy · wait p90 6m · 1h 05m lost to failures and hangs"; '' without a job journal or a figure.
-export function todayOf(state, now) {
-  if (!hasSource(state)) return '';
-  // the journal's window is the last 100 jobs, which may reach back days: only the jobs requested today are today's
-  const today = dayOf(now);
-  const entries = countedEntries(state).filter((e) => Number.isFinite(e.times?.requested) && dayOf(e.times.requested) === today);
-  const day = dailyOf(state.machines)?.days.find((d) => d.day === today);
-  const wait = waitFigures(entries, now).all;
-  const lost = lostTime(entries).totalMs;
-  return [day ? dayLine({ ...day, failed: 0, abandoned: 0 }) : '', wait.p90Ms !== null ? `wait p90 ${coarse(wait.p90Ms / 1000)}` : '', lost >= 60_000 ? `${coarse(lost / 1000)} lost to failures and hangs` : ''].filter(Boolean).join(' · ');
 }

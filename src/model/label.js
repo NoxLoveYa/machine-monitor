@@ -4,7 +4,7 @@
 //   jobTitle(e)   the title of a row, a pane heading, an alert and a palette result
 //   jobChips(e)   the one chip a row may carry
 
-import { badgesOf, commandKey, isGroup, waitReasons } from './journal-model.js';
+import { commandKey, isGroup, waitReasons } from './journal-model.js';
 
 const TITLE_MAX = 80;
 const cut = (text, n = TITLE_MAX) => (text.length > n ? `${text.slice(0, n - 1)}…` : text);
@@ -223,17 +223,4 @@ export function shortWhy(e, waiting = false) {
     return kind && kind !== 'other' ? kind : '';
   }
   return PLACEMENT_WORDS[e.placement?.kind] ?? '';
-}
-
-// The chips of a row, one at most: [{ text, tone }]. The most telling first: infra, failed as expected, fail-first run passed,
-// fallback, -Local, retried; then the script that wraps the command ("test desktop"), then a cargo --release run.
-export function jobChips(e) {
-  if (!Array.isArray(e.attempts)) return [];
-  const badges = badgesOf(e);
-  const order = ['infra', 'fail-first run passed', 'failed as expected', 'fallback', '-Local', 'retried'];
-  const pick = order.map((text) => badges.find((b) => b.text === text)).find(Boolean);
-  if (pick) return [pick];
-  const d = describe(collapse(e.command || e.label));
-  if (d.wrapper) return [{ text: d.wrapper, tone: '' }];
-  return d.release ? [{ text: 'release', tone: '' }] : [];
 }

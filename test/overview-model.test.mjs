@@ -1,12 +1,12 @@
-// The Overview as data (public/overview-model.js): the lede, the machine lanes, the Today line, and the counters buildList adds for them.
+// The machine lanes and the lede (src/model/overview-model.js), and what buildList gives the engine of them.
 // Invented names; the entries are the shape src/journal.mjs serves (as in steer-model.test.mjs).
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { normalizeState } from '../src/model/model.js';
 import { buildList } from '../src/model/list-model.js';
-import { fleetLede, lanesOf, todayOf, waitingForOf } from '../src/model/overview-model.js';
-import { deriveAlerts } from '../src/model/notify-model.js';
+import { fleetLede, lanesOf, waitingForOf } from '../src/model/overview-model.js';
+import { deriveAlerts } from './support/alerts.mjs';
 import { slotCap } from '../src/model/steer-model.js';
 
 const NOW = 1_800_000_000_000;
@@ -30,7 +30,6 @@ const stateWith = (entries, machines) => normalizeState({ generatedAt: NOW, conf
 
 // The world of the steering tests: the laptop runs an exclusive job (4 slots, 4 taken), the Mac is idle, a job waits for either.
 const full = () => running({ id: 'r1', placement: { kind: 'fastest', machine: 'laptop', need: { exclusive: true }, room: { jobs: 4, cap: 4 }, skipped: [] }, ranOn: 'laptop', times: { requested: NOW - 30 * MIN, started: NOW - 30 * MIN } });
-const world = (min = 15) => stateWith([full(), waiting(min, { id: 'w1' })], [machine('desk'), machine('laptop'), machine('mac')]);
 
 test('slotCap: the cap of the newest placement that names the machine; none when no entry says', () => {
   const state = stateWith([entry({ id: 'old', times: { requested: NOW - 90 * MIN, started: NOW - 90 * MIN }, placement: { kind: 'fastest', machine: 'laptop', room: { jobs: 1, cap: 2 }, skipped: [] } }), full()], [machine('laptop'), machine('mac')]);
@@ -45,7 +44,7 @@ const packed = (id, n, cap, waiters, over = {}) => [
   ...Array.from({ length: waiters }, (_, i) => waiting(15 + i, { id: `w-${id}${i}`, wait: { since: NOW - (15 + i) * MIN, position: 1, of: waiters, machines: [{ machine: id, why: 'slot cap reached' }] } })),
 ];
 
-test('a machine at its job-slot cap is full, not "idle while waiting": the lane, the Idle counter, the lede and the alert agree (12 of 12 on 32 threads, 8 of 8 on 24)', () => {
+test('a machine at its job-slot cap is full, not "idle while waiting": the lane, the lede and the alert agree (12 of 12 on 32 threads, 8 of 8 on 24)', () => {
   for (const [id, cap, cores] of [['laptop', 12, 32], ['mac', 8, 24]]) {
     const at = (n) => stateWith(packed(id, n, cap, 3), [machine('desk'), machine(id, { health: { cpu: { pct: 30, cores } } })]);
     const state = at(cap);
@@ -53,7 +52,6 @@ test('a machine at its job-slot cap is full, not "idle while waiting": the lane,
     const lane = list.counts.lanes.find((l) => l.id === id);
     assert.deepEqual([lane.running, lane.cap, lane.free], [cap, cap, 0], `${id}: no free slot`);
     assert.equal(lane.idleMs, 0, `${id}: not idle while it has no free slot`);
-    assert.deepEqual(list.counts.idle, [], `${id}: the Idle counter is empty`);
     const lede = fleetLede({ running: list.counts.running, waiting: list.counts.waiting, lanes: list.counts.lanes });
     assert.match(lede.lo, new RegExp(`${nameOf(id)} is full`));
     assert.doesNotMatch(lede.lo, /idle/);
@@ -61,7 +59,6 @@ test('a machine at its job-slot cap is full, not "idle while waiting": the lane,
     // one slot short of the cap and the same threads: it has room, so it is idle while the three wait
     const roomy = buildList(at(cap - 1), NOW);
     assert.ok(roomy.counts.lanes.find((l) => l.id === id).idleMs > 10 * MIN, `${id}: with a slot free it is idle while jobs wait`);
-    assert.deepEqual(roomy.counts.idle.map((i) => i.id), [id]);
     assert.ok(deriveAlerts(at(cap - 1), NOW).some((a) => a.key === `idle:${id}`));
   }
 });
@@ -132,54 +129,9 @@ test('fleetLede: the counters in words, then the steering facts in order (a mach
   assert.equal(fleetLede({ running: 1, waiting: 1, lanes: [lane({ idleMs: 60 * MIN, idleWaiting: 1, name: 'Mac' })] }).lo, 'Mac has been idle 1h 00m while 1 job waits.');
 });
 
-test('todayOf: hidden without a job journal; else the day\'s jobs and busy time, wait p90 and the time lost', () => {
-  assert.equal(todayOf(normalizeState({ generatedAt: NOW, config: { version: 2 }, machines: [machine('desk')] }), NOW), '');
-  const waits = Array.from({ length: 6 }, (_, i) => entry({ id: `d${i}`, times: { requested: NOW - 60 * MIN, started: NOW - 60 * MIN + (i + 1) * 60_000, ended: NOW - 50 * MIN } }));
-  const failed = entry({ id: 'bad', state: 'failed', outcome: 'failed', exit: 101, times: { requested: NOW - 40 * MIN, started: NOW - 40 * MIN, ended: NOW - 30 * MIN }, attempts: [{ n: 1, machine: 'laptop', started: NOW - 40 * MIN, ended: NOW - 30 * MIN, outcome: 'failed', link: [] }] });
-  const day = new Date(NOW);
-  const today = `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, '0')}-${String(day.getDate()).padStart(2, '0')}`;
-  const history = { days: [{ day: today, jobs: 212, busySec: 24_000, failed: 9, abandoned: 2, byMachine: {} }], rows: 1, bad: 0, missing: false };
-  const state = stateWith([...waits, failed], [machine('desk', { history }), machine('laptop')]);
-  assert.equal(todayOf(state, NOW), '212 jobs · 6h 40m busy · wait p90 6m · 10m lost to failures and hangs');
-  const noHistory = stateWith([...waits, failed], [machine('desk'), machine('laptop')]);
-  assert.equal(todayOf(noHistory, NOW), 'wait p90 6m · 10m lost to failures and hangs', 'no history.csv: the figures the journal has');
-});
-
-test('todayOf counts today\'s jobs only: the journal window reaches back days, the wait p90 and the lost time do not', () => {
-  const NOON = new Date(2027, 0, 15, 12, 0, 0).getTime(); // local noon: "today" is the same day for any time zone the tests run in
-  const DAY = 24 * 60 * MIN;
-  const at = (ago) => NOON - ago;
-  const done = (id, ago, waitMin) => entry({ id, times: { requested: at(ago), started: at(ago) + waitMin * MIN, ended: at(ago) + (waitMin + 5) * MIN }, attempts: [{ n: 1, machine: 'laptop', started: at(ago) + waitMin * MIN, ended: at(ago) + (waitMin + 5) * MIN, outcome: 'ok', link: [] }] });
-  const failed = (id, ago) => entry({ id, state: 'failed', outcome: 'failed', exit: 1, times: { requested: at(ago), started: at(ago), ended: at(ago) + 30 * MIN }, attempts: [{ n: 1, machine: 'laptop', started: at(ago), ended: at(ago) + 30 * MIN, outcome: 'failed', link: [] }] });
-  const world = (entries) => normalizeState({ generatedAt: NOON, config: { version: 2 }, projects: [], machines: [machine('desk'), machine('laptop')], journal: { entries, sources: [{ machine: 'desk', name: 'job-journal', ok: true, entries: entries.length, live: 0, skipped: {} }] } });
-  // nothing ran today: failures three days ago are not "lost today"
-  const old = Array.from({ length: 6 }, (_, i) => failed(`old${i}`, 3 * DAY + i * MIN));
-  assert.equal(todayOf(world(old), NOON), '');
-  // a mix: six jobs today that waited 1 to 6 minutes (p90 6m), one failure today (30m lost), and old ones that waited an hour and failed
-  const todays = [...Array.from({ length: 6 }, (_, i) => done(`t${i}`, 60 * MIN + i * MIN, i + 1)), failed('today-bad', 3 * 60 * MIN)];
-  const older = [...Array.from({ length: 6 }, (_, i) => done(`o${i}`, 2 * DAY + i * MIN, 60)), ...old];
-  assert.equal(todayOf(world([...todays, ...older]), NOON), 'wait p90 6m · 30m lost to failures and hangs', 'only today\'s entries are in the figures');
-  assert.equal(todayOf(world(todays), NOON), todayOf(world([...todays, ...older]), NOON), 'the old ones change nothing');
-});
-
-test('buildList counts for the counters: running per machine, the longest wait and the p90, the machines idle while jobs wait', () => {
-  const list = buildList(world(15), NOW);
-  const { counts } = list;
-  assert.deepEqual(counts.runningBy, [{ id: 'laptop', name: 'Laptop', n: 1 }]);
-  assert.equal(counts.waiting, 1);
-  assert.equal(counts.waitLongestSec, 15 * 60);
-  assert.equal(counts.waitP90Sec, null, 'fewer than five waits: no p90');
-  assert.deepEqual(counts.idle.map((i) => [i.id, i.waiting]), [['mac', 1]]);
-  assert.equal(counts.targets.idle, 'machine:mac');
-  const machines = list.sections.find((s) => s.id === 'machines').rows;
-  assert.equal(machines.find((r) => r.sel === 'machine:mac').sub, 'Linux · 0 running · ▲ idle 14m', 'the machine row: running count and the idle flag');
-  assert.equal(machines.find((r) => r.sel === 'machine:laptop').sub, 'Linux · 1 running · 1 waiting for it');
-});
-
-test('the Waiting section lists the longest wait first', () => {
+test('the waiting jobs are listed with the longest wait first', () => {
   const state = stateWith([waiting(5, { id: 'short' }), waiting(40, { id: 'long' }), waiting(20, { id: 'mid' })], [machine('desk'), machine('laptop'), machine('mac')]);
-  const rows = buildList(state, NOW).sections.find((s) => s.id === 'waiting').rows.map((r) => r.sel.split('/').pop());
-  assert.deepEqual(rows, ['long', 'mid', 'short']);
+  assert.deepEqual(buildList(state, NOW).jobs.waiting.map((i) => i.run.e.id), ['long', 'mid', 'short']);
 });
 
 // The slot figure and the idle check count the same jobs: the journal's running attempts (steer-model.js idleCapacity).
@@ -203,7 +155,6 @@ test('a lane\'s slots count running entries whose dispatcher machine does not an
   const lane = list.counts.lanes.find((l) => l.id === 'laptop');
   assert.deepEqual([lane.cap, lane.free], [12, 0], 'twelve of twelve slots are held');
   assert.equal(lane.idleMs, 0, 'and a full machine is not idle');
-  assert.deepEqual(list.counts.idle, []);
   assert.ok(!deriveAlerts(state, NOW).some((a) => a.key === 'idle:laptop'));
 });
 

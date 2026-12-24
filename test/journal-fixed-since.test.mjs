@@ -1,9 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { badgesOf, commandKey, fixedSinceOf, fixedWords, splitStats, statsOf } from '../src/model/journal-model.js';
-import { buildList, resolveSelection } from '../src/model/list-model.js';
-import { fleetOf, groupJobs, mood, normalizeState, runFailures, runsOf } from '../src/model/model.js';
-import { deriveAlerts } from '../src/model/notify-model.js';
+import { commandKey, fixedSinceOf, fixedWords } from '../src/model/journal-model.js';
+import { fleetOf, groupJobs, normalizeState, runFailures, runsOf } from '../src/model/model.js';
+import { deriveAlerts } from './support/alerts.mjs';
 
 // "Fixed since": a failure that a later run of the same command in the same worktree (and project) passed has no alert and is no
 // part of the red counts, and stays in Recently finished with a neutral badge. Small invented entries; the journal-100 fixture is not touched.
@@ -34,34 +33,18 @@ const failures = (state) => deriveAlerts(state, NOW).filter((a) => ['job-failed'
 const sel = (id) => `run:main/job-journal/${id}`;
 const fixedIds = (entries) => [...fixedSinceOf(entries)].map(([e, p]) => `${e.id}<${p.id}`);
 
-test('fail then pass of the same command and worktree: out of Needs attention, not counted anywhere, "fixed since" in Recently finished', () => {
+test('fail then pass of the same command and worktree: no attention, not counted anywhere, linked to the pass', () => {
   const state = stateOf([entry('bad', 14), passed('good', 5)]);
-  const list = buildList(state, NOW);
   assert.deepEqual(attention(state), []);
   assert.equal(failures(state), 0, 'no failure to count');
-  assert.equal(list.sections.find((s) => s.id === 'fleet').rows[0].sub.includes('failed'), false, 'the Overview row');
   assert.equal(fleetOf(state, NOW).find((f) => f.id === 'builder').failed, 0, 'the fleet tile');
   assert.deepEqual(runFailures(state, NOW, 3600), []);
-  assert.equal(mood(state, new Set(), NOW), 'ok');
   assert.equal(groupJobs(state).reduce((n, g) => n + g.counts.failed, 0), 0, 'the project groups');
-  const stats = statsOf(state.journal.entries);
-  assert.equal(stats.machines.builder.failures, 0, 'the Jobs pane machine card');
-  assert.equal(stats.classes['win-run'].failures, 0, 'and the class table');
-  assert.equal(stats.machines.builder.jobs, 2, 'the failed run is still a job that ran');
 
-  const row = list.sections.find((s) => s.id === 'recent').rows.find((r) => r.sel === sel('bad'));
-  assert.ok(row, 'still in Recently finished');
-  assert.deepEqual(row.badges, [{ text: fixedWords(state.journal.entries[1]), tone: '' }]);
-  assert.match(row.badges[0].text, /^fixed since .+/);
-  assert.equal(row.state, 'done');
-  assert.equal(row.tone, 'gray');
-  assert.equal(row.accTone, '');
-  assert.match(row.search, /fixed since/, 'the list search finds it');
-  assert.equal(row.accText, 'failed · exit 101', 'the exit code is still said');
-
-  const picked = resolveSelection(state, sel('bad'), NOW);
-  assert.equal(picked.fixedBy.id, 'good', 'the pane links to the passing run');
-  assert.equal(resolveSelection(state, sel('good'), NOW).fixedBy, null);
+  const fixedBy = (id) => runsOf(state).find((r) => r.e.id === id).fixedBy;
+  assert.equal(fixedBy('bad').id, 'good', 'the failed run knows the run that passed');
+  assert.match(fixedWords(fixedBy('bad')), /^fixed since .+/);
+  assert.ok(!fixedBy('good'));
 });
 
 test('the failure with no later pass stays a failure; one that is fixed leaves the other alone', () => {
@@ -69,7 +52,6 @@ test('the failure with no later pass stays a failure; one that is fixed leaves t
   assert.deepEqual(attention(state), [sel('bad')]);
   assert.equal(failures(state), 1);
   assert.equal(fleetOf(state, NOW).find((f) => f.id === 'builder').failed, 1);
-  assert.equal(statsOf(state.journal.entries).machines.builder.failures, 1);
 });
 
 test('a pass of a different command, worktree or project never clears; a pass before the failure or at the same end time does not either', () => {
@@ -118,10 +100,6 @@ test('a time limit and an infra failure are fixed since too; the first later pas
   const state = stateOf(entries);
   assert.deepEqual(attention(state), []);
   assert.equal(failures(state), 0);
-  const row = buildList(state, NOW).sections.find((s) => s.id === 'recent').rows.find((r) => r.sel === sel('infra'));
-  assert.deepEqual(row.badges.map((b) => b.tone), [''], 'one chip, the fixed-since words: the infra chip is gone, and it is no longer amber');
-  assert.notEqual(row.accTone, 'orange');
-  assert.notEqual(row.st, 'warn');
 });
 
 test('an expect "fail" entry is unchanged: failed as expected, or a warning when it passed, and it is never a pass either', () => {
@@ -129,9 +107,6 @@ test('an expect "fail" entry is unchanged: failed as expected, or a warning when
   const later = passed('later', 5);
   assert.deepEqual(fixedIds([expected, later]), [], 'a failed-as-expected run is not "fixed since"');
   const state = stateOf([expected, later]);
-  const row = buildList(state, NOW).sections.find((s) => s.id === 'recent').rows.find((r) => r.sel === sel('expected'));
-  assert.deepEqual(row.badges, [{ text: 'failed as expected', tone: '' }]);
-  assert.equal(resolveSelection(state, sel('expected'), NOW).fixedBy, null);
 
   // the fail-first run that passed is still an amber warning, and its pass clears nothing
   const surprise = passed('surprise', 5, { expect: 'fail' });
@@ -139,34 +114,28 @@ test('an expect "fail" entry is unchanged: failed as expected, or a warning when
   assert.deepEqual(fixedIds([bad, surprise]), []);
   const warn = stateOf([bad, surprise]);
   assert.deepEqual(attention(warn).sort(), [sel('bad'), sel('surprise')]);
-  const sr = buildList(warn, NOW).sections.find((s) => s.id === 'recent').rows.find((r) => r.sel === sel('surprise'));
-  assert.deepEqual(sr.badges, [{ text: 'fail-first run passed', tone: 'orange' }]);
   assert.equal(failures(warn), 1);
 
   // a fail-first run that could not start (exit 127) is a failure with no "expect" words: the rule leaves it as it is
   const noStart = entry('nostart', 30, { expect: 'fail', exit: 127 });
   assert.deepEqual(fixedIds([noStart, later]), []);
   assert.equal(failures(stateOf([noStart, later])), 1);
-  assert.deepEqual(badgesOf(expected), [{ text: 'failed as expected', tone: '' }]);
 });
 
 const GATE = (over = {}) => entry('g1', 30, { kind: 'group', class: 'gate', label: 'gate on builder', command: 'gate.ps1 -Machine builder', exit: 1, attempts: [], ranOn: null, placement: { kind: 'pinned', machine: 'builder', skipped: [] }, ...over });
 const child = (id, ago, over = {}) => entry(id, ago, { parent: 'g1', command: `cargo test -p ${id}`, label: `cargo test -p ${id}`, ...over });
 const fix = (id, ago, over = {}) => passed(`${id}-fix`, ago, { command: `cargo test -p ${id}`, label: `cargo test -p ${id}`, ...over });
 
-test('a gate with one fixed child (and nothing failing for real) is fixed since: no attention, no count, a badge on the gate', () => {
+test('a gate with one fixed child (and nothing failing for real) is fixed since: no attention, no count', () => {
   const entries = [GATE(), child('c1', 29), fix('c1', 5)];
   const state = stateOf(entries);
   assert.deepEqual(attention(state), []);
-  const list = buildList(state, NOW);
   assert.equal(failures(state), 0);
   assert.deepEqual(runFailures(state, NOW, 3600), []);
   assert.equal(fleetOf(state, NOW).find((f) => f.id === 'builder').failed, 0);
   const gate = runsOf(state).find((r) => r.e.id === 'g1');
   assert.equal(gate.fixedBy.id, 'c1-fix', 'the gate links to the run that fixed its job');
   assert.equal(gate.j.state, 'done');
-  const row = list.sections.find((s) => s.id === 'recent').rows.find((r) => r.sel === sel('g1'));
-  assert.equal(row.badges[0].text, fixedWords(gate.fixedBy));
   // fixed and expected children together: still fixed (the gate is not "expected" alone: a child was fixed)
   const mixed = stateOf([GATE(), child('c1', 29), fix('c1', 5), child('c2', 28, { expect: 'fail' })]);
   assert.deepEqual(attention(mixed), []);
@@ -195,18 +164,9 @@ test('a gate is not fixed while a child still fails; its own later pass of the s
 test('the totals agree everywhere: one fixed and one open failure', () => {
   const entries = [entry('a', 40, { command: 'cargo test -p a' }), passed('a-fix', 10, { command: 'cargo test -p a' }), entry('b', 12, { command: 'cargo test -p b' })];
   const state = stateOf(entries);
-  const list = buildList(state, NOW);
   assert.equal(failures(state), 1);
   assert.deepEqual(attention(state), [sel('b')]);
-  assert.doesNotMatch(list.sections.find((s) => s.id === 'fleet').rows[0].sub, /failed/, 'failures are alerts: the Overview row does not say them');
   assert.equal(fleetOf(state, NOW).find((f) => f.id === 'builder').failed, 1);
   assert.equal(groupJobs(state).reduce((n, g) => n + g.counts.failed, 0), 1);
-  const stats = statsOf(state.journal.entries);
-  assert.equal(stats.machines.builder.failures, 1);
-  assert.equal(stats.classes['win-run'].failures, 1);
   assert.equal(runFailures(state, NOW, 3600).length, 1);
-  assert.equal(mood(state, new Set(), NOW), 'bad');
-  // splitStats alone keeps the plain counting rules (the shared fixture's table); the page passes the fixed map
-  assert.equal(splitStats(state.journal.entries).machines.builder.failures, 2);
-  assert.equal(splitStats(state.journal.entries, 100, fixedSinceOf(state.journal.entries)).machines.builder.failures, 1);
 });
