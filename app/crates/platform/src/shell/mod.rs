@@ -14,17 +14,22 @@ use std::{
     panic::{AssertUnwindSafe, catch_unwind},
     ptr,
     rc::Rc,
-    sync::{Arc, Mutex, MutexGuard, mpsc},
+    sync::{Arc, Mutex, MutexGuard, OnceLock, mpsc},
     thread::{self, JoinHandle},
 };
 
 use windows_sys::Win32::{
     Foundation::{HWND, LPARAM, LRESULT, WPARAM},
     System::LibraryLoader::GetModuleHandleW,
-    UI::WindowsAndMessaging::{
-        CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW, MSG,
-        PostMessageW, PostQuitMessage, RegisterClassExW, SendMessageW, TranslateMessage, WM_APP,
-        WM_CLOSE, WM_ENDSESSION, WM_HOTKEY, WM_QUERYENDSESSION, WNDCLASSEXW, WS_OVERLAPPED,
+    UI::{
+        HiDpi::{GetDpiForSystem, GetDpiForWindow, GetSystemMetricsForDpi},
+        WindowsAndMessaging::{
+            CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, FindWindowW,
+            GetMessageW, MSG, PostMessageW, PostQuitMessage, RegisterClassExW,
+            RegisterWindowMessageW, SM_CXSMICON, SendMessageW, TranslateMessage, WM_APP, WM_CLOSE,
+            WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ENDSESSION, WM_HOTKEY, WM_QUERYENDSESSION,
+            WM_SETTINGCHANGE, WNDCLASSEXW, WS_OVERLAPPED,
+        },
     },
 };
 
@@ -58,11 +63,36 @@ pub enum Event {
     NoticeClicked(String),
     /// Windows is signing out or shutting down: save now, the process may be ended right after.
     SessionEnding,
+    /// The screens, their scaling or the taskbar may have changed: [`tray_icon_size`] may give another size.
+    DisplayChanged,
+}
+
+/// The pixels of a tray icon: the small icon at the scaling of the monitor with the taskbar.
+pub fn tray_icon_size() -> u32 {
+    let taskbar = wide("Shell_TrayWnd");
+    // SAFETY: a NUL-terminated class name; the other calls take any value and fail with 0.
+    let size = unsafe {
+        let dpi = match GetDpiForWindow(FindWindowW(taskbar.as_ptr(), ptr::null())) {
+            0 => GetDpiForSystem(),
+            dpi => dpi,
+        };
+        GetSystemMetricsForDpi(SM_CXSMICON, dpi)
+    };
+    u32::try_from(size).ok().filter(|s| *s > 0).unwrap_or(16)
+}
+
+/// What Explorer sends every top-level window when it made its taskbar again, also after a change of scaling.
+fn taskbar_created() -> u32 {
+    static MESSAGE: OnceLock<u32> = OnceLock::new();
+    let name = wide("TaskbarCreated");
+    // SAFETY: a NUL-terminated string that outlives the call.
+    *MESSAGE.get_or_init(|| unsafe { RegisterWindowMessageW(name.as_ptr()) })
 }
 
 #[derive(Default)]
 struct Shared {
     model: Mutex<Option<TrayModel>>,
+    icons: Mutex<Option<Icons>>,
     notices: Mutex<Vec<Notice>>,
 }
 
@@ -122,6 +152,12 @@ impl Shell {
     /// Changes icon, tooltip and menu. A model equal to the one on screen does nothing.
     pub fn set_tray(&self, model: TrayModel) {
         *lock(&self.shared.model) = Some(model);
+        self.post(WM_REFRESH);
+    }
+
+    /// Takes other icons, for another size.
+    pub fn set_icons(&self, icons: Icons) {
+        *lock(&self.shared.icons) = Some(icons);
         self.post(WM_REFRESH);
     }
 
@@ -310,6 +346,9 @@ unsafe extern "system" fn window_proc(
     match msg {
         WM_REFRESH => {
             if let Some(shared) = SHARED.with(|s| s.borrow().clone()) {
+                if let Some(icons) = lock(&shared.icons).take() {
+                    tray::set_icons(icons);
+                }
                 if let Some(model) = lock(&shared.model).take() {
                     tray::apply(model);
                 }
@@ -352,8 +391,15 @@ unsafe extern "system" fn window_proc(
             }
             0
         }
-        // SAFETY: forwards the arguments this procedure received.
-        _ => unsafe { DefWindowProcW(window, msg, wparam, lparam) },
+        _ => {
+            if matches!(msg, WM_DISPLAYCHANGE | WM_DPICHANGED | WM_SETTINGCHANGE)
+                || msg == taskbar_created()
+            {
+                emit(Event::DisplayChanged);
+            }
+            // SAFETY: forwards the arguments this procedure received.
+            unsafe { DefWindowProcW(window, msg, wparam, lparam) }
+        }
     }
 }
 
@@ -362,7 +408,6 @@ pub(crate) mod tests {
     use std::{
         os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
         sync::mpsc::Receiver,
-        time::Duration,
     };
 
     use windows_sys::Win32::{
@@ -513,12 +558,12 @@ pub(crate) mod tests {
         send(WM_CLOSE, 0);
         send(WM_HOTKEY, 1);
         send(WM_SHOW, 0);
-        for expected in [Event::SessionEnding, Event::Hotkey, Event::Open] {
-            assert_eq!(
-                events.recv_timeout(Duration::from_secs(10)).unwrap(),
-                expected
-            );
-        }
+        send(WM_DISPLAYCHANGE, 0);
+        // A sent message is handled when the send returns. Windows may send display messages of its own.
+        let (display, rest): (Vec<_>, Vec<_>) =
+            events.try_iter().partition(|e| *e == Event::DisplayChanged);
+        assert!(!display.is_empty());
+        assert_eq!(rest, [Event::SessionEnding, Event::Hotkey, Event::Open]);
     }
 
     #[test]

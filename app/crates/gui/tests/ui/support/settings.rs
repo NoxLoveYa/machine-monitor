@@ -5,7 +5,7 @@ use std::{
     rc::Rc,
 };
 
-use gui::prefs::{Hotkey, HotkeyError, Prefs, Settings};
+use gui::prefs::{Hotkey, HotkeyError, Prefs, Settings, Trouble};
 use slint::ComponentHandle;
 
 use super::{Ctx, settle};
@@ -20,7 +20,7 @@ pub struct Kept {
     pub taken: RefCell<Option<Hotkey>>,
     /// Nothing can be written.
     pub broken: Cell<bool>,
-    pub troubles: Vec<String>,
+    pub troubles: Vec<Trouble>,
 }
 
 impl Kept {
@@ -51,6 +51,7 @@ impl Prefs for Kept {
             !self.recording.get(),
             "the old key is back before a new one is set"
         );
+        self.settings.borrow_mut().hotkey_off = key.is_none();
         let Some(key) = key else {
             self.has_key.set(false);
             return Ok(());
@@ -68,7 +69,7 @@ impl Prefs for Kept {
         assert_ne!(self.recording.replace(on), on, "told once");
     }
 
-    fn troubles(&self) -> Vec<String> {
+    fn troubles(&self) -> Vec<Trouble> {
         self.troubles.clone()
     }
 }

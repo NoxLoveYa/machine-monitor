@@ -14,7 +14,7 @@ use tray_icon::{
 
 use super::{Event, emit};
 
-/// A square-or-not picture, 4 bytes per pixel. Windows scales it to the tray's size; 32x32 or more stays sharp.
+/// A square-or-not picture, 4 bytes per pixel. Windows scales it to the tray's size ([`super::tray_icon_size`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Rgba {
     pub width: u32,
@@ -160,6 +160,30 @@ fn icon(rgba: Rgba) -> io::Result<Icon> {
     Icon::from_rgba(rgba.pixels, rgba.width, rgba.height).map_err(io::Error::other)
 }
 
+fn all(icons: Icons) -> io::Result<[Icon; 3]> {
+    Ok([
+        icon(icons.quiet)?,
+        icon(icons.working)?,
+        icon(icons.attention)?,
+    ])
+}
+
+/// Other pictures for the same states.
+pub(super) fn set_icons(icons: Icons) {
+    TRAY.with(|t| {
+        let mut tray = t.borrow_mut();
+        let Some(tray) = tray.as_mut() else { return };
+        let shown = all(icons).and_then(|icons| {
+            let now = icons[tray.shown.state as usize].clone();
+            tray.icons = icons;
+            tray.icon.set_icon(Some(now)).map_err(io::Error::other)
+        });
+        if let Err(e) = shown {
+            log::warn!("cannot set the tray icon: {e}");
+        }
+    });
+}
+
 fn menu(entries: &[MenuEntry]) -> io::Result<(Menu, Vec<Item>)> {
     let menu = Menu::new();
     let items: Vec<Item> = entries.iter().map(Item::new).collect();
@@ -211,11 +235,7 @@ fn on_menu(clicked: &MenuId) {
 
 /// Creates the tray icon of the calling thread, which must pump messages.
 pub(super) fn create(icons: Icons, model: TrayModel) -> io::Result<()> {
-    let icons = [
-        icon(icons.quiet)?,
-        icon(icons.working)?,
-        icon(icons.attention)?,
-    ];
+    let icons = all(icons)?;
     let (menu, items) = menu(&model.menu)?;
     set_handlers();
     let tray = TrayIconBuilder::new()

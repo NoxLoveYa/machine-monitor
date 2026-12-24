@@ -14,16 +14,18 @@ pub use memory::InMemory;
 use super::{App, on};
 use crate::{
     LicenceLine, MainWindow, Screen, SettingsUi, Tokens,
-    prefs::{Prefs, Settings},
+    prefs::{Prefs, Settings, Trouble, TroubleKind},
 };
 
 #[derive(Default)]
 pub(crate) struct SettingsState {
     /// Windows shows its apps dark.
     system_dark: bool,
+    /// Started light, whatever the setting says, until a theme is picked.
+    light: bool,
     key: key::KeyState,
     /// What went wrong at the start and was not closed yet.
-    troubles: Vec<String>,
+    troubles: Vec<Trouble>,
 }
 
 const THEMES: [Theme; 3] = [Theme::System, Theme::Dark, Theme::Light];
@@ -36,12 +38,11 @@ enum Fix {
 }
 
 impl Fix {
-    // shortcut: told from the words, because `Prefs::troubles` gives sentences only; a kind beside each would be sure.
-    fn of(trouble: &str) -> Self {
-        if trouble.to_lowercase().contains("key") {
-            Self::Key
-        } else {
-            Self::Folder
+    fn of(kind: TroubleKind) -> Option<Self> {
+        match kind {
+            TroubleKind::Key => Some(Self::Key),
+            TroubleKind::File => Some(Self::Folder),
+            TroubleKind::Other => None,
         }
     }
 
@@ -63,6 +64,7 @@ impl App {
         ui.set_version(env!("CARGO_PKG_VERSION").into());
         on!(self, ui, on_theme_picked, |a, i| {
             let theme = usize::try_from(i).ok().and_then(|i| THEMES.get(i));
+            a.state.borrow_mut().settings.light = false;
             a.change(|s| s.theme = theme.copied().unwrap_or_default());
             a.apply_theme();
         });
@@ -99,12 +101,24 @@ impl App {
         self.apply_theme();
     }
 
+    /// Light, whatever the setting says, until a theme is picked (`--light`).
+    pub fn start_light(&self) {
+        self.state.borrow_mut().settings.light = true;
+        self.apply_theme();
+    }
+
     fn apply_theme(&self) {
-        let dark = match self.prefs().settings().theme {
-            Theme::System => self.state.borrow().settings.system_dark,
-            Theme::Dark => true,
-            Theme::Light => false,
+        let theme = self.prefs().settings().theme;
+        let (system_dark, light) = {
+            let settings = &self.state.borrow().settings;
+            (settings.system_dark, settings.light)
         };
+        let dark = !light
+            && match theme {
+                Theme::System => system_dark,
+                Theme::Dark => true,
+                Theme::Light => false,
+            };
         if let Some(window) = self.window.upgrade() {
             // The window tells when it changed: `theme_changed`.
             window.global::<Tokens<'_>>().set_dark(dark);
@@ -126,11 +140,11 @@ impl App {
 
     fn fix_trouble(&self) {
         let trouble = self.state.borrow().settings.troubles.first().cloned();
-        let Some(trouble) = trouble else {
+        let Some(fix) = trouble.and_then(|trouble| Fix::of(trouble.kind)) else {
             return;
         };
         self.close_trouble();
-        match Fix::of(&trouble) {
+        match fix {
             Fix::Key => {
                 if let Some(window) = self.window.upgrade() {
                     window.global::<SettingsUi<'_>>().set_to_key(true);
@@ -162,13 +176,10 @@ impl App {
             return;
         };
         let trouble = self.state.borrow().settings.troubles.first().cloned();
-        let trouble = trouble.unwrap_or_default();
-        let action = match trouble.as_str() {
-            "" => "",
-            trouble => Fix::of(trouble).words(),
-        };
+        let action = trouble.as_ref().and_then(|t| Fix::of(t.kind));
+        let action = action.map_or("", Fix::words);
         let ui = window.global::<SettingsUi<'_>>();
-        ui.set_trouble(trouble.into());
+        ui.set_trouble(trouble.map(|t| t.words).unwrap_or_default().into());
         ui.set_trouble_action(action.into());
     }
 

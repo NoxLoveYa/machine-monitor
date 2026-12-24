@@ -1,6 +1,9 @@
 //! The settings: the recorder of the key, the theme, and what is kept.
 
-use gui::{Screen, SettingsUi, Tokens, prefs::Settings};
+use gui::{
+    Screen, SettingsUi, Tokens,
+    prefs::{Settings, Trouble, TroubleKind},
+};
 use platform::settings::Theme;
 use slint::{
     ComponentHandle,
@@ -142,6 +145,31 @@ fn a_key_can_be_cleared_and_recorded_again() {
     hold(&c, &[CTRL, F9]);
     assert!(kept.has_key.get());
     assert_eq!(key_text(&c), "Ctrl+F9");
+
+    // No key at the start, as it was left, is said.
+    let off = Settings {
+        hotkey_off: true,
+        ..Settings::default()
+    };
+    Kept {
+        settings: off.into(),
+        ..Kept::default()
+    }
+    .given_to(&c);
+    assert_eq!(key_text(&c), "No key");
+}
+
+#[test]
+fn a_light_start_stays_light_until_a_theme_is_picked() {
+    let c = Ctx::with(samples::busy());
+    c.app.start_light();
+    Kept::default().given_to(&c);
+    on_settings(&c);
+    c.app.set_system_dark(true);
+    assert!(!is_dark(&c));
+    c.click_on(RadioButton, "Dark");
+    c.click_on(RadioButton, "System");
+    assert!(is_dark(&c));
 }
 
 #[test]
@@ -198,8 +226,9 @@ fn trouble_of_the_start_is_told_one_by_one_and_can_be_fixed() {
     let c = Ctx::with(samples::busy());
     Kept {
         troubles: vec![
-            "The key Ctrl+Alt+M belongs to another program.".into(),
-            "The settings file is broken, so the usual ones are in force.".into(),
+            Trouble::new(TroubleKind::Key, "Ctrl+Alt+M belongs to another program."),
+            Trouble::new(TroubleKind::File, "The settings file is broken."),
+            Trouble::new(TroubleKind::Other, "No key can be read."),
         ],
         ..Kept::default()
     }
@@ -210,14 +239,17 @@ fn trouble_of_the_start_is_told_one_by_one_and_can_be_fixed() {
             .get_trouble()
             .to_string()
     };
-    assert!(trouble(&c).starts_with("The key"));
+    assert!(trouble(&c).starts_with("Ctrl+Alt+M"));
     c.click_on(Button, "Choose a key");
     assert_eq!(c.screen(), Screen::Settings);
     assert!(focused(&c.window).starts_with("Key for this window"));
     assert!(trouble(&c).starts_with("The settings file"));
     c.click_on(Button, "Open its folder");
     assert_eq!(c.host.opened.borrow().len(), 1);
-    assert_eq!(trouble(&c), "");
+    // Nothing helps against the last one, whatever its words: no button.
+    assert_eq!(trouble(&c), "No key can be read.");
+    let ui = c.window.global::<SettingsUi<'_>>();
+    assert_eq!(ui.get_trouble_action(), "");
 }
 
 #[test]

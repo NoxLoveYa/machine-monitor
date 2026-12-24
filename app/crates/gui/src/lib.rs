@@ -12,10 +12,7 @@ use std::{
 use platform::single_instance;
 use slint::{
     ComponentHandle,
-    winit_030::{
-        EventResult, WinitWindowAccessor,
-        winit::{event::WindowEvent, window::Theme},
-    },
+    winit_030::{EventResult, WinitWindowAccessor, winit::event::WindowEvent},
 };
 
 pub mod app;
@@ -138,7 +135,6 @@ pub fn run(launch: Launch) -> Result<(), Box<dyn Error>> {
     if custom_frame {
         frame::connect(&window);
     }
-    window.global::<Tokens<'_>>().set_dark(!launch.light);
     let (light, tray) = (launch.light, launch.tray);
     let wire = Rc::new(Native {
         launch,
@@ -150,7 +146,10 @@ pub fn run(launch: Launch) -> Result<(), Box<dyn Error>> {
     };
     let app = App::new(&window, wire.clone(), Rc::new(host));
     hook_window(&window, &app);
-    desktop::start(&window, &app, light)?;
+    if light {
+        app.start_light();
+    }
+    desktop::start(&window, &app)?;
     APP.with(|slot| *slot.borrow_mut() = Some((app.clone(), wire.clone())));
     wire.restart();
     if tray {
@@ -195,7 +194,6 @@ fn hook_window(window: &MainWindow, app: &Rc<App>) {
             // An open menu takes the wheel from the page: the page scrolls, and the menu does not stay behind.
             WindowEvent::MouseWheel { .. } => app.close_card_menu(),
             WindowEvent::Focused(true) => app.refresh_reduced_motion(),
-            WindowEvent::ThemeChanged(theme) => desktop::system_theme(*theme == Theme::Dark),
             WindowEvent::RedrawRequested => {
                 desktop::drawing();
                 // Slint draws after this hook, so the picture is there at the next turn of the loop.

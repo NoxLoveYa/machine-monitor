@@ -20,23 +20,25 @@ use std::{
 
 use platform::{
     autostart::Autostart,
-    settings::Theme,
-    shell::{Event as ShellEvent, Notice, Shell},
+    shell::{Event as ShellEvent, Notice, Shell, tray_icon_size},
     window::{self, Toggle},
 };
 use slint::{
     CloseRequestResponse, ComponentHandle, Timer, TimerMode,
     winit_030::winit::{
         self,
+        dpi::PhysicalSize,
+        platform::windows::{IconExtWindows, WindowExtWindows},
         raw_window_handle::{HasWindowHandle, RawWindowHandle},
     },
 };
 
 use crate::{
-    App, Frame, MainWindow, Screen, Tokens,
-    app::Focus,
+    App, Frame, MainWindow,
+    app::Notices,
+    draw::icon::tray_icons,
     prefs::Prefs,
-    protocol::{self, Message, Target},
+    protocol::{self, Message},
     source::Event,
 };
 
@@ -109,13 +111,24 @@ struct Desktop {
     shell: Rc<Shell>,
     prefs: Rc<Store>,
     status: RefCell<tray::Status>,
-    /// The notice on the screen and what it is about.
-    notice: RefCell<Option<(String, Target)>>,
-    system_dark: Cell<bool>,
-    /// `--light`: until another theme is chosen.
-    light: Cell<bool>,
-    theme: Cell<Theme>,
+    /// The pixels of the tray icons now.
+    icon_size: Cell<u32>,
     uncloak: Timer,
+}
+
+/// The app's notices go to the tray. A click comes back as [`ShellEvent::NoticeClicked`].
+struct TrayNotices;
+
+impl Notices for TrayNotices {
+    fn show(&self, notice: &protocol::Notice) {
+        with(|d| {
+            d.shell.notify(Notice {
+                id: notice.id.clone(),
+                title: notice.title.clone(),
+                text: notice.text.clone(),
+            });
+        });
+    }
 }
 
 thread_local! {
@@ -143,9 +156,8 @@ fn quit() {
 }
 
 /// Puts the tray icon up, registers the key and makes closing the window hide it.
-pub(crate) fn start(window: &MainWindow, app: &Rc<App>, light: bool) -> io::Result<()> {
+pub(crate) fn start(window: &MainWindow, app: &Rc<App>) -> io::Result<()> {
     let (stored, troubles) = Stored::load(platform::paths::settings_file());
-    let theme = stored.theme();
     let os = Os {
         handle: Arc::default(),
         seen: Arc::default(),
@@ -154,7 +166,9 @@ pub(crate) fn start(window: &MainWindow, app: &Rc<App>, light: bool) -> io::Resu
     };
     let for_shell = os.clone();
     let status = tray::Status::default();
-    let shell = Shell::start(NAME, tray::icons(), status.model(false), move |event| {
+    let icon_size = tray_icon_size();
+    let icons = tray_icons(icon_size);
+    let shell = Shell::start(NAME, icons, status.model(false), move |event| {
         shell_event(&for_shell, event);
     })?;
     let shell = Rc::new(shell);
@@ -163,10 +177,10 @@ pub(crate) fn start(window: &MainWindow, app: &Rc<App>, light: bool) -> io::Resu
         .inspect_err(|e| log::warn!("cannot reach the autostart entry: {e}"))
         .ok();
     let system = Windows {
-        shell: Rc::clone(&shell),
+        shell: Rc::downgrade(&shell),
         autostart,
     };
-    let changed = Box::new(|_: &_| with(Desktop::settings_changed));
+    let changed = Box::new(|_: &_| with(Desktop::update_tray));
     let prefs = Rc::new(Store::new(
         Arc::clone(&os.stored),
         Box::new(system),
@@ -181,14 +195,14 @@ pub(crate) fn start(window: &MainWindow, app: &Rc<App>, light: bool) -> io::Resu
         shell,
         prefs,
         status: RefCell::new(status),
-        notice: RefCell::default(),
-        system_dark: Cell::new(true),
-        light: Cell::new(light),
-        theme: Cell::new(theme),
+        icon_size: Cell::new(icon_size),
         uncloak: Timer::default(),
     });
     desktop.update_tray();
+    let prefs = Rc::clone(&desktop.prefs);
     DESKTOP.with(|d| *d.borrow_mut() = Some(desktop));
+    app.set_notices(Rc::new(TrayNotices));
+    app.set_prefs(prefs);
 
     window.global::<Frame<'_>>().on_close(put_away);
     window.window().on_close_requested(|| {
@@ -237,14 +251,6 @@ pub(crate) fn drawing() {
     });
 }
 
-/// Windows changed its theme.
-pub(crate) fn system_theme(dark: bool) {
-    with(|d| {
-        d.system_dark.set(dark);
-        d.apply_theme();
-    });
-}
-
 /// Runs on the shell's thread.
 fn shell_event(os: &Os, event: ShellEvent) {
     match event {
@@ -265,10 +271,14 @@ fn shell_event(os: &Os, event: ShellEvent) {
         ShellEvent::NoticeClicked(id) => {
             os.raise();
             on_ui(move |d| {
-                d.open_notice(&id);
+                // The notice about autostart has no id: the window is all there is to show.
+                if !id.is_empty() {
+                    d.app.notice_clicked(&id);
+                }
                 d.shown();
             });
         }
+        ShellEvent::DisplayChanged => on_ui(Desktop::fit_icons),
         ShellEvent::Menu(tray::AUTOSTART) => on_ui(Desktop::toggle_autostart),
         ShellEvent::Menu(tray::QUIT) => on_ui(|_| quit()),
         ShellEvent::SessionEnding => {
@@ -280,17 +290,16 @@ fn shell_event(os: &Os, event: ShellEvent) {
     }
 }
 
-/// Shows what a notice is about.
-fn open_target(app: &App, target: &Target) {
-    match target.kind.as_str() {
-        "job" => app.open_page(&target.id),
-        "machine" => {
-            app.look_at(Focus::Machine(target.id.clone()));
-            app.go(Screen::Now);
-        }
-        "project" => app.go(Screen::Jobs),
-        _ => app.go(Screen::Now),
-    }
+/// The icon that `build.rs` puts into the exe, for the taskbar and Alt+Tab.
+fn set_window_icon(os_window: &winit::window::Window) {
+    let small = tray_icon_size();
+    let icon = |pixels: u32| {
+        winit::window::Icon::from_resource(1, Some(PhysicalSize::new(pixels, pixels)))
+            .inspect_err(|e| log::debug!("the exe has no icon: {e}"))
+            .ok()
+    };
+    os_window.set_window_icon(icon(small));
+    os_window.set_taskbar_icon(icon(small * 2));
 }
 
 fn handle_of(os_window: &winit::window::Window) -> Option<isize> {
@@ -307,9 +316,9 @@ impl Desktop {
             return;
         };
         self.os.handle.store(handle, Ordering::Release);
-        self.system_dark
-            .set(os_window.theme() != Some(winit::window::Theme::Light));
-        self.apply_theme();
+        self.app
+            .set_system_dark(os_window.theme() != Some(winit::window::Theme::Light));
+        set_window_icon(os_window);
         let place = lock(&self.os.stored).window();
         match place {
             Some(bounds) => {
@@ -362,7 +371,6 @@ impl Desktop {
             Event::Message(message) => match &**message {
                 Message::View(view) => status.heard(&view.sentence, &view.counts),
                 Message::Problem(problem) => status.problem(&problem.title),
-                Message::Notice(notice) => return self.notify(notice),
                 _ => return,
             },
             Event::Status { sentence, counts } => status.heard(sentence, counts),
@@ -373,54 +381,26 @@ impl Desktop {
         self.update_tray();
     }
 
-    /// A tray notice, unless the user looks at the window anyway.
-    fn notify(&self, notice: &protocol::Notice) {
-        if !self.prefs.settings().notices || self.os.window().is_some_and(window::is_in_front) {
-            return;
-        }
-        self.shell.notify(Notice {
-            id: notice.id.clone(),
-            title: notice.title.clone(),
-            text: notice.text.clone(),
-        });
-        *self.notice.borrow_mut() = Some((notice.id.clone(), notice.target.clone()));
-    }
-
-    fn open_notice(&self, id: &str) {
-        let notice = self.notice.borrow().clone();
-        if let Some((of, target)) = notice
-            && of == id
-        {
-            open_target(&self.app, &target);
-        }
-    }
-
     fn toggle_autostart(&self) {
         let mut settings = self.prefs.settings();
         settings.start_with_windows = !settings.start_with_windows;
-        // The window may be hidden, so it is a notice.
-        if let Err(text) = self.prefs.set(&settings) {
-            self.shell.notify(Notice {
+        match self.prefs.set(&settings) {
+            // The settings page may be open.
+            Ok(()) => self.app.refresh(),
+            // The window may be hidden, so it is a notice.
+            Err(text) => self.shell.notify(Notice {
                 id: String::new(),
                 title: "Machine monitor".into(),
                 text,
-            });
+            }),
         }
     }
 
-    fn settings_changed(&self) {
-        let theme = self.prefs.settings().theme;
-        if self.theme.replace(theme) != theme {
-            self.light.set(false);
-            self.apply_theme();
-        }
-        self.update_tray();
-    }
-
-    fn apply_theme(&self) {
-        let dark = !self.light.get() && prefs::dark(self.theme.get(), self.system_dark.get());
-        if let Some(main) = self.window.upgrade() {
-            main.global::<Tokens<'_>>().set_dark(dark);
+    /// The taskbar may show icons of another size now.
+    fn fit_icons(&self) {
+        let size = tray_icon_size();
+        if self.icon_size.replace(size) != size {
+            self.shell.set_icons(tray_icons(size));
         }
     }
 

@@ -1,6 +1,6 @@
 //! What the tray shows: the icon's state, the tooltip and the menu.
 
-use platform::shell::{IconState, Icons, MenuEntry, Rgba, TrayModel};
+use platform::shell::{IconState, MenuEntry, TrayModel};
 
 use crate::protocol::Counts;
 
@@ -71,28 +71,6 @@ impl Status {
                 action(QUIT, "Quit"),
             ],
         }
-    }
-}
-
-/// Stand-ins, a dot each, until the app has icons of its own.
-pub(super) fn icons() -> Icons {
-    let dot = |r: u8, g: u8, b: u8| {
-        let pixels = (0..32 * 32)
-            .flat_map(|i| {
-                let (x, y): (i32, i32) = (i % 32 - 16, i / 32 - 16);
-                [r, g, b, if x * x + y * y < 196 { 255 } else { 0 }]
-            })
-            .collect();
-        Rgba {
-            width: 32,
-            height: 32,
-            pixels,
-        }
-    };
-    Icons {
-        quiet: dot(128, 128, 128),
-        working: dot(40, 120, 240),
-        attention: dot(230, 120, 30),
     }
 }
 

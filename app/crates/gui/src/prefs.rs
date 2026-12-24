@@ -6,6 +6,32 @@ pub use platform::{
     settings::Settings,
 };
 
+/// What went wrong, and what kind of thing: the kind decides what helps.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Trouble {
+    pub kind: TroubleKind,
+    /// A sentence for the user.
+    pub words: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TroubleKind {
+    /// The global key is taken or cannot be used: another one can be chosen.
+    Key,
+    /// The settings file is broken or cannot be read: it can be looked at.
+    File,
+    Other,
+}
+
+impl Trouble {
+    pub fn new(kind: TroubleKind, words: impl Into<String>) -> Self {
+        Self {
+            kind,
+            words: words.into(),
+        }
+    }
+}
+
 pub trait Prefs {
     /// The settings in force.
     fn settings(&self) -> Settings;
@@ -16,6 +42,6 @@ pub trait Prefs {
     fn set_key(&self, key: Option<Hotkey>) -> Result<(), HotkeyError>;
     /// While a new key is recorded the old one must reach the window as a plain key press.
     fn record_key(&self, on: bool);
-    /// What went wrong when the app started (the key is taken, a broken settings file), as sentences for a band.
-    fn troubles(&self) -> Vec<String>;
+    /// What went wrong when the app started (the key is taken, a broken settings file), for a band.
+    fn troubles(&self) -> Vec<Trouble>;
 }

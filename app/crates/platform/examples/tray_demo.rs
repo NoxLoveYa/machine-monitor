@@ -116,7 +116,7 @@ fn on_event(event: Event, hwnd: isize) {
         Event::Menu("quit") | Event::SessionEnding => unsafe {
             PostMessageW(hwnd as HWND, WM_APP, 0, 0);
         },
-        Event::Menu(_) => {}
+        Event::Menu(_) | Event::DisplayChanged => {}
     }
 }
 

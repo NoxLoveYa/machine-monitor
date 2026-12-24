@@ -4,17 +4,13 @@ use std::{
     cell::RefCell,
     io,
     path::PathBuf,
-    rc::Rc,
+    rc::Weak,
     sync::{Arc, Mutex, MutexGuard},
 };
 
-use platform::{
-    autostart::Autostart,
-    settings::{Bounds, Theme},
-    shell::Shell,
-};
+use platform::{autostart::Autostart, settings::Bounds, shell::Shell};
 
-use crate::prefs::{Hotkey, HotkeyError, Prefs, Settings};
+use crate::prefs::{Hotkey, HotkeyError, Prefs, Settings, Trouble, TroubleKind};
 
 /// The settings and their file. Shared with the shell's thread, which saves when Windows ends the session.
 pub(super) struct Stored {
@@ -31,32 +27,35 @@ pub(super) fn lock(stored: &Shared) -> MutexGuard<'_, Stored> {
 
 impl Stored {
     /// Reads the file. The second value: what the user should know about it.
-    pub fn load(path: Option<PathBuf>) -> (Self, Vec<String>) {
+    pub fn load(path: Option<PathBuf>) -> (Self, Vec<Trouble>) {
         let mut troubles = Vec::new();
         let (path, settings) = match path {
             Some(path) => match Settings::load(&path) {
                 Ok(loaded) => {
-                    troubles.extend(loaded.message);
+                    let file = |words| Trouble::new(TroubleKind::File, words);
+                    troubles.extend(loaded.message.map(file));
                     (Some(path), loaded.settings)
                 }
                 Err(e) => {
-                    troubles.push(format!(
-                        "The settings file {} cannot be read ({e}). Changes are not kept.",
-                        path.display()
+                    troubles.push(Trouble::new(
+                        TroubleKind::File,
+                        format!(
+                            "The settings file {} cannot be read ({e}). Changes are not kept.",
+                            path.display()
+                        ),
                     ));
                     (None, Settings::default())
                 }
             },
             None => {
-                troubles.push("Windows gives no folder for settings. Changes are not kept.".into());
+                troubles.push(Trouble::new(
+                    TroubleKind::Other,
+                    "Windows gives no folder for settings. Changes are not kept.",
+                ));
                 (None, Settings::default())
             }
         };
         (Self { path, settings }, troubles)
-    }
-
-    pub fn theme(&self) -> Theme {
-        self.settings.theme
     }
 
     pub fn window(&self) -> Option<Bounds> {
@@ -101,21 +100,26 @@ pub(super) trait System {
 }
 
 pub(super) struct Windows {
-    pub shell: Rc<Shell>,
+    /// Weak: the tray icon goes when the desktop ends, though the window still holds the settings.
+    pub shell: Weak<Shell>,
     pub autostart: Option<Autostart>,
 }
 
 impl System for Windows {
     fn set_hotkey(&self, key: Option<Hotkey>) -> Result<(), HotkeyError> {
-        self.shell.set_hotkey(key)
+        let shell = self.shell.upgrade();
+        shell.map_or(Ok(()), |shell| shell.set_hotkey(key))
     }
 
     fn suspend_hotkey(&self) {
-        self.shell.suspend_hotkey();
+        if let Some(shell) = self.shell.upgrade() {
+            shell.suspend_hotkey();
+        }
     }
 
     fn resume_hotkey(&self) -> Result<(), HotkeyError> {
-        self.shell.resume_hotkey()
+        let shell = self.shell.upgrade();
+        shell.map_or(Ok(()), |shell| shell.resume_hotkey())
     }
 
     fn autostart(&self) -> io::Result<bool> {
@@ -137,19 +141,10 @@ fn key_of(settings: &Settings) -> Option<Hotkey> {
     (!settings.hotkey_off).then_some(settings.hotkey)
 }
 
-/// Whether the window is dark.
-pub(super) fn dark(theme: Theme, system_dark: bool) -> bool {
-    match theme {
-        Theme::System => system_dark,
-        Theme::Dark => true,
-        Theme::Light => false,
-    }
-}
-
 pub(super) struct Store {
     stored: Shared,
     system: Box<dyn System>,
-    troubles: RefCell<Vec<String>>,
+    troubles: RefCell<Vec<Trouble>>,
     /// Told after every change.
     changed: Box<dyn Fn(&Settings)>,
 }
@@ -159,27 +154,30 @@ impl Store {
     pub fn new(
         stored: Shared,
         system: Box<dyn System>,
-        mut troubles: Vec<String>,
+        mut troubles: Vec<Trouble>,
         changed: Box<dyn Fn(&Settings)>,
     ) -> Self {
         let key = {
             let mut stored = lock(&stored);
             match system.autostart() {
                 Ok(on) => stored.settings.start_with_windows = on,
-                Err(e) => troubles.push(format!("Start with Windows cannot be read: {e}.")),
+                Err(e) => troubles.push(Trouble::new(
+                    TroubleKind::Other,
+                    format!("Start with Windows cannot be read: {e}."),
+                )),
             }
             key_of(&stored.settings)
         };
         if let Some(key) = key
             && let Err(e) = system.set_hotkey(Some(key))
         {
-            troubles.push(format!(
-                "The key {} cannot be used: {e}.",
-                key.display_name()
+            troubles.push(Trouble::new(
+                TroubleKind::Key,
+                format!("The key {} cannot be used: {e}.", key.display_name()),
             ));
         }
         for trouble in &troubles {
-            log::warn!("{trouble}");
+            log::warn!("{}", trouble.words);
         }
         Self {
             stored,
@@ -247,19 +245,22 @@ impl Prefs for Store {
             self.system.suspend_hotkey();
         } else if let Err(e) = self.system.resume_hotkey() {
             log::warn!("cannot take the key back: {e}");
-            let trouble = format!("The key cannot be used any more: {e}.");
+            let words = format!("The key cannot be used any more: {e}.");
+            let trouble = Trouble::new(TroubleKind::Key, words);
             self.troubles.borrow_mut().push(trouble);
         }
     }
 
-    fn troubles(&self) -> Vec<String> {
+    fn troubles(&self) -> Vec<Trouble> {
         self.troubles.borrow().clone()
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::cell::Cell;
+    use std::{cell::Cell, rc::Rc};
+
+    use platform::settings::Theme;
 
     use super::*;
 
@@ -331,7 +332,11 @@ mod tests {
         fake.taken.set(true);
         let troubles = store(Some(path), &fake).troubles();
         assert_eq!(troubles.len(), 1, "{troubles:?}");
-        assert!(troubles[0].contains("another program"), "{troubles:?}");
+        assert_eq!(troubles[0].kind, TroubleKind::Key);
+        assert!(
+            troubles[0].words.contains("another program"),
+            "{troubles:?}"
+        );
     }
 
     #[test]
@@ -436,13 +441,8 @@ mod tests {
         // A folder where the file should be: it can not be read.
         let (mut stored, troubles) = Stored::load(Some(dir.path().to_path_buf()));
         assert_eq!(troubles.len(), 1);
+        assert_eq!(troubles[0].kind, TroubleKind::File);
         stored.remember(place);
         assert_eq!(stored.window(), None);
-    }
-
-    #[test]
-    fn system_follows_windows_and_the_others_do_not() {
-        assert!(dark(Theme::System, true) && !dark(Theme::System, false));
-        assert!(dark(Theme::Dark, false) && !dark(Theme::Light, true));
     }
 }

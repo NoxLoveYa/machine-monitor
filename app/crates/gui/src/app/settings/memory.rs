@@ -2,7 +2,7 @@
 
 use std::cell::RefCell;
 
-use crate::prefs::{Hotkey, HotkeyError, Prefs, Settings};
+use crate::prefs::{Hotkey, HotkeyError, Prefs, Settings, Trouble};
 
 #[derive(Default)]
 pub struct InMemory(RefCell<Settings>);
@@ -22,12 +22,13 @@ impl Prefs for InMemory {
             key.check()?;
             self.0.borrow_mut().hotkey = key;
         }
+        self.0.borrow_mut().hotkey_off = key.is_none();
         Ok(())
     }
 
     fn record_key(&self, _: bool) {}
 
-    fn troubles(&self) -> Vec<String> {
+    fn troubles(&self) -> Vec<Trouble> {
         Vec::new()
     }
 }

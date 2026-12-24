@@ -1,13 +1,10 @@
 //! What the window hears from the OS and Slint does not pass on: whether it is in front, the theme of Windows, and keys
 //! by their place on the keyboard, for the recorder on the settings page.
 
-use slint::winit_030::{
-    WinitWindowAccessor,
-    winit::{
-        event::{ElementState, WindowEvent},
-        platform::scancode::PhysicalKeyExtScancode,
-        window::Theme,
-    },
+use slint::winit_030::winit::{
+    event::{ElementState, WindowEvent},
+    platform::scancode::PhysicalKeyExtScancode,
+    window::Theme,
 };
 
 use platform::hotkey::Modifiers;
@@ -18,8 +15,6 @@ use super::App;
 pub(crate) struct InputState {
     /// What is held down now.
     pub held: Modifiers,
-    /// The theme of Windows was asked for once: later it tells of a change by itself.
-    asked: bool,
 }
 
 /// The modifier of a scan code.
@@ -37,7 +32,6 @@ impl App {
     /// Every event of the window comes here before Slint sees it. True: it was for the recorder, and Slint must not
     /// see it (`EventResult::PreventDefault`).
     pub fn window_event(&self, event: &WindowEvent) -> bool {
-        self.ask_theme();
         match event {
             WindowEvent::Focused(on) => {
                 self.set_in_front(*on);
@@ -76,19 +70,5 @@ impl App {
         }
         self.recorded(scancode, down && !is_modifier);
         true
-    }
-
-    /// Once, when the window is there. `--light` stays light until Windows changes.
-    fn ask_theme(&self) {
-        if std::mem::replace(&mut self.state.borrow_mut().input.asked, true) {
-            return;
-        }
-        if let Some(window) = self.window.upgrade() {
-            use slint::ComponentHandle;
-            let theme = window.window().with_winit_window(|w| w.theme()).flatten();
-            if theme == Some(Theme::Light) {
-                self.set_system_dark(false);
-            }
-        }
     }
 }

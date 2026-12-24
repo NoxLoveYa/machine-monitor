@@ -14,8 +14,6 @@ pub(crate) struct KeyState {
     recording: bool,
     /// Why the last keys cannot be it.
     refused: Option<String>,
-    // shortcut: known for this run only, because `Settings` cannot say "no key" yet; take it from there once it can.
-    cleared: bool,
 }
 
 const ESC: u32 = 0x01;
@@ -108,11 +106,7 @@ impl App {
 
     fn clear_key(&self) {
         match self.prefs().set_key(None) {
-            Ok(()) => {
-                let key = &mut self.state.borrow_mut().settings.key;
-                key.cleared = true;
-                key.refused = None;
-            }
+            Ok(()) => self.state.borrow_mut().settings.key.refused = None,
             Err(e) => {
                 log::warn!("the key cannot be cleared: {e}");
                 self.show_error("Windows did not let go of the key. Try again.");
@@ -157,7 +151,7 @@ impl App {
         let s = self.state.borrow();
         let key = &s.settings.key;
         let held = held_words(s.input.held);
-        let words = match (key.recording, key.cleared) {
+        let words = match (key.recording, settings.hotkey_off) {
             (true, _) if held.is_empty() => "Press the keys".into(),
             (true, _) => held,
             (false, true) => "No key".into(),
@@ -165,7 +159,7 @@ impl App {
         };
         let note = match &key.refused {
             Some(why) => why.clone(),
-            None if !key.recording && !key.cleared && is_alt_gr(settings.hotkey) => {
+            None if !key.recording && !settings.hotkey_off && is_alt_gr(settings.hotkey) => {
                 "Ctrl+Alt is AltGr on many keyboards. A character this key types with AltGr, such as the euro sign, \
                  is then out of reach."
                     .into()
@@ -173,7 +167,7 @@ impl App {
             None => String::new(),
         };
         ui.set_recording(key.recording);
-        ui.set_has_key(!key.cleared);
+        ui.set_has_key(!settings.hotkey_off);
         ui.set_key(words.into());
         ui.set_key_note(note.into());
         ui.set_key_refused(key.refused.is_some());
