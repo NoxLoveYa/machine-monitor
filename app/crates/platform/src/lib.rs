@@ -9,6 +9,7 @@
 
 pub mod autostart;
 pub mod dialog;
+pub mod engine;
 pub mod hotkey;
 pub mod paths;
 pub mod settings;
