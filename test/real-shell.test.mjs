@@ -5,7 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { helpers } from '../src/quote.mjs';
@@ -381,12 +381,16 @@ test('job-journal (sh): a file of 50 MB on one line is marked big without being 
     mkdirSync(dir);
     writeFileSync(path.join(dir, 'zz-huge.json'), Buffer.alloc(50 * 1024 * 1024, 'x'));
     writeFileSync(path.join(dir, 'a1.json'), JSON.stringify(journalEntry('a1')));
-    const script = journal.script(SH_OS, { dir: posix(dir) }, helpers);
-    const t0 = Date.now();
-    const out = sh(script);
-    const took = Date.now() - t0;
-    assert.deepEqual(journal.parseOutput(out).files.map((f) => [f.name, f.big === true]), [['zz-huge.json', true], ['a1.json', false]]);
-    assert.ok(took < 1500, `took ${took} ms`);
+    writeFileSync(path.join(dir, 'b-locked.json'), '{}');
+    // "Without being read" is not a time (a loaded machine is slow at everything): nobody may read these two, so a script that tries
+    // says `!read` for them. The small one shows that the lock holds (it does not for root).
+    for (const name of ['zz-huge.json', 'b-locked.json']) {
+      if (WIN) execFileSync('icacls', [path.join(dir, name), '/deny', '*S-1-1-0:(RD)'], { stdio: 'ignore' });
+      else chmodSync(path.join(dir, name), 0);
+    }
+    const files = journal.parseOutput(sh(journal.script(SH_OS, { dir: posix(dir) }, helpers))).files.map((f) => [f.name, f.big ? 'big' : f.failed ? 'not readable' : 'read']);
+    const locked = process.getuid?.() === 0 ? 'read' : 'not readable';
+    assert.deepEqual(files, [['zz-huge.json', 'big'], ['b-locked.json', locked], ['a1.json', 'read']]);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

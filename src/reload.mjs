@@ -21,12 +21,30 @@ export function fileStamp(file) {
   }
 }
 
+// Calls `changed` shortly after the file was saved, renamed into place, made or removed. Returns a function that stops.
+// fs.watchFile, not fs.watch: it keeps working when an editor saves by rename and behaves the same on every platform.
+// `since` is the fileStamp taken before the startup read: watchFile only sees changes after it starts, so a file that already
+// differs from `since` (saved between the startup read and now) queues one call.
+export function watchConfig(file, changed, { interval = 2000, debounceMs = 300, since } = {}) {
+  let timer = null;
+  const listener = () => {
+    clearTimeout(timer);
+    timer = setTimeout(changed, debounceMs);
+    timer.unref?.();
+  };
+  watchFile(file, { interval, persistent: false }, listener);
+  if (since !== undefined && JSON.stringify(fileStamp(file)) !== JSON.stringify(since)) listener();
+  return () => {
+    clearTimeout(timer);
+    unwatchFile(file, listener);
+  };
+}
+
 // config: the config the poller started with (validateConfig's result). `poller.apply(machines)` receives every valid change.
 export function createReloader({ file, registry, poller, config, log = () => {}, now = Date.now }) {
   const started = { port: config.port, collectorPaths: JSON.stringify(config.collectorPaths) };
   const state = { version: config.version, generation: 1, loadedAt: now(), error: null, warnings: config.warnings, projects: config.projects, steering: config.steering };
-  let timer = null;
-  let listener = null;
+  let unwatch = null;
   let running = Promise.resolve();
 
   // The `config` and `projects` parts of /api/state.
@@ -63,23 +81,13 @@ export function createReloader({ file, registry, poller, config, log = () => {},
   // Reloads are queued one after the other, so two quick saves never apply out of order.
   const queued = () => (running = running.then(reload, reload));
 
-  // fs.watchFile, not fs.watch: it keeps working when an editor saves by rename and behaves the same on every platform.
-  // `since` is the fileStamp taken before the startup read: watchFile only sees changes after it starts, so a file that already
-  // differs from `since` (saved between the startup read and now) queues one reload.
-  function watch({ interval = 2000, debounceMs = 300, since } = {}) {
-    listener = () => {
-      clearTimeout(timer);
-      timer = setTimeout(queued, debounceMs);
-      timer.unref?.();
-    };
-    watchFile(file, { interval, persistent: false }, listener);
-    if (since !== undefined && JSON.stringify(fileStamp(file)) !== JSON.stringify(since)) listener();
+  function watch(options) {
+    unwatch = watchConfig(file, queued, options);
   }
 
   function stop() {
-    clearTimeout(timer);
-    if (listener) unwatchFile(file, listener);
-    listener = null;
+    unwatch?.();
+    unwatch = null;
   }
 
   return { view, reload: queued, watch, stop };

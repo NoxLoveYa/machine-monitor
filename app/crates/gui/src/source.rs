@@ -3,10 +3,8 @@
 
 use std::{
     collections::HashMap,
-    fs,
-    io::{self, BufRead, BufReader, Write},
+    fs, io,
     path::{Path, PathBuf},
-    process::{Child, ChildStdin, Command, Stdio},
     sync::{
         Arc, Mutex,
         mpsc::{self, RecvTimeoutError},
@@ -15,11 +13,21 @@ use std::{
     time::Duration,
 };
 
-use crate::protocol::{self, Message, Request};
+use platform::engine::{EngineConfig, EngineEvent, EngineState, StopReason};
+use serde::Deserialize;
+
+use crate::protocol::{self, Counts, Message, Problem, Request};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
     Message(Box<Message>),
+    /// What the tray shows, while the window is hidden and gets no views.
+    Status {
+        sentence: String,
+        counts: Counts,
+    },
+    /// A new engine process runs: it knows nothing yet ([`Link::resend`]).
+    Started,
     /// The engine is gone; its last words, if it had any.
     Ended(String),
     /// A file was played to its end: no news is no trouble.
@@ -33,8 +41,6 @@ type OnEvent = Arc<dyn Fn(Event) + Send + Sync>;
 pub struct Engine {
     pub program: PathBuf,
     pub args: Vec<String>,
-    /// The folder it starts in.
-    pub dir: Option<PathBuf>,
 }
 
 /// The other end: takes requests until it is dropped, which ends the engine.
@@ -46,116 +52,161 @@ pub enum Link {
 impl Link {
     pub fn send(&self, request: &Request) {
         match self {
-            Link::Engine(engine) => {
-                let mut stdin = engine.stdin.lock().expect("no writer panics");
-                if let Some(pipe) = stdin.as_mut()
-                    && let Err(e) = pipe
-                        .write_all(request.line().as_bytes())
-                        .and_then(|()| pipe.flush())
-                {
-                    log::warn!("the engine takes no more requests: {e}");
-                    *stdin = None;
-                }
+            Link::Engine(running) => {
+                running.kept.lock().expect("no writer panics").note(request);
+                running.write(request);
             }
             Link::Replay(sender) => {
                 let _ = sender.send(request.clone());
             }
         }
     }
+
+    /// Tells an engine that was started again what the one before it knew.
+    pub fn resend(&self) {
+        if let Link::Engine(running) = self {
+            let kept = running.kept.lock().expect("no writer panics");
+            for request in kept.requests() {
+                running.write(&request);
+            }
+        }
+    }
 }
 
 pub struct Running {
-    child: Child,
-    stdin: Mutex<Option<ChildStdin>>,
+    engine: platform::engine::Engine,
+    kept: Mutex<Kept>,
 }
 
-/// The engine ends when its stdin closes; one that does not is ended.
-const PATIENCE: Duration = Duration::from_millis(1500);
-
-impl Drop for Running {
-    fn drop(&mut self) {
-        if let Ok(stdin) = self.stdin.get_mut() {
-            stdin.take();
+impl Running {
+    fn write(&self, request: &Request) {
+        // Not running: it is told when it is ([`Link::resend`]).
+        if let Err(e) = self.engine.send(request.line().trim_end()) {
+            log::debug!("the engine takes no request now: {e}");
         }
-        let step = Duration::from_millis(25);
-        for _ in 0..PATIENCE.as_millis() / step.as_millis() {
-            match self.child.try_wait() {
-                Ok(Some(_)) | Err(_) => return,
-                Ok(None) => thread::sleep(step),
-            }
-        }
-        log::warn!("the engine did not end by itself");
-        let _ = self.child.kill();
-        let _ = self.child.wait();
     }
 }
 
-/// Starts the engine without a window of its own.
+/// Whether the engine that was gone was started again by the supervisor. The window tries to start it again too, a
+/// little later ([`crate::app`]), and must not end the new one then.
+#[derive(Debug, Default)]
+pub struct Revival {
+    ended: bool,
+    revived: bool,
+}
+
+impl Revival {
+    pub fn heard(&mut self, event: &Event) {
+        match event {
+            Event::Ended(_) => {
+                self.ended = true;
+                self.revived = false;
+            }
+            Event::Started => self.revived |= std::mem::take(&mut self.ended),
+            // It says it cannot work: "Try again" is a new start.
+            Event::Message(message) if matches!(**message, Message::Problem(_)) => {
+                self.revived = false;
+            }
+            _ => {}
+        }
+    }
+
+    pub fn revived(&self) -> bool {
+        self.revived
+    }
+}
+
+/// What a new engine has to be told again.
+#[derive(Default)]
+struct Kept {
+    hidden: bool,
+    open: Option<String>,
+}
+
+impl Kept {
+    fn note(&mut self, request: &Request) {
+        match request {
+            Request::Visible { on } => self.hidden = !on,
+            Request::Open { id } => self.open = Some(id.clone()),
+            Request::Close => self.open = None,
+            Request::Read { .. } | Request::Quit => {}
+        }
+    }
+
+    fn requests(&self) -> impl Iterator<Item = Request> {
+        let hidden = self.hidden.then_some(Request::Visible { on: false });
+        let open = self.open.clone().map(|id| Request::Open { id });
+        hidden.into_iter().chain(open)
+    }
+}
+
+/// Said when there is no program to run.
+const NO_NODE: &str = "Machine monitor needs Node.js 22 or newer, and found none. Get it from https://nodejs.org, \
+                       then start Machine monitor again.";
+
+/// Starts the engine, which is started again whenever it ends ([`platform::engine`]). Its stderr goes into `log`.
 pub fn start(
     engine: &Engine,
+    log: PathBuf,
     on_event: impl Fn(Event) + Send + Sync + 'static,
 ) -> io::Result<Link> {
+    let config = EngineConfig {
+        program: engine.program.clone(),
+        args: engine.args.iter().map(Into::into).collect(),
+        log,
+    };
     let on_event: OnEvent = Arc::new(on_event);
-    let mut command = Command::new(&engine.program);
-    command
-        .args(&engine.args)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    if let Some(dir) = &engine.dir {
-        command.current_dir(dir);
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        command.creation_flags(CREATE_NO_WINDOW);
-    }
-    let mut child = command.spawn()?;
-    let stdin = child.stdin.take();
-    let stdout = child.stdout.take().expect("piped");
-    let stderr = child.stderr.take().expect("piped");
-
-    let said = thread::Builder::new()
-        .name("engine-log".into())
-        .spawn(move || {
-            let mut last = String::new();
-            for line in lines(stderr) {
-                log::info!("engine: {line}");
-                if !line.trim().is_empty() {
-                    last = line;
-                }
-            }
-            last
-        })?;
-    thread::Builder::new()
-        .name("engine-lines".into())
-        .spawn(move || {
-            for line in lines(stdout) {
-                if let Some(message) = protocol::read(&line) {
-                    on_event(Event::Message(Box::new(message)));
-                }
-            }
-            on_event(Event::Ended(said.join().unwrap_or_default()));
-        })?;
+    let engine = platform::engine::Engine::start(config, move |event| heard(event, &*on_event))?;
     Ok(Link::Engine(Running {
-        child,
-        stdin: Mutex::new(stdin),
+        engine,
+        kept: Mutex::default(),
     }))
 }
 
-/// Lines of a pipe, also ones that are not UTF-8.
-fn lines(pipe: impl io::Read) -> impl Iterator<Item = String> {
-    let mut reader = BufReader::new(pipe);
-    std::iter::from_fn(move || {
-        let mut line = Vec::new();
-        match reader.read_until(b'\n', &mut line) {
-            Ok(0) | Err(_) => None,
-            Ok(_) => Some(String::from_utf8_lossy(&line).trim_end().to_owned()),
+/// What the process did, as the window understands it.
+fn heard(event: EngineEvent, say: &dyn Fn(Event)) {
+    match event {
+        EngineEvent::Line(line) => {
+            let message = protocol::read(&line).map(|m| Event::Message(Box::new(m)));
+            if let Some(event) = message.or_else(|| status(&line)) {
+                say(event);
+            }
         }
-    })
+        EngineEvent::State(EngineState::Starting) => {}
+        EngineEvent::State(EngineState::Running) => say(Event::Started),
+        EngineEvent::State(EngineState::Stopped(reason)) => say(Event::Ended(match reason {
+            StopReason::NotFound => {
+                // Said like the engine's own problems: trying again changes nothing.
+                say(Event::Message(Box::new(Message::Problem(Problem {
+                    title: "Node.js was not found".into(),
+                    text: NO_NODE.into(),
+                    path: String::new(),
+                }))));
+                NO_NODE.into()
+            }
+            StopReason::Failed(why) => format!("it could not be started: {why}"),
+            StopReason::Exited(code, last) => {
+                log::info!("the engine's exit code: {code:?}");
+                last
+            }
+        })),
+    }
 }
 
+fn status(line: &str) -> Option<Event> {
+    #[derive(Deserialize)]
+    #[serde(tag = "type", rename_all = "lowercase")]
+    enum Line {
+        Status {
+            #[serde(default)]
+            sentence: String,
+            #[serde(default)]
+            counts: Counts,
+        },
+    }
+    let Line::Status { sentence, counts } = serde_json::from_str(line.trim()).ok()?;
+    Some(Event::Status { sentence, counts })
+}
 /// The longest pause between two views of a file.
 const LONGEST_PAUSE: f64 = 3.0;
 
@@ -261,20 +312,122 @@ mod tests {
         );
     }
 
-    #[test]
-    fn the_engine_is_a_child_that_ends_with_its_stdin() {
-        // Any program that reads lines and answers will do: cargo runs where the tests run, and prints one line.
+    /// The events of one start of `program`, up to the first [`Event::Ended`].
+    fn events_of(program: PathBuf, test: &str) -> Vec<Event> {
         let engine = Engine {
-            program: std::env::var_os("CARGO")
-                .unwrap_or_else(|| "cargo".into())
-                .into(),
+            program,
             args: vec!["--version".into()],
-            dir: None,
         };
+        let log = std::env::temp_dir().join(format!("mm-gui-{test}-{}.log", std::process::id()));
         let (sender, events) = mpsc::channel();
-        let link = start(&engine, move |event| sender.send(event).unwrap()).unwrap();
-        let ended = events.recv_timeout(Duration::from_secs(20)).unwrap();
-        assert!(matches!(ended, Event::Ended(_)), "{ended:?}");
+        let link = start(&engine, log.clone(), move |event| {
+            let _ = sender.send(event);
+        })
+        .unwrap();
+        let mut seen = Vec::new();
+        while !matches!(seen.last(), Some(Event::Ended(_))) {
+            seen.push(events.recv_timeout(Duration::from_secs(60)).unwrap());
+        }
         link.send(&Request::Quit);
+        link.resend();
+        drop(link);
+        let _ = fs::remove_file(log);
+        seen
+    }
+
+    #[test]
+    fn the_engine_is_a_child_whose_start_and_end_are_told() {
+        // Any program that ends will do: cargo runs where the tests run.
+        let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+        let seen = events_of(cargo.into(), "ends");
+        assert_eq!(seen.first(), Some(&Event::Started), "{seen:?}");
+    }
+
+    #[test]
+    fn a_missing_node_is_a_problem_that_says_what_to_get() {
+        let seen = events_of("mm-no-such-program".into(), "missing");
+        let Some(Event::Message(message)) = seen.first() else {
+            panic!("{seen:?}");
+        };
+        let Message::Problem(problem) = &**message else {
+            panic!("{seen:?}");
+        };
+        assert!(problem.text.contains("Node.js 22 or newer"));
+        assert!(problem.text.contains("https://nodejs.org"));
+    }
+
+    #[test]
+    fn a_line_becomes_a_message_or_a_status() {
+        let (sender, events) = mpsc::channel();
+        let say = move |event| sender.send(event).unwrap();
+        for line in [
+            r#"{"type":"status","sentence":"Quiet"}"#,
+            r#"{"type":"view"}"#,
+            r#"{"type":"of-a-newer-engine"}"#,
+        ] {
+            heard(EngineEvent::Line(line.into()), &say);
+        }
+        assert!(matches!(events.try_recv(), Ok(Event::Status { .. })));
+        assert!(
+            matches!(events.try_recv(), Ok(Event::Message(m)) if matches!(*m, Message::View(_)))
+        );
+        assert!(events.try_recv().is_err());
+    }
+
+    #[test]
+    fn only_an_engine_that_came_back_is_left_running() {
+        let problem = Event::Message(Box::new(Message::Problem(Problem::default())));
+        let ended = Event::Ended(String::new());
+        let mut revival = Revival::default();
+        for (event, revived) in [
+            (&Event::Started, false),
+            (&ended, false),
+            (&Event::Started, true),
+            (&Event::Played, true),
+            (&ended, false),
+            (&Event::Started, true),
+            (&problem, false),
+        ] {
+            revival.heard(event);
+            assert_eq!(revival.revived(), revived, "{event:?}");
+        }
+    }
+
+    #[test]
+    fn a_status_line_is_understood_and_other_lines_are_not_taken_for_one() {
+        let line = r#"{"type":"status","at":5,"sentence":"Quiet","counts":{"unread":2}}"#;
+        let Some(Event::Status { sentence, counts }) = status(line) else {
+            panic!("a status");
+        };
+        assert_eq!(
+            (sentence.as_str(), counts.unread, counts.running),
+            ("Quiet", 2, 0)
+        );
+        for other in [r#"{"type":"view","at":5}"#, "not json", ""] {
+            assert_eq!(status(other), None, "{other}");
+        }
+    }
+
+    #[test]
+    fn a_new_engine_is_told_that_nobody_looks_and_what_is_open() {
+        let mut kept = Kept::default();
+        assert_eq!(kept.requests().count(), 0);
+        for request in [
+            Request::Visible { on: false },
+            Request::Open { id: "j".into() },
+            Request::Read { id: "all".into() },
+        ] {
+            kept.note(&request);
+        }
+        assert_eq!(
+            kept.requests().collect::<Vec<_>>(),
+            [
+                Request::Visible { on: false },
+                Request::Open { id: "j".into() }
+            ]
+        );
+        kept.note(&Request::Visible { on: true });
+        kept.note(&Request::Close);
+        assert_eq!(kept.requests().count(), 0);
     }
 }

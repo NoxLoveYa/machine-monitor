@@ -9,12 +9,17 @@ use std::{
     time::Duration,
 };
 
+use platform::single_instance;
 use slint::{
     ComponentHandle,
-    winit_030::{EventResult, WinitWindowAccessor, winit::event::WindowEvent},
+    winit_030::{
+        EventResult, WinitWindowAccessor,
+        winit::{event::WindowEvent, window::Theme},
+    },
 };
 
 pub mod app;
+mod desktop;
 pub mod draw;
 mod frame;
 pub mod host;
@@ -25,8 +30,9 @@ pub mod source;
 slint::include_modules!();
 
 pub use app::{App, Wire};
+pub use platform::autostart::TRAY_ARG;
 use protocol::Request;
-use source::{Event, Link};
+use source::{Event, Link, Revival};
 
 /// Where the data comes from: one of the two.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -36,11 +42,13 @@ pub struct Launch {
     pub replay: Option<PathBuf>,
     /// Starts in the light theme.
     pub light: bool,
+    /// Starts into the tray: no window until it is asked for.
+    pub tray: bool,
 }
 
 thread_local! {
-    /// The controller, for the closures other threads send to the UI thread.
-    static APP: RefCell<Option<Rc<App>>> = const { RefCell::new(None) };
+    /// The controller and the way to the engine, for the closures other threads send to the UI thread.
+    static APP: RefCell<Option<(Rc<App>, Rc<Native>)>> = const { RefCell::new(None) };
 }
 
 /// Counts the starts of the engine: what an old one still says is not for the new one.
@@ -49,6 +57,7 @@ static ROUND: AtomicU64 = AtomicU64::new(0);
 struct Native {
     launch: Launch,
     link: RefCell<Option<Link>>,
+    revival: RefCell<Revival>,
 }
 
 impl Wire for Native {
@@ -59,17 +68,31 @@ impl Wire for Native {
     }
 
     fn restart(&self) {
+        if self.revival.borrow().revived() {
+            return;
+        }
+        self.revival.take();
         let round = ROUND.fetch_add(1, Ordering::Relaxed) + 1;
         // The old one ends first.
         self.link.borrow_mut().take();
         let on_event = move |event| {
             let sent = slint::invoke_from_event_loop(move || {
-                let app = APP.with(|app| app.borrow().clone());
+                let running = APP.with(|app| app.borrow().clone());
                 let current = ROUND.load(Ordering::Relaxed) == round;
-                match (app.filter(|_| current), event) {
-                    (Some(app), Event::Message(message)) => app.message(*message),
-                    (Some(app), Event::Ended(words)) => app.engine_ended(&words),
-                    _ => {}
+                let Some((app, wire)) = running.filter(|_| current) else {
+                    return;
+                };
+                wire.revival.borrow_mut().heard(&event);
+                desktop::hear(&event);
+                match event {
+                    Event::Message(message) => app.message(*message),
+                    Event::Ended(words) => app.engine_ended(&words),
+                    Event::Started => {
+                        if let Some(link) = &*wire.link.borrow() {
+                            link.resend();
+                        }
+                    }
+                    Event::Status { .. } | Event::Played => {}
                 }
             });
             if let Err(e) = sent {
@@ -79,7 +102,7 @@ impl Wire for Native {
         let started = match (&self.launch.replay, &self.launch.engine) {
             (Some(file), _) => source::replay(file, on_event)
                 .map_err(|e| format!("{} cannot be read: {e}", file.display())),
-            (None, Some(engine)) => source::start(engine, on_event)
+            (None, Some(engine)) => source::start(engine, engine_log(), on_event)
                 .map_err(|e| format!("{} cannot be started: {e}", engine.program.display())),
             (None, None) => Err("nobody said where the engine is".into()),
         };
@@ -88,7 +111,7 @@ impl Wire for Native {
             // Told like an engine that ended, but not from inside the call that wanted it.
             Err(words) => {
                 slint::Timer::single_shot(Duration::ZERO, move || {
-                    if let Some(app) = APP.with(|app| app.borrow().clone()) {
+                    if let Some((app, _)) = APP.with(|app| app.borrow().clone()) {
                         app.engine_ended(&words);
                     }
                 });
@@ -97,26 +120,58 @@ impl Wire for Native {
     }
 }
 
-/// Runs until the window closes.
+/// Where the engine's stderr goes.
+fn engine_log() -> PathBuf {
+    platform::paths::engine_log()
+        .unwrap_or_else(|| std::env::temp_dir().join("machine-monitor-engine.log"))
+}
+
+/// Runs until Quit in the tray's menu or the end of the Windows session. Closing the window only hides it. When the app
+/// runs already, asks that one to show its window and returns at once.
 pub fn run(launch: Launch) -> Result<(), Box<dyn Error>> {
+    let Some(_instance) = single_instance::acquire(desktop::NAME, !launch.tray)? else {
+        log::info!("the app runs already");
+        return Ok(());
+    };
     let custom_frame = frame::install_backend();
     let window = MainWindow::new()?;
     if custom_frame {
         frame::connect(&window);
     }
     window.global::<Tokens<'_>>().set_dark(!launch.light);
+    let (light, tray) = (launch.light, launch.tray);
     let wire = Rc::new(Native {
         launch,
         link: RefCell::default(),
+        revival: RefCell::default(),
     });
     let host = host::Native {
-        window: window.as_weak(),
+        put_away: desktop::put_away,
     };
     let app = App::new(&window, wire.clone(), Rc::new(host));
     hook_window(&window, &app);
-    APP.with(|slot| *slot.borrow_mut() = Some(app));
+    desktop::start(&window, &app, light)?;
+    APP.with(|slot| *slot.borrow_mut() = Some((app.clone(), wire.clone())));
     wire.restart();
-    let ran = window.run();
+    if tray {
+        app.set_window_visible(false);
+    }
+    let weak = window.as_weak();
+    // The OS window is made once the loop runs, shown or not.
+    slint::spawn_local(async move {
+        let Some(main) = weak.upgrade() else {
+            return;
+        };
+        match main.window().winit_window().await {
+            Ok(os_window) => desktop::window_ready(&os_window, !tray),
+            Err(e) => {
+                log::error!("there is no window: {e}");
+                let _ = slint::quit_event_loop();
+            }
+        }
+    })?;
+    let ran = slint::run_event_loop_until_quit();
+    desktop::end();
     APP.with(|slot| slot.borrow_mut().take());
     // Ends the engine.
     wire.link.borrow_mut().take();
@@ -140,9 +195,15 @@ fn hook_window(window: &MainWindow, app: &Rc<App>) {
             // An open menu takes the wheel from the page: the page scrolls, and the menu does not stay behind.
             WindowEvent::MouseWheel { .. } => app.close_card_menu(),
             WindowEvent::Focused(true) => app.refresh_reduced_motion(),
-            // Slint draws after this hook, so the picture is there at the next turn of the loop.
-            WindowEvent::RedrawRequested if !drawn.replace(true) => {
-                slint::Timer::single_shot(Duration::ZERO, || log::info!("the first picture is up"));
+            WindowEvent::ThemeChanged(theme) => desktop::system_theme(*theme == Theme::Dark),
+            WindowEvent::RedrawRequested => {
+                desktop::drawing();
+                // Slint draws after this hook, so the picture is there at the next turn of the loop.
+                if !drawn.replace(true) {
+                    slint::Timer::single_shot(Duration::ZERO, || {
+                        log::info!("the first picture is up");
+                    });
+                }
             }
             WindowEvent::ScaleFactorChanged { .. } => {
                 let weak = weak.clone();
@@ -161,7 +222,9 @@ fn hook_window(window: &MainWindow, app: &Rc<App>) {
                         let window = main.window();
                         let size = window.size();
                         let there = size.width > 0 && size.height > 0;
-                        app.set_window_visible(there && !window.is_minimized());
+                        // A window in the tray can be sized too.
+                        let shown = window.is_visible() && !window.is_minimized();
+                        app.set_window_visible(there && shown);
                     }
                 });
             }

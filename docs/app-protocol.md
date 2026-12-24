@@ -14,9 +14,10 @@ elapsed times itself, so a quiet moment needs no message.
 |---|---|---|
 | `hello` | First line | `protocol` (1), `version`, `demo` |
 | `view` | At start and after a change, at most once per second | below |
+| `status` | Instead of `view` while the window is hidden, after a change | `at`, `sentence`, `counts` as in `view`: what the tray shows |
 | `job` | After `open`, then on each change while it is open | `id`, `found`, and the detail below |
 | `notice` | Something needs a look now (the rules of the notifications) | `id`, `tone`, `title`, `text`, `target` |
-| `problem` | The engine cannot work (no config, a config error) | `title`, `text`, `path` |
+| `problem` | The engine cannot work (no config, a config error). It waits for the file and starts by itself once it is good | `title`, `text`, `path` |
 
 `tone` is one of `running`, `waiting`, `failed`, `done`, `quiet`, `warn`. A `target` is `{ "kind": "job" \| "machine" \|
 "project" \| "alerts", "id": "..." }`. For `alerts` the `id` is the alert's own; a `job` target can be a job that `view.jobs` no longer lists (`open` still answers it).
@@ -47,7 +48,7 @@ All fields of the job in `view`, plus `command`, `facts[]`, `timeline[]` (`at`, 
 |---|---|---|
 | `open` | `id` | Send `job` for it until another is opened |
 | `close` | | Stop sending `job` |
-| `visible` | `on` | `false`: the window is hidden. Poll slower, keep the notices, send no `view` until `on` is true again; then send one at once |
+| `visible` | `on` | `false`: the window is hidden. Poll slower, keep the notices, send `status` but no `view` until `on` is true again; then send one at once and poll the machines that were waiting longer |
 | `read` | `id` or `"all"` | Mark alerts as read |
 | `mute` | `target`, `until` | No `notice` for what `target` covers until `until` (Unix seconds; a past time lifts it). A job, a machine or a project covers the alerts about its jobs; `{ "kind": "alerts" }` covers all, with an `id` that one alert. Muted alerts stay listed and counted |
 | `quit` | | End |

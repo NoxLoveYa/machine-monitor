@@ -11,6 +11,7 @@ import { loadCollectors } from '../src/collectors.mjs';
 import { validateConfig } from '../src/config.mjs';
 import { Poller } from '../src/poller.mjs';
 import { problemOf } from '../src/engine/run.mjs';
+import { normalizeState } from '../public/model.js';
 
 const BIN = fileURLToPath(new URL('../bin/machine-monitor.mjs', import.meta.url));
 const dir = mkdtempSync(path.join(tmpdir(), 'mm-engine-'));
@@ -111,6 +112,18 @@ test('a config that is missing or wrong is a problem line with its path', { time
   }
 });
 
+test('it waits for a config that is missing: a wrong one is told, and a good one starts it', { timeout: 60_000 }, async (t) => {
+  const file = path.join(mkdtempSync(path.join(dir, 'late-')), 'config.json');
+  const e = start(['--config', file], t);
+  assert.equal((await e.next('problem')).title, 'No config');
+  writeFileSync(file, '{');
+  assert.equal((await e.next('problem')).title, 'Config not usable');
+  writeFileSync(file, JSON.stringify({ version: 2, machines: [{ id: 'here', paused: true, collectors: [{ id: 'health' }] }] }));
+  assert.deepEqual((await e.next('view')).machines.map((m) => m.id), ['here']);
+  e.send('{"type":"quit"}\n');
+  assert.equal(await e.exit, 0);
+});
+
 test('with no config, the words say that the machine files of the machine queue are not read', () => {
   const home = mkdtempSync(path.join(dir, 'home-'));
   const file = path.join(home, 'config.json');
@@ -136,4 +149,30 @@ test('a hidden window polls a quarter as often: one interval at a time', async (
   poller.pace = 4;
   await poller.loop(poller.machines[0]);
   assert.deepEqual([polls, sleeps.length], [2, 5]);
+});
+
+test('a hidden window does not make a machine read as not answering, and showing it polls at once', async () => {
+  const { registry } = await loadCollectors();
+  const { machines } = validateConfig({ version: 2, machines: [{ id: 'a', os: 'linux', transport: 'ssh', ssh: 'a', collectors: [{ id: 'health' }] }] }, registry);
+  let clock = 0;
+  let sleeps = 0;
+  const seen = [];
+  const poller = new Poller(machines, registry, {
+    now: () => clock,
+    sleep: (ms) => {
+      clock += ms;
+      if (++sleeps !== 4) return Promise.resolve();
+      queueMicrotask(() => poller.setPace(1)); // the last hidden wait never ends by itself: only showing the window ends it
+      return new Promise(() => {});
+    },
+  });
+  const status = () => normalizeState({ ...poller.state(), generatedAt: clock }).machines[0].status;
+  poller.pollOnce = async (m) => {
+    if (!m.updatedAt) return void Object.assign(m, { status: 'online', updatedAt: clock || 1 });
+    seen.push(clock, status()); // when the poll starts, and what a view built at that moment says
+    poller.stop();
+  };
+  poller.setPace(4);
+  await poller.loop(poller.machines[0]);
+  assert.deepEqual(seen, [60_000, 'online']);
 });

@@ -36,7 +36,7 @@ export function fdSink(fd) {
   };
 }
 
-// Writes messages to sink(line, done), one at a time. A slow reader gets the latest `view` and `job`, never a growing queue of old
+// Writes messages to sink(line, done), one at a time. A slow reader gets the latest `view`, `status` and `job`, never a growing queue of old
 // ones. onError: the reader is gone.
 export function createWriter(sink, onError = () => {}) {
   let busy = false;
@@ -70,7 +70,7 @@ export function createWriter(sink, onError = () => {}) {
   return {
     send(message) {
       const line = `${JSON.stringify(message)}\n`;
-      if (message.type === 'view' || message.type === 'job') latest.set(message.type, line);
+      if (message.type === 'view' || message.type === 'job' || message.type === 'status') latest.set(message.type, line);
       else if (queued.length < MAX_QUEUED) queued.push(line);
       pump();
     },

@@ -363,9 +363,10 @@ export function trackAlerts(memory, derived, now, { baseline = false } = {}) {
     ended.push(record({ ...p, key }, end, end === 'fixed' ? fix.at : lapsed ? lapsed.expiresAt : end === 'expired' ? expiresAt : now, end === 'fixed' ? fix.sel : null));
   }
   alerts.sort(byUrgency);
-  // an alert that expired without this page ever having seen it open: still History
+  // an alert that expired without this page ever having seen it open: still History. Its times move by a few ms from one poll to the
+  // next (the journal's clock is converted anew each time), and its id with them: a record of its key that is as late stands for it.
   for (const a of derived.expired) {
-    if (memory.open[a.key] || stored.has(a.id)) continue;
+    if (memory.open[a.key] || stored.has(a.id) || log.some((r) => r.key === a.key && a.lastAt <= r.lastAt + LAST_SLACK_MS)) continue;
     ended.push(record(a, 'expired', a.expiresAt, null));
   }
   for (const r of ended) {
