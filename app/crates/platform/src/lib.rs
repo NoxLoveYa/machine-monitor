@@ -8,7 +8,9 @@
 #![cfg(windows)]
 
 pub mod dialog;
+pub mod hotkey;
 pub mod paths;
+pub mod settings;
 pub mod url;
 
 /// `text` as a NUL-terminated UTF-16 string for Win32.
