@@ -1,0 +1,53 @@
+# App protocol
+
+The desktop app (`app/`, Rust and Slint) starts the engine (`node bin/machine-monitor.mjs engine`) as a hidden child
+process and talks to it over stdin and stdout. No port, no token. One JSON object per line, UTF-8, `\n`. Stderr is the
+engine's log. The engine ends when stdin closes.
+
+The engine does all the thinking: what a state means, its words, order and grouping. The app draws. A reader ignores
+fields and message types it does not know, so both sides can add some. Times are Unix seconds; the app counts ages and
+elapsed times itself, so a quiet moment needs no message.
+
+## Engine to app
+
+| `type` | When | Fields |
+|---|---|---|
+| `hello` | First line | `protocol` (1), `version`, `demo` |
+| `view` | At start and after a change, at most once per second | below |
+| `job` | After `open`, then on each change while it is open | `id`, `found`, and the detail below |
+| `notice` | Something needs a look now (the rules of the notifications) | `id`, `tone`, `title`, `text`, `target` |
+| `problem` | The engine cannot work (no config, a config error) | `title`, `text`, `path` |
+
+`tone` is one of `running`, `waiting`, `failed`, `done`, `quiet`, `warn`. A `target` is `{ "kind": "job" \| "machine" \|
+"project" \| "alerts", "id": "..." }`.
+
+### `view`
+
+| Field | Holds |
+|---|---|
+| `at` | When it was made |
+| `sentence`, `notes` | The state of everything in one sentence, and at most two facts after it |
+| `counts` | `running`, `waiting`, `failed` (fresh, not fixed since), `unread` |
+| `machines[]` | `id`, `name`, `os` (`windows`, `macos`, `linux`), `form` (`desktop`, `laptop`), `controller`, `state` (`busy`, `idle`, `offline`, `disabled`, `maintenance`), `words` (that state in words, with the reason), `since`, `cpu`, `memory`, `gpu` (0 to 100 or null), `cores`, `memoryGb`, `memoryUsedGb`, `diskFreeGb`, `diskGb`, `power` (`ac`, `battery`, null), `battery`, `history` (`cpu[]`, `memory[]`, `gpu[]`, oldest first, last 5 minutes), `jobs[]` (ids that run there), `waiting[]` (ids meant for it), `facts[]` |
+| `projects[]` | `id`, `name`, `known` (false: only the queue names it), `sentence`, `running`, `waiting`, `failed`, `jobs[]` (ids, in display order) |
+| `jobs[]` | Every running, waiting and recently finished one, in display order: `id`, `title`, `sub`, `kind`, `project`, `worktree`, `machine` (id or null), `state` (`running`, `waiting`, `failed`, `passed`, `cancelled`, `stale`), `tone`, `words`, `why` (why it waits or failed, short), `started`, `queued`, `ended`, `percent` (null when no total is known), `fixed` |
+| `alerts[]` | `id`, `tone`, `title`, `text`, `at`, `unread`, `target` |
+| `figures[]` | The steering figures: `id`, `title`, `sentence`, `facts[]`, `rows[]` |
+
+A fact is `{ "label": "...", "value": "..." }`.
+
+### `job`
+
+All fields of the job in `view`, plus `command`, `facts[]`, `timeline[]` (`at`, `title`, `text`, `tone`), `failures[]`
+(text lines), `log` (`lines[]`, `path`, `at`) and `notes[]`.
+
+## App to engine
+
+| `type` | Fields | Does |
+|---|---|---|
+| `open` | `id` | Send `job` for it until another is opened |
+| `close` | | Stop sending `job` |
+| `visible` | `on` | `false`: the window is hidden. Poll slower, keep the notices, send no `view` until `on` is true again; then send one at once |
+| `read` | `id` or `"all"` | Mark alerts as read |
+| `mute` | `target`, `until` | Mute notices as the web page did |
+| `quit` | | End |
