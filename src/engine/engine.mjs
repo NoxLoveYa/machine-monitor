@@ -125,7 +125,7 @@ export function createEngine({ writer, source = null, problem = null, book, demo
 
   function start() {
     writer.send({ type: 'hello', protocol: 1, version, demo });
-    if (problem) return writer.send({ type: 'problem', ...problem });
+    if (problem) return writer.send(tidy({ type: 'problem', ...problem }));
     tick();
     every();
   }

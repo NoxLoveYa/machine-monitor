@@ -79,3 +79,12 @@ export function createWriter(sink, onError = () => {}) {
     flushed: () => new Promise((resolve) => (broken || (!busy && !queued.length && !latest.size) ? resolve() : waiting.push(resolve))),
   };
 }
+
+// Ends the process once the last lines are out. A reader that stopped reading must not keep it: the write in flight would also
+// block process.exit(), so the process is killed.
+export async function exitAfterFlush(writer, ms = 1000) {
+  const stuck = setTimeout(() => process.kill(process.pid, 'SIGKILL'), ms);
+  await writer.flushed();
+  clearTimeout(stuck);
+  process.exit(0);
+}

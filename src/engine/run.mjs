@@ -11,9 +11,7 @@ import { createReloader, fileStamp } from '../reload.mjs';
 import { killAll } from '../runner.mjs';
 import { createAlertBook } from './alerts.mjs';
 import { createEngine } from './engine.mjs';
-import { createLineReader, createWriter, fdSink } from './lines.mjs';
-
-const STUCK_MS = 1000; // how long the last lines may take once the engine ends
+import { createLineReader, createWriter, exitAfterFlush, fdSink } from './lines.mjs';
 
 export function demoSource(scenario, now = Date.now) {
   const startedAt = now();
@@ -82,8 +80,5 @@ export async function runEngine({ file, scenario = null, load }) {
 
   await engine.done;
   killAll(); // the polls run in their own process group
-  const stuck = setTimeout(() => process.kill(process.pid, 'SIGKILL'), STUCK_MS); // a write the reader never takes also blocks exit()
-  await writer.flushed();
-  clearTimeout(stuck);
-  process.exit(0);
+  await exitAfterFlush(writer);
 }
