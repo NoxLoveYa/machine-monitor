@@ -8,6 +8,19 @@ The engine does all the thinking: what a state means, its words, order and group
 fields and message types it does not know, so both sides can add some. Times are Unix seconds; the app counts ages and
 elapsed times itself, so a quiet moment needs no message.
 
+## The engine
+
+`node bin/machine-monitor.mjs engine [--config <file>]`, or `--demo [--scenario busy|idle|away]` for invented data.
+Recorded messages are in `test/fixtures/app/`.
+
+- It polls, reloads the config and keeps the last 5 minutes of loads. It ends when stdin closes or on `quit`, and takes
+  its ssh processes with it.
+- Stdout holds protocol lines only. The log is on stderr, which the app has to read. A reader of stdout that is slow gets
+  the latest `view`, not a backlog.
+- Read marks, open alerts and mutes are kept in `engine-state.json` in the folder of the default config. A file that
+  cannot be read as such is renamed to `engine-state.json.broken`. With `--demo` they are kept in memory.
+- While the window is hidden it polls a quarter as often. A `persistent` machine keeps its pace.
+
 ## Engine to app
 
 | `type` | When | Fields |
