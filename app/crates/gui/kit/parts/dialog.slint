@@ -1,0 +1,199 @@
+import { Tokens, Curve } from "../tokens.slint";
+import { Button, ButtonKind } from "button.slint";
+import { Ground } from "control.slint";
+import { FocusMode, KeyScope, OnOpened } from "focus.slint";
+import { Soft, H2 } from "text.slint";
+
+enum DialogButton { none, main, cancel }
+
+// A dialog on a veil over the whole window: title, text, its children, then the buttons, Cancel and the main one at
+// the right. It shows while `open` is true; the owner sets that false in `accepted` and `cancelled`. Enter does what
+// the main button does, Esc cancels. Tab stays inside, and the focus goes back to what opened it.
+export component Dialog inherits Rectangle {
+    in property <bool> open;
+    in property <string> title;
+    in property <string> text;
+    // "" leaves a button out.
+    in property <string> main: "OK";
+    in property <string> cancel: "Cancel";
+    // A third, quiet one at the left.
+    in property <string> far;
+    in property <bool> main-enabled: true;
+    // Why the main button is disabled.
+    in property <string> main-tip;
+    in property <bool> wide;
+    // One of the children has `first: true` and takes the focus.
+    in property <bool> own-focus;
+    callback accepted();
+    callback cancelled();
+    callback far-clicked();
+    // A key nothing in the dialog used; accept it to keep it.
+    callback key(KeyEvent) -> EventResult;
+
+    property <bool> up;
+    // The button to get the focus.
+    property <DialogButton> called;
+
+    // The focus goes to the button Enter stands for. Call it when the dialog goes to another step, too: the button that
+    // had the focus may be gone.
+    public function focus-button() {
+        root.called = root.main != "" && root.main-enabled ? DialogButton.main
+            : root.cancel != "" ? DialogButton.cancel
+            : DialogButton.none;
+    }
+
+    width: 0px;
+    height: 0px;
+    changed open => {
+        if (root.open && !root.up) {
+            root.up = true;
+            popup.show();
+            FocusMode.opened += 1;
+            FocusMode.dialogs += 1;
+        } else if (!root.open && root.up) {
+            root.up = false;
+            popup.close();
+            FocusMode.dialogs -= 1;
+        }
+    }
+
+    popup := PopupWindow {
+        x: -root.absolute-position.x;
+        y: -root.absolute-position.y;
+        width: Tokens.window-width;
+        height: Tokens.window-height;
+        close-policy: no-auto-close;
+
+        veil := Rectangle {
+            property <bool> here;
+            min-width: Tokens.window-width;
+            min-height: Tokens.window-height;
+            background: self.here ? Tokens.veil : Tokens.veil.with-alpha(0);
+            animate background { duration: Tokens.dur; easing: Curve.ease-out; }
+
+            OnOpened {
+                opened => {
+                    veil.here = true;
+                    // A field that went with its screen never said so. One in this dialog says so again.
+                    FocusMode.typing = false;
+                    if (!root.own-focus) {
+                        keys.focus();
+                        root.focus-button();
+                    }
+                }
+            }
+
+            // Nothing under the veil gets the pointer.
+            TouchArea { }
+
+            keys := KeyScope {
+                focus-on-tab-navigation: false;
+                focus-on-click: false;
+                capture-key-pressed(event) => {
+                    if (event.text == "\n" && FocusMode.typing) {
+                        if (root.main-enabled && root.main != "" && !event.repeat) { root.accepted(); }
+                        return accept;
+                    }
+                    return reject;
+                }
+                key-pressed(event) => {
+                    if (event.text == Key.Escape) {
+                        // A held Esc closes one thing only.
+                        if (!event.repeat) { root.cancelled(); }
+                        return accept;
+                    }
+                    if (event.text == "\n") {
+                        if (root.main-enabled && root.main != "" && !event.repeat) { root.accepted(); }
+                        return accept;
+                    }
+                    return root.key(event);
+                }
+
+                Rectangle {
+                    width: root.wide ? 500px : 400px;
+                    height: min(veil.height - 48px, body.preferred-height);
+                    border-radius: Tokens.radius-sheet;
+                    background: Tokens.pop;
+                    drop-shadow-offset-y: 18px;
+                    drop-shadow-blur: 50px;
+                    drop-shadow-color: Tokens.shadow;
+                    accessible-role: groupbox;
+                    accessible-label: root.title;
+
+                    body := VerticalLayout {
+                        padding: 24px;
+
+                        H2 {
+                            text: root.title;
+                            wrap: word-wrap;
+                        }
+
+                        if root.text != "": VerticalLayout {
+                            padding-top: 8px;
+
+                            Soft {
+                                text: root.text;
+                                wrap: word-wrap;
+                            }
+                        }
+
+                        @children
+
+                        if root.main != "" || root.cancel != "": HorizontalLayout {
+                            padding-top: 22px;
+                            spacing: 8px;
+
+                            // Its text, not its fill, stands on the edge of the others.
+                            if root.far != "": Rectangle {
+                                width: far.preferred-width - 10px;
+
+                                far := Button {
+                                    x: -10px;
+                                    width: self.preferred-width;
+                                    text: root.far;
+                                    kind: ButtonKind.quiet;
+                                    on: Ground.pop;
+                                    clicked => { root.far-clicked(); }
+                                }
+                            }
+
+                            Rectangle { horizontal-stretch: 1; }
+
+                            if root.cancel != "": Button {
+                                text: root.cancel;
+                                on: Ground.pop;
+                                property <bool> called: root.called == DialogButton.cancel;
+                                function answer() {
+                                    if (self.called) {
+                                        self.focus();
+                                        root.called = DialogButton.none;
+                                    }
+                                }
+                                init => { self.answer(); }
+                                changed called => { self.answer(); }
+                                clicked => { root.cancelled(); }
+                            }
+
+                            if root.main != "": Button {
+                                property <bool> called: root.called == DialogButton.main;
+                                function answer() {
+                                    if (self.called) {
+                                        self.focus();
+                                        root.called = DialogButton.none;
+                                    }
+                                }
+                                init => { self.answer(); }
+                                changed called => { self.answer(); }
+                                text: root.main;
+                                kind: ButtonKind.main;
+                                enabled: root.main-enabled;
+                                tip: root.main-enabled ? "" : root.main-tip;
+                                clicked => { root.accepted(); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

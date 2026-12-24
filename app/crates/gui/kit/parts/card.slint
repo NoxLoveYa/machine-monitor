@@ -1,0 +1,447 @@
+import { Tokens, Curve } from "../tokens.slint";
+import { Button } from "button.slint";
+import { Control } from "control.slint";
+import { Covers } from "covers.slint";
+import { CardMenu, MenuArea } from "card-menu.slint";
+import { FocusMode } from "focus.slint";
+import { MenuButton, MenuRow } from "menu.slint";
+import { Icon, Icons } from "icon.slint";
+import { RolePill, RoleRow, RoleWord } from "role.slint";
+import { Words, Label, H3 } from "text.slint";
+
+// The focus on a picture of lighting. It lies inside the picture, because the chosen one has its ring outside, and
+// between two lines of the page, because the light under it can have any colour.
+export component PictureRing inherits Rectangle {
+    in property <bool> shown;
+    in property <length> radius: Tokens.radius-card;
+
+    if root.shown: Rectangle {
+        x: 4px;
+        y: 4px;
+        width: root.width - 8px;
+        height: root.height - 8px;
+        border-radius: root.radius - 4px;
+        border-width: Tokens.focus-width + 2px;
+        border-color: Tokens.page;
+    }
+
+    if root.shown: Rectangle {
+        x: 5px;
+        y: 5px;
+        width: root.width - 10px;
+        height: root.height - 10px;
+        border-radius: root.radius - 5px;
+        border-width: Tokens.focus-width;
+        border-color: Tokens.ink;
+    }
+}
+
+// A picture of a lighting. It tells `Covers` its size, when it is in view and when the pointer is on it, and Rust
+// puts the picture where the screen reads `picture` from. Until then it is `sheet`.
+export component Picture inherits Rectangle {
+    in property <image> picture;
+    in property <string> group;
+    in property <int> index;
+    in property <bool> hover;
+    // The keys are on its card: `PictureRing`.
+    in property <bool> focused;
+    // The picture has the page in its corners. Lying on something else, name that colour and it covers them; the
+    // frame for it reaches 6 px out of the picture.
+    in property <color> corners: Tokens.page;
+
+    property <int> px-width: floor(root.width / 1phx + 0.5);
+    property <int> px-height: floor(root.height / 1phx + 0.5);
+    property <bool> seen: root.absolute-position.y < Tokens.window-height
+        && root.absolute-position.y + root.height > Tokens.bar
+        && root.absolute-position.x < Tokens.window-width
+        && root.absolute-position.x + root.width > 0px;
+
+    function size() {
+        if (root.index == 0 && root.px-width > 0 && root.px-height > 0) {
+            Covers.sized(root.group, root.px-width, root.px-height);
+        }
+    }
+
+    border-radius: Tokens.radius-card;
+    background: Tokens.sheet;
+
+    init => {
+        root.size();
+        Covers.seen(root.group, root.index, root.seen);
+    }
+    changed px-width => { root.size(); }
+    changed px-height => { root.size(); }
+    changed seen => { Covers.seen(root.group, root.index, root.seen); }
+    changed hover => { Covers.hovered(root.group, root.index, root.hover); }
+
+    if root.picture.width > 0: Image {
+        // Pixel for pixel: a picture of another size is only there until the new one is drawn.
+        x: 0px;
+        y: 0px;
+        width: root.picture.width * 1phx;
+        height: root.picture.height * 1phx;
+        source: root.picture;
+        image-rendering: pixelated;
+    }
+
+    if root.corners != Tokens.page: Rectangle {
+        x: -6px;
+        y: -6px;
+        width: root.width + 12px;
+        height: root.height + 12px;
+        border-width: 6px;
+        border-color: root.corners;
+        border-radius: root.border-radius + 6px;
+    }
+
+    Rectangle {
+        border-radius: root.border-radius;
+        background: Tokens.ink;
+        opacity: root.hover ? 0.07 : 0;
+        animate opacity { duration: Tokens.dur-fast; easing: Curve.ease-out; }
+    }
+
+    PictureRing {
+        shown: root.focused;
+        radius: root.border-radius;
+    }
+}
+
+// The ring around the chosen picture: 2 px, 3 px off it.
+export component Chosen inherits Rectangle {
+    in property <length> radius;
+
+    Rectangle {
+        x: -5px;
+        y: -5px;
+        width: root.width + 10px;
+        height: root.height + 10px;
+        border-radius: root.radius + 5px;
+        border-width: 2px;
+        border-color: Tokens.ink;
+    }
+}
+
+// A word on the corner of a picture: "In My looks".
+export component Badge inherits Rectangle {
+    in property <string> text;
+    in property <string> icon: Icons.bookmark;
+
+    width: row.preferred-width;
+    height: 24px;
+    border-radius: 12px;
+    background: Tokens.ink;
+
+    row := HorizontalLayout {
+        padding-left: 9px;
+        padding-right: 9px;
+        spacing: 5px;
+
+        if root.icon != "": Icon {
+            cross-axis-self-alignment: center;
+            size: 13px;
+            weight: 2.4;
+            glyph: root.icon;
+            tint: Tokens.on-ink;
+        }
+
+        Words {
+            text: root.text;
+            color: Tokens.on-ink;
+            font-size: Tokens.text-tiny;
+            font-weight: Tokens.weight-title;
+        }
+    }
+}
+
+// What a card of a group has: its place, and the arrows between cards. The owner has one `property <int> called: -1`
+// for the group and binds it to every card (`called <=> root.called`).
+export component GroupCard inherits Control {
+    in property <string> group;
+    in property <int> index;
+    in property <int> count;
+    // Cards beside each other; a strip has them all in one row.
+    in property <int> columns: root.count;
+    // The card an arrow moved to, or -1. A screen sets it to give a card the focus.
+    in-out property <int> called: -1;
+    // It has the focus now: the time to bring it into view.
+    callback arrived();
+    // The focus came or went, also for a card that is made with it (`changed has-focus` misses that).
+    callback focus-moved(bool);
+    // A key the card does not use itself (Delete, Alt with an arrow).
+    callback other-key(KeyEvent) -> EventResult;
+    // False for a card that only stands beside a group: its place is another card's.
+    in property <bool> has-menu: true;
+
+    meant: root.has-menu && CardMenu.showing && CardMenu.group == root.group && CardMenu.index == root.index;
+    context(left, top, wide, high) => {
+        return root.has-menu && CardMenu.open(root.group, root.index, left, top, wide, high);
+    }
+
+    property <bool> is-called: root.called == root.index;
+    function answer() {
+        if (root.is-called) {
+            root.focus();
+            root.called = -1;
+            root.focus-moved(true);
+            root.arrived();
+        }
+    }
+    changed is-called => { root.answer(); }
+    changed has-focus => { root.focus-moved(self.has-focus); }
+    // Called before it was there: the first focus of a screen.
+    init => { root.answer(); }
+    function call(to: int) {
+        if (to >= 0 && to < root.count) { root.called = to; }
+    }
+
+    key(event) => {
+        if (!event.modifiers.alt && !event.modifiers.control) {
+            if (event.text == Key.LeftArrow) { root.call(root.index - 1); return accept; }
+            if (event.text == Key.RightArrow) { root.call(root.index + 1); return accept; }
+            if (event.text == Key.UpArrow && root.columns < root.count) { root.call(root.index - root.columns); return accept; }
+            if (event.text == Key.DownArrow && root.columns < root.count) { root.call(root.index + root.columns); return accept; }
+            if (event.text == Key.Home) { root.call(0); return accept; }
+            if (event.text == Key.End) { root.call(root.count - 1); return accept; }
+        }
+        return root.other-key(event);
+    }
+}
+
+// A small card: a picture and its name, one of a group with one chosen. Bind `width`; `picture-height` is
+// `Tokens.card-height` in the strip and `Tokens.effect-height` in the effect picker.
+export component Card inherits GroupCard {
+    in property <image> picture;
+    in property <string> text;
+    // Second-level words right of the name: "Not saved".
+    in property <string> note;
+    // What it is made of: its marks, and in words for assistive technology.
+    in property <[RoleWord]> made;
+    in property <string> made-text;
+    in property <bool> chosen;
+    in property <length> picture-height: Tokens.card-height;
+
+    accessible-role: radio-button;
+    accessible-checkable: true;
+    accessible-checked: root.chosen;
+    name: root.text + (root.made-text != "" ? ". " + root.made-text : "") + (root.note != "" ? ". " + root.note : "");
+    tip: label.preferred-width > label.width + 0.5px ? root.text : "";
+    height: root.picture-height + 32px;
+    vertical-stretch: 0;
+    border-radius: Tokens.radius-card;
+    // The picture has it.
+    ring-tint: transparent;
+
+    Picture {
+        y: 0px;
+        height: root.picture-height;
+        picture: root.picture;
+        group: root.group;
+        index: root.index;
+        hover: root.hover;
+        focused: root.ring;
+    }
+
+    if root.chosen: Chosen {
+        y: 0px;
+        height: root.picture-height;
+        radius: Tokens.radius-card;
+    }
+
+    HorizontalLayout {
+        y: root.picture-height + 6px;
+        height: 26px;
+        padding-left: 3px;
+        padding-right: 3px;
+        spacing: 6px;
+
+        if root.chosen: Icon {
+            cross-axis-self-alignment: center;
+            size: 15px;
+            weight: 2.4;
+            glyph: Icons.check;
+            tint: Tokens.ink;
+        }
+
+        label := Words {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            text: root.text;
+            color: root.chosen || root.hover ? Tokens.ink : Tokens.soft;
+            font-size: Tokens.text-small;
+            font-weight: root.chosen ? Tokens.weight-title : Tokens.weight-strong;
+            overflow: elide;
+            accessible-role: none;
+            animate color { duration: Tokens.dur-fast; easing: Curve.ease-out; }
+        }
+
+        if root.note != "": Label {
+            text: root.note;
+            accessible-role: none;
+        }
+
+        if root.made.length > 0: RoleRow {
+            cross-axis-self-alignment: center;
+            parts: root.made;
+            marks-only: true;
+            tint: root.chosen || root.hover ? Tokens.ink : Tokens.soft;
+        }
+    }
+}
+
+// A large card: the picture opens it, the button uses it, and "..." holds the rest. Tab goes from the picture to
+// its buttons, then out of the group; the arrows move between pictures.
+export component LargeCard inherits Rectangle {
+    in property <image> picture;
+    in property <string> group;
+    in property <int> index;
+    in property <int> count;
+    in property <int> columns: 3;
+    in property <string> text;
+    // One line under the name, with an icon when it is a state.
+    in property <string> line;
+    in property <string> line-icon;
+    in property <string> badge;
+    // What it is made of, on the picture, and the same in words.
+    in property <[RoleWord]> made;
+    in property <string> made-text;
+    in property <bool> chosen;
+    in property <string> action;
+    in property <bool> action-enabled: true;
+    in property <string> action-tip;
+    // What the picture does, for assistive technology.
+    in property <string> open-name: "Open";
+    in property <[MenuRow]> rows;
+    in-out property <int> called: -1;
+    // The card Tab goes to, bound to one property of the owner (`stop <=> root.stop`).
+    in-out property <int> stop;
+    callback opened();
+    callback used();
+    callback picked(int);
+    callback menu-opening();
+    callback arrived();
+    callback other-key(KeyEvent) -> EventResult;
+
+    height: Tokens.large-height + 54px;
+    vertical-stretch: 0;
+    forward-focus: face;
+
+    face := GroupCard {
+        y: 0px;
+        height: Tokens.large-height;
+        accessible-role: button;
+        name: root.open-name + " " + root.text + (root.made-text != "" ? ". " + root.made-text : "") + (root.line != "" ? ". " + root.line : "");
+        group: root.group;
+        index: root.index;
+        count: root.count;
+        columns: root.columns;
+        called <=> root.called;
+        tab-stop: root.stop == root.index;
+        border-radius: Tokens.radius-sheet;
+        ring-tint: transparent;
+        clicked => { root.opened(); }
+        arrived => { root.arrived(); }
+        other-key(event) => { return root.other-key(event); }
+        focus-moved(on) => {
+            if (on) { root.stop = root.index; }
+        }
+
+        Picture {
+            border-radius: Tokens.radius-sheet;
+            picture: root.picture;
+            group: root.group;
+            index: root.index;
+            hover: face.hover;
+            focused: face.ring;
+        }
+
+        if root.chosen: Chosen { radius: Tokens.radius-sheet; }
+
+        if root.badge != "": Badge {
+            x: parent.width - self.width - 8px;
+            y: 8px;
+            text: root.badge;
+        }
+
+        if root.made.length > 0: RolePill {
+            x: 8px;
+            y: parent.height - self.height - 8px;
+            parts: root.made;
+        }
+    }
+
+    // The words under the picture are the card too.
+    MenuArea {
+        y: Tokens.large-height;
+        height: 54px;
+        context(left, top) => {
+            if (face.context(left, top, 0px, 0px)) {
+                FocusMode.keyboard = false;
+                face.focus();
+            }
+        }
+    }
+
+    HorizontalLayout {
+        y: Tokens.large-height;
+        height: 54px;
+        padding-top: 8px;
+        padding-left: 4px;
+        padding-right: 2px;
+        spacing: 8px;
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: start;
+
+            H3 {
+                height: 22px;
+                text: root.text;
+                overflow: elide;
+                accessible-role: none;
+            }
+
+            HorizontalLayout {
+                height: 18px;
+                spacing: 5px;
+
+                if root.line-icon != "": Icon {
+                    cross-axis-self-alignment: center;
+                    size: 14px;
+                    glyph: root.line-icon;
+                    tint: Tokens.soft;
+                }
+
+                Label {
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    text: root.line;
+                    overflow: elide;
+                    accessible-role: none;
+                }
+            }
+        }
+
+        if root.action != "": Button {
+            cross-axis-self-alignment: center;
+            small: true;
+            text: root.action;
+            enabled: root.action-enabled;
+            tip: root.action-tip;
+            tab-stop: root.stop == root.index;
+            clicked => { root.used(); }
+            context(left, top, wide, high) => { return face.context(left, top, wide, high); }
+        }
+
+        if root.rows.length > 0: MenuButton {
+            cross-axis-self-alignment: center;
+            icon: Icons.dots;
+            tip: "More for " + root.text;
+            small: true;
+            tab-stop: root.stop == root.index;
+            rows: root.rows;
+            opening => { root.menu-opening(); }
+            picked(i) => { root.picked(i); }
+        }
+    }
+}

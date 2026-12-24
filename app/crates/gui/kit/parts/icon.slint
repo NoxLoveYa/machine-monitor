@@ -1,0 +1,71 @@
+// Stroke icons on a 24 x 24 grid.
+
+// One icon, 18 px unless `size` says otherwise. `weight` is the line on the 24 grid.
+export component Icon inherits Path {
+    in property <length> size: 18px;
+    in property <string> glyph;
+    in property <color> tint;
+    in property <float> weight: 1.7;
+
+    width: root.size;
+    height: root.size;
+    viewbox-width: 24;
+    viewbox-height: 24;
+    commands: root.glyph;
+    stroke: root.tint;
+    stroke-width: root.weight * root.size / 24;
+    stroke-line-cap: round;
+    stroke-line-join: round;
+}
+export global Icons {
+    out property <string> sliders: "M4 7h10M18 7h2M4 17h4M12 17h8M14 7a2 2 0 1 0 4 0a2 2 0 1 0-4 0M8 17a2 2 0 1 0 4 0a2 2 0 1 0-4 0";
+    out property <string> kbd: "M4.5 6h15a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-15a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2zM6.5 10h1M10.5 10h1M14.5 10h1M8 14h8";
+    out property <string> gear: "M9 12a3 3 0 1 0 6 0a3 3 0 1 0-6 0M19.4 13.5a7.6 7.6 0 0 0 0-3l2-1.5-2-3.4-2.3.9a7.6 7.6 0 0 0-2.6-1.5L14 2.5h-4l-.5 2.5a7.6 7.6 0 0 0-2.6 1.5l-2.3-.9-2 3.4 2 1.5a7.6 7.6 0 0 0 0 3l-2 1.5 2 3.4 2.3-.9a7.6 7.6 0 0 0 2.6 1.5l.5 2.5h4l.5-2.5a7.6 7.6 0 0 0 2.6-1.5l2.3.9 2-3.4-2-1.5z";
+    out property <string> info: "M3 12a9 9 0 1 0 18 0a9 9 0 1 0-18 0M12 11v5.5M12 7.6v.1";
+    out property <string> check: "M5 12.5l4.5 4.5L19 7.5";
+    out property <string> check-circle: "M3 12a9 9 0 1 0 18 0a9 9 0 1 0-18 0M8 12.3l2.8 2.8L16.2 9.5";
+    out property <string> alert: "M10.3 4.2L2.6 18a2 2 0 0 0 1.7 3h15.4a2 2 0 0 0 1.7-3L13.7 4.2a2 2 0 0 0-3.4 0zM12 9.5v4.5M12 17.3v.1";
+    out property <string> help: "M3 12a9 9 0 1 0 18 0a9 9 0 1 0-18 0M9.6 9.4a2.5 2.5 0 1 1 3.4 2.4c-.6.3-1 .8-1 1.5v.4M12 16.8v.1";
+    out property <string> download: "M12 4v11M7.5 10.5L12 15l4.5-4.5M5 20h14";
+    out property <string> close: "M6 6l12 12M18 6L6 18";
+    out property <string> brush: "M14.5 4.5l5 5-7 7-5-5 7-7zM7.5 11.5L4 15c-1 1-1 3 0 4s3 1 4 0l3.5-3.5";
+    out property <string> select: "M4 8V5a1 1 0 0 1 1-1h3M12 4h0M16 4h3a1 1 0 0 1 1 1v3M20 12v0M4 12v0M4 16v3a1 1 0 0 0 1 1h3M12 20h0M14 14l6 2.5-2.5 1-1 2.5L14 14z";
+    out property <string> fill: "M4.5 11.5L11 5l7 7-6.5 6.5a1.5 1.5 0 0 1-2 0l-5-5a1.5 1.5 0 0 1 0-2zM4.5 12h13M20 15.5s1.5 2 1.5 3a1.5 1.5 0 0 1-3 0c0-1 1.5-3 1.5-3z";
+    out property <string> pipette: "M13.5 6.5l4 4M15 5l1.8-1.8a2 2 0 0 1 2.9 2.9L18 8l1 1-2 2-6-6 2-2 1 1M13 9l-7.5 7.5L5 19l2.5-.5L15 11";
+    out property <string> eraser: "M8.5 19.5L3.8 14.8a1.5 1.5 0 0 1 0-2.1l8.9-8.9a1.5 1.5 0 0 1 2.1 0l5.4 5.4a1.5 1.5 0 0 1 0 2.1l-8.2 8.2M8.5 19.5H20M7 10l7 7";
+    out property <string> chevron-down: "M7 10l5 5 5-5";
+    out property <string> layers: "M12 3.5l8.5 4.5-8.5 4.5L3.5 8 12 3.5zM3.5 12.5l8.5 4.5 8.5-4.5M3.5 16.5l8.5 4.5 8.5-4.5";
+    // Two lights that overlap.
+    out property <string> mix: "M3 12a6 6 0 1 0 12 0a6 6 0 1 0-12 0M9 12a6 6 0 1 0 12 0a6 6 0 1 0-12 0";
+    out property <string> eye: "M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12zM9 12a3 3 0 1 0 6 0a3 3 0 1 0-6 0";
+    out property <string> eye-off: "M9.9 5.8A9.7 9.7 0 0 1 12 5.5c6 0 9.5 6.5 9.5 6.5a17 17 0 0 1-2.6 3.4M6.4 6.9C3.9 8.6 2.5 12 2.5 12S6 18.5 12 18.5c1.7 0 3.2-.5 4.5-1.2M3.5 3.5l17 17M9.9 9.9a3 3 0 0 0 4.2 4.2";
+    out property <string> up: "M12 19V5M6.5 10.5L12 5l5.5 5.5";
+    out property <string> down: "M12 5v14M6.5 13.5L12 19l5.5-5.5";
+    out property <string> left: "M19 12H5M10.5 6.5L5 12l5.5 5.5";
+    out property <string> right: "M5 12h14M13.5 6.5L19 12l-5.5 5.5";
+    out property <string> chevron-right: "M10 7l5 5-5 5";
+    out property <string> plus: "M12 5v14M5 12h14";
+    out property <string> copy: "M10.5 8.5h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-8a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2zM15.5 8.5V5.5a2 2 0 0 0-2-2h-8a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h3";
+    out property <string> edit: "M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16v4zM13.5 6.5l4 4";
+    out property <string> undo: "M9 14L4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11";
+    out property <string> trash: "M4.5 7h15M9.5 7V4.5h5V7M6.5 7l.9 12.1a1.5 1.5 0 0 0 1.5 1.4h6.2a1.5 1.5 0 0 0 1.5-1.4L17.5 7M10 11v6M14 11v6";
+    out property <string> upload: "M12 15V4M7.5 8.5L12 4l4.5 4.5M5 20h14";
+    out property <string> play: "M8 5.5l11 6.5-11 6.5z";
+    out property <string> pause: "M8.5 5.5v13M15.5 5.5v13";
+    out property <string> presets: "M5 4.5h14a1.5 1.5 0 0 1 1.5 1.5v12a1.5 1.5 0 0 1-1.5 1.5H5A1.5 1.5 0 0 1 3.5 18V6A1.5 1.5 0 0 1 5 4.5zM3.5 16l5-4.5 4 3.5 3-2.5 5 4M9 9.5v.1";
+    out property <string> search: "M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM15.5 15.5L20 20";
+    out property <string> link-out: "M14 4h6v6M20 4l-9 9M18 14v4.5a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 4 18.5v-11A1.5 1.5 0 0 1 5.5 6H10";
+    out property <string> bookmark: "M7.5 4.5h9a1 1 0 0 1 1 1V20L12 16l-5.5 4V5.5a1 1 0 0 1 1-1z";
+
+    // The roles of a layer (`role.slint`): the ground, what moves over it, a colour on it, a pressed key. Painted: `brush`.
+    out property <string> role-base: "M12 6l9 6-9 6-9-6 9-6z";
+    out property <string> role-animated: "M3 9.5c2-3.4 4-3.4 6 0s4 3.4 6 0 4-3.4 6 0M3 16.5c2-3.4 4-3.4 6 0s4 3.4 6 0 4-3.4 6 0";
+    out property <string> role-colour: "M12 3.5c3.4 4 5.8 7 5.8 10.4a5.8 5.8 0 0 1-11.6 0C6.2 10.500 8.600 7.500 12 3.5z";
+    out property <string> role-reactive: "M8 11.500h8a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2v-4.500a2 2 0 0 1 2-2zM12 3v4.500M4.500 5l2.300 3.500M19.500 5l-2.300 3.500";
+    out property <string> dots: "M4.2 12a.8.8 0 1 0 1.6 0a.8.8 0 1 0-1.6 0M11.2 12a.8.8 0 1 0 1.6 0a.8.8 0 1 0-1.6 0M18.2 12a.8.8 0 1 0 1.6 0a.8.8 0 1 0-1.6 0";
+    out property <string> minimise: "M4 12h16";
+    out property <string> maximise: "M5 5h14v14H5z";
+    out property <string> restore: "M4.5 8.5h11v11h-11zM8.5 8.5v-4h11v11h-4";
+    out property <string> clock: "M12 7v5l3 2M3 12a9 9 0 1 0 18 0a9 9 0 1 0-18 0";
+
+}

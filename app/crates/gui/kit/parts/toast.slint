@@ -1,0 +1,93 @@
+import { Tokens, Curve } from "../tokens.slint";
+import { Control } from "control.slint";
+import { FocusMode } from "focus.slint";
+import { Icon, Icons } from "icon.slint";
+import { Words } from "text.slint";
+
+component ToastButton inherits Control {
+    in property <string> text;
+
+    accessible-role: button;
+    name: root.text;
+    height: 28px;
+    preferred-width: label.preferred-width + 18px;
+    horizontal-stretch: 0;
+    border-radius: Tokens.radius-control;
+    ring-offset: -2px;
+    ring-tint: Tokens.on-ink;
+
+    label := Words {
+        width: 100%;
+        height: 100%;
+        horizontal-alignment: center;
+        text: root.text;
+        color: Tokens.on-ink;
+        font-weight: 700;
+        accessible-role: none;
+    }
+
+    // Slint has no underline.
+    if root.hover: Rectangle {
+        x: 9px;
+        y: 22px;
+        width: parent.width - 18px;
+        height: 1px;
+        background: Tokens.on-ink;
+    }
+}
+
+// The one message at the bottom of the window; the shell shows it for `App::toast` and `App::show_error`. The
+// pointer goes through it, except on its button.
+export component Toast inherits Rectangle {
+    in property <bool> open;
+    in property <string> text;
+    in property <string> action;
+    in property <bool> error;
+    in property <length> most: 640px;
+    callback clicked();
+
+    height: 42px;
+    width: min(root.most, row.preferred-width);
+    visible: self.opacity > 0.01;
+    opacity: root.open ? 1 : 0;
+    border-radius: Tokens.radius-float;
+    background: Tokens.ink;
+    accessible-role: AccessibleRole.text;
+    accessible-label: root.text;
+    accessible-live-region: root.error ? AccessibleLiveness.assertive : AccessibleLiveness.polite;
+    animate opacity { duration: Tokens.dur; easing: Curve.ease-out; }
+
+    row := HorizontalLayout {
+        padding-left: 16px;
+        padding-right: root.action != "" ? 8px : 16px;
+        spacing: 10px;
+
+        Icon {
+            cross-axis-self-alignment: center;
+            size: 16px;
+            weight: root.error ? 2 : 2.4;
+            glyph: root.error ? Icons.alert : Icons.check;
+            tint: Tokens.on-ink;
+        }
+
+        Words {
+            horizontal-stretch: 1;
+            text: root.text;
+            color: Tokens.on-ink;
+            font-weight: Tokens.weight-strong;
+            overflow: elide;
+            accessible-role: none;
+        }
+
+        // It stays while the message fades, so the message keeps its width; it takes nothing then.
+        if root.action != "": ToastButton {
+            cross-axis-self-alignment: center;
+            text: root.action;
+            enabled: root.open;
+            clicked => { root.clicked(); }
+            changed enabled => {
+                if (!self.enabled && self.has-focus) { FocusMode.lost += 1; }
+            }
+        }
+    }
+}

@@ -1,0 +1,95 @@
+import { Tokens } from "../tokens.slint";
+import { FocusMode, KeyScope, FocusRing } from "focus.slint";
+import { TipCard } from "tip.slint";
+
+// What a control lies on. Its fill under the pointer is one step lighter than that.
+export enum Ground { page, sheet, pop }
+
+// What every control has in common: pointer, Enter and Space, focus with its ring, tooltip. The look goes in as
+// children. Controls inside it (the eye of a layer card) take their own clicks.
+export component Control inherits Rectangle {
+    in property <bool> enabled: true;
+    // Name for assistive technology; the owner sets the role.
+    in property <string> name;
+    // Shown after a moment under the pointer. Icons, cut names and disabled controls have one.
+    in property <string> tip;
+    // False for all but one item of a row of cards, chips or segments: Tab enters a row once.
+    in property <bool> tab-stop: true;
+    in property <length> ring-offset: Tokens.focus-offset;
+    in property <color> ring-tint: Tokens.ink;
+    // The menu that is open is about it: it stays as under the pointer, with its ring.
+    in property <bool> meant;
+    out property <bool> hover: (touch.has-hover || root.meant) && root.enabled;
+    out property <bool> pressed: touch.pressed;
+    out property <bool> has-focus: scope.has-focus;
+    out property <bool> ring: scope.ring || root.meant;
+    out property <length> pointer-x: touch.mouse-x;
+    out property <length> pointer-y: touch.mouse-y;
+    callback clicked();
+    // A key that is not Enter or Space; accept it to keep it from the screen.
+    callback key(KeyEvent) -> EventResult;
+    // A right click, the Menu key or Shift+F10: open its menu on this part of the window (x, y, width, height), which is
+    // a point under the pointer and the whole control for the keys. False: it has none.
+    callback context(length, length, length, length) -> bool;
+    // The left button went up, or the press was taken away. `pressed` alone also ends when the right button is clicked
+    // in between and the pointer then leaves.
+    callback let-go();
+
+    accessible-label: root.name;
+    accessible-enabled: root.enabled;
+    accessible-action-default => {
+        if (root.enabled) { root.clicked(); }
+    }
+    forward-focus: scope;
+
+    scope := KeyScope {
+        enabled: root.enabled;
+        focus-on-tab-navigation: root.tab-stop;
+        key-pressed(event) => {
+            if (root.enabled && (event.text == "\n" || event.text == " ")) {
+                if (!event.repeat) { root.clicked(); }
+                return accept;
+            }
+            if ((event.text == Key.Menu || (event.text == Key.F10 && event.modifiers.shift)) && !event.repeat
+                && root.context(root.absolute-position.x, root.absolute-position.y, root.width, root.height)) {
+                FocusMode.keyboard = true;
+                return accept;
+            }
+            return root.key(event);
+        }
+
+        touch := TouchArea {
+            enabled: root.enabled;
+            // The scope around it does not see the press.
+            pointer-event(event) => {
+                if (event.kind == PointerEventKind.cancel
+                    || (event.kind == PointerEventKind.up && event.button == PointerEventButton.left)) {
+                    root.let-go();
+                } else if (event.kind == PointerEventKind.down) {
+                    FocusMode.keyboard = false;
+                    scope.focus();
+                } else if (event.kind == PointerEventKind.up && event.button == PointerEventButton.right && !self.pressed
+                    && self.mouse-x >= 0px && self.mouse-x < self.width && self.mouse-y >= 0px && self.mouse-y < self.height
+                    && root.context(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y, 0px, 0px)) {
+                    // The press went to an open menu, if there was one: it closed that and gave no focus.
+                    FocusMode.keyboard = false;
+                    scope.focus();
+                }
+            }
+            clicked => { root.clicked(); }
+        }
+    }
+
+    @children
+
+    if root.tip != "" && !root.meant: Tooltip {
+        TipCard { text: root.tip; }
+    }
+
+    FocusRing {
+        shown: root.ring;
+        radius: root.border-radius;
+        offset: root.ring-offset;
+        tint: root.ring-tint;
+    }
+}

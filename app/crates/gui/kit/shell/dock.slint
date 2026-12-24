@@ -1,0 +1,35 @@
+import { Tokens, Curve } from "../tokens.slint";
+
+// The bottom of a stage screen, the only part that differs per screen: a child of the screen, not of a layout. It is as
+// large as its padded area, where its children lie; its surface reaches the edges of the window. A `bare` one gives
+// them all of it, for the strip that runs from edge to edge.
+export component Dock inherits Rectangle {
+    // The surface of settings; without it the dock is the page.
+    in property <bool> sheet;
+    in property <bool> bare;
+    property <length> pad: root.bare ? 0px : Tokens.dock-pad;
+    // How far below its place it is: it rises when the screen opens.
+    property <length> under: 16px;
+    animate under { duration: Tokens.dur-slow; easing: Curve.ease-out; }
+
+    x: root.bare ? 0px : Tokens.gutter;
+    // A screen begins under the bar and the notices and ends with the window.
+    y: Tokens.window-height - Tokens.notices-height - Tokens.bar - Tokens.dock + root.pad + root.under;
+    width: Tokens.window-width - 2 * self.x;
+    height: Tokens.dock - 2 * root.pad;
+
+    init => { root.under = 0px; }
+
+    Rectangle {
+        x: -root.x;
+        y: -root.pad;
+        width: Tokens.window-width;
+        height: Tokens.dock;
+        background: root.sheet ? Tokens.sheet : transparent;
+
+        // The pointer on the dock is not on the stage.
+        TouchArea { }
+    }
+
+    @children
+}

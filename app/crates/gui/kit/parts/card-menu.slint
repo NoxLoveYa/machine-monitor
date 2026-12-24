@@ -1,0 +1,49 @@
+import { MenuRow } from "menu.slint";
+
+// The menu of a card: a right click on it, the Menu key or Shift+F10. There is one for the whole window, in
+// the main window; the app fills it and does what is picked. Every `GroupCard` asks for it with its group and
+// its place, so a view has nothing to wire.
+export global CardMenu {
+    in property <[MenuRow]> rows;
+    in property <string> name;
+    // The card it is about; the empty part of a group is -1.
+    in-out property <string> group;
+    in-out property <int> index: -1;
+    in-out property <bool> showing;
+    // What it hangs on, in the window: a point under the pointer, the whole card for the keys.
+    in-out property <length> at-x;
+    in-out property <length> at-y;
+    in-out property <length> at-width;
+    in-out property <length> at-height;
+    // Counts up to open it.
+    in-out property <int> opens;
+
+    // Fills `rows`. False: this card has no menu.
+    callback asked(string, int) -> bool;
+    callback picked(int);
+
+    public function open(of: string, place: int, left: length, top: length, wide: length, high: length) -> bool {
+        if (!self.asked(of, place)) { return false; }
+        self.group = of;
+        self.index = place;
+        self.at-x = left;
+        self.at-y = top;
+        self.at-width = wide;
+        self.at-height = high;
+        self.opens += 1;
+        return true;
+    }
+}
+
+// A part of the screen that is no control and has a menu: the words of a large card, the ground beside the layers.
+export component MenuArea inherits TouchArea {
+    // A right click at this point of the window.
+    callback context(length, length);
+
+    pointer-event(event) => {
+        if (event.kind == PointerEventKind.up && event.button == PointerEventButton.right && !self.pressed
+            && self.mouse-x >= 0px && self.mouse-x < self.width && self.mouse-y >= 0px && self.mouse-y < self.height) {
+            root.context(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+        }
+    }
+}

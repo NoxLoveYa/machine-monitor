@@ -1,0 +1,166 @@
+import { Tokens } from "../tokens.slint";
+import { FocusMode, KeyScope, FocusRing } from "focus.slint";
+import { Words } from "text.slint";
+
+// A value on a line. The arrows change it by `step`, Page Up and Page Down by ten steps, Home and End go to the
+// ends. `edited` comes with every change, `released` once at the end of a drag and after each key.
+export component Slider inherits Rectangle {
+    in-out property <float> value;
+    in property <float> minimum: 0;
+    in property <float> maximum: 1;
+    in property <float> step: 0.01;
+    in property <string> name;
+    // The value as words: "80%", "1.2x".
+    in property <string> said;
+    // Runs both ways from the middle (cool to warm): no fill.
+    in property <bool> both;
+    in property <bool> enabled: true;
+    // The pointer holds the knob.
+    out property <bool> held: touch.pressed;
+    callback edited(float);
+    callback released();
+
+    property <float> share: max(0, min(1, (root.value - root.minimum) / max(0.000001, root.maximum - root.minimum)));
+    // The knob stays inside the slider at both ends.
+    property <length> run: root.width - 16px;
+
+    function set(to: float) {
+        root.value = max(root.minimum, min(root.maximum, to));
+        root.edited(root.value);
+    }
+
+    accessible-role: slider;
+    accessible-label: root.name;
+    accessible-value: root.said != "" ? root.said : root.value;
+    accessible-value-minimum: root.minimum;
+    accessible-value-maximum: root.maximum;
+    accessible-value-step: root.step;
+    accessible-enabled: root.enabled;
+    accessible-action-increment => { root.set(root.value + root.step); root.released(); }
+    accessible-action-decrement => { root.set(root.value - root.step); root.released(); }
+    forward-focus: scope;
+    height: 28px;
+    min-width: 60px;
+    horizontal-stretch: 1;
+    vertical-stretch: 0;
+
+    // Not `opacity`: Slint gives it to each part alone, and the line would shine through the knob.
+    property <color> fill: root.enabled ? Tokens.ink : Tokens.tone-2;
+
+    Rectangle {
+        x: 7px;
+        y: 12px;
+        width: parent.width - 14px;
+        height: 4px;
+        border-radius: 2px;
+        background: root.enabled ? Tokens.tone-2 : Tokens.tone;
+    }
+
+    if !root.both: Rectangle {
+        x: 7px;
+        y: 12px;
+        width: root.share * root.run + 1px;
+        height: 4px;
+        border-radius: 2px;
+        background: root.fill;
+    }
+
+    Rectangle {
+        x: root.share * root.run;
+        y: 6px;
+        width: 16px;
+        height: 16px;
+        border-radius: 8px;
+        background: root.fill;
+    }
+
+    scope := KeyScope {
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if (event.text == Key.LeftArrow || event.text == Key.DownArrow) { root.set(root.value - root.step); }
+            else if (event.text == Key.RightArrow || event.text == Key.UpArrow) { root.set(root.value + root.step); }
+            else if (event.text == Key.PageDown) { root.set(root.value - 10 * root.step); }
+            else if (event.text == Key.PageUp) { root.set(root.value + 10 * root.step); }
+            else if (event.text == Key.Home) { root.set(root.minimum); }
+            else if (event.text == Key.End) { root.set(root.maximum); }
+            else { return reject; }
+            root.released();
+            return accept;
+        }
+
+        touch := TouchArea {
+            enabled: root.enabled;
+            function follow() {
+                root.set(root.minimum + (self.mouse-x - 8px) / max(1px, root.run) * (root.maximum - root.minimum));
+            }
+            pointer-event(event) => {
+                // A drag that is taken away ends too.
+                if (event.kind == PointerEventKind.cancel) {
+                    root.released();
+                } else if (event.button == PointerEventButton.left) {
+                    if (event.kind == PointerEventKind.down) {
+                        FocusMode.keyboard = false;
+                        scope.focus();
+                        self.follow();
+                    }
+                    if (event.kind == PointerEventKind.up) { root.released(); }
+                }
+            }
+            moved => {
+                if (self.pressed) { self.follow(); }
+            }
+        }
+    }
+
+    FocusRing { shown: scope.ring; }
+}
+
+// A line of settings: its name, a slider, the value as words.
+export component SliderRow inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> text;
+    in-out property <float> value;
+    in property <float> minimum: 0;
+    in property <float> maximum: 1;
+    in property <float> step: 0.01;
+    in property <bool> both;
+    in property <bool> enabled: true;
+    in property <length> label-width: 80px;
+    callback edited(float);
+    callback released();
+
+    height: 36px;
+    spacing: 14px;
+    forward-focus: slider;
+
+    Words {
+        width: root.label-width;
+        text: root.label;
+        opacity: root.enabled ? 1 : 0.45;
+        font-weight: Tokens.weight-strong;
+        accessible-role: none;
+    }
+
+    slider := Slider {
+        cross-axis-self-alignment: center;
+        name: root.label;
+        said: root.text;
+        value <=> root.value;
+        minimum: root.minimum;
+        maximum: root.maximum;
+        step: root.step;
+        both: root.both;
+        enabled: root.enabled;
+        edited(v) => { root.edited(v); }
+        released => { root.released(); }
+    }
+
+    Words {
+        width: 44px;
+        horizontal-alignment: right;
+        text: root.text;
+        opacity: root.enabled ? 1 : 0.45;
+        font-weight: Tokens.weight-strong;
+        accessible-role: none;
+    }
+}

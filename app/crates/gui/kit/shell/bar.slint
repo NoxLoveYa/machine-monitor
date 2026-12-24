@@ -1,0 +1,161 @@
+import { Tokens, Curve } from "../tokens.slint";
+import { Control } from "../parts/control.slint";
+import { Icon, Icons } from "../parts/icon.slint";
+import { Words } from "../parts/text.slint";
+
+component NavItem inherits Control {
+    in property <string> text;
+    in property <bool> here;
+
+    accessible-role: tab;
+    accessible-checkable: true;
+    accessible-checked: root.here;
+    name: root.text;
+    height: 32px;
+    // As wide as with the strong letters, so nothing moves.
+    preferred-width: wide.preferred-width + 26px;
+    horizontal-stretch: 0;
+    border-radius: Tokens.radius-control;
+    background: root.here ? Tokens.tone : transparent;
+
+    wide := Words {
+        visible: false;
+        text: root.text;
+        font-weight: Tokens.weight-title;
+        accessible-role: none;
+    }
+
+    Words {
+        width: 100%;
+        height: 100%;
+        horizontal-alignment: center;
+        text: root.text;
+        color: root.here || root.hover ? Tokens.ink : Tokens.soft;
+        font-weight: root.here ? Tokens.weight-title : Tokens.weight-strong;
+        accessible-role: none;
+        animate color { duration: Tokens.dur-fast; easing: Curve.ease-out; }
+    }
+}
+
+component WindowButton inherits Control {
+    in property <string> glyph;
+
+    accessible-role: button;
+    width: 44px;
+    height: Tokens.bar;
+    ring-offset: -6px;
+    background: root.pressed && root.hover ? Tokens.tone-2 : root.hover ? Tokens.tone : transparent;
+    animate background { duration: Tokens.dur-fast; easing: Curve.ease-out; }
+
+    Icon {
+        size: 15px;
+        glyph: root.glyph;
+        tint: root.hover ? Tokens.ink : Tokens.soft;
+    }
+}
+
+// The top of the window: the name, the places, what the app adds at the right (its children) and the buttons of the
+// window. It is the title bar too: dragging it moves the window, a double click maximises or restores it, a right
+// click opens the system menu.
+export component Bar inherits Rectangle {
+    in property <string> word-mark;
+    in property <[string]> places;
+    // The place on show, or -1.
+    in property <int> here;
+    callback go(int);
+    // The app draws the frame of the window: with buttons, and the bar moves it.
+    in property <bool> framed;
+    in property <bool> maximised;
+    callback menu-requested(length, length);
+    callback drag-requested();
+    callback minimise();
+    callback toggle-maximise();
+    callback close-window();
+
+    height: Tokens.bar;
+
+    if root.framed: TouchArea {
+        // The OS move loop ends on the button release, so it starts only once the pointer really moves: a plain
+        // click or double click never enters it.
+        property <bool> drag-sent;
+        property <bool> left-pressed;
+
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.down) {
+                self.drag-sent = false;
+                self.left-pressed = event.button == PointerEventButton.left;
+                if (event.button == PointerEventButton.right) {
+                    root.menu-requested(self.mouse-x, self.mouse-y);
+                }
+            }
+        }
+        moved => {
+            if (self.pressed && self.left-pressed && !self.drag-sent
+                && (abs(self.mouse-x - self.pressed-x) > 3px || abs(self.mouse-y - self.pressed-y) > 3px)) {
+                self.drag-sent = true;
+                root.drag-requested();
+            }
+        }
+        double-clicked => { root.toggle-maximise(); }
+    }
+
+    HorizontalLayout {
+        padding-left: Tokens.gutter;
+        padding-right: root.framed ? 0px : Tokens.gutter - 10px;
+
+        Words {
+            text: root.word-mark;
+            font-weight: 700;
+            letter-spacing: self.font-size * -0.02;
+            horizontal-stretch: 0;
+        }
+
+        Rectangle { width: 24px; }
+
+        HorizontalLayout {
+            height: Tokens.bar;
+            spacing: 2px;
+            horizontal-stretch: 0;
+
+            for place[i] in root.places: NavItem {
+                cross-axis-self-alignment: center;
+                text: place;
+                here: i == root.here;
+                clicked => { root.go(i); }
+            }
+        }
+
+        Rectangle { horizontal-stretch: 1; min-width: 16px; }
+
+        HorizontalLayout {
+            height: Tokens.bar;
+            spacing: 2px;
+            horizontal-stretch: 0;
+
+            @children
+        }
+
+        if root.framed: HorizontalLayout {
+            padding-left: 6px;
+            horizontal-stretch: 0;
+
+            WindowButton {
+                name: "Minimise";
+                glyph: Icons.minimise;
+                clicked => { root.minimise(); }
+            }
+
+            WindowButton {
+                name: root.maximised ? "Restore" : "Maximise";
+                glyph: root.maximised ? Icons.restore : Icons.maximise;
+                clicked => { root.toggle-maximise(); }
+            }
+
+            WindowButton {
+                name: "Close";
+                glyph: Icons.close;
+                clicked => { root.close-window(); }
+            }
+        }
+    }
+}

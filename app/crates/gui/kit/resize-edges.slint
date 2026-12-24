@@ -1,0 +1,51 @@
+// Invisible grips along the window border. A frameless window has no native border to grab, so a press
+// here asks the OS to start its own resize loop (the window does that in `callback start`).
+
+export enum ResizeEdge {
+    north,
+    south,
+    east,
+    west,
+    north-east,
+    north-west,
+    south-east,
+    south-west,
+}
+
+component Grip inherits TouchArea {
+    in property <ResizeEdge> edge;
+    callback start(ResizeEdge);
+
+    // The OS resize loop ends on the button release, so it starts only once the pointer moves.
+    property <bool> started;
+    property <bool> left-pressed;
+
+    pointer-event(event) => {
+        if (event.kind == PointerEventKind.down) {
+            self.started = false;
+            self.left-pressed = event.button == PointerEventButton.left;
+        }
+    }
+    moved => {
+        if (self.pressed && self.left-pressed && !self.started) {
+            self.started = true;
+            root.start(root.edge);
+        }
+    }
+}
+
+export component ResizeEdges inherits Rectangle {
+    callback start(ResizeEdge);
+
+    property <length> side: 5px;
+    property <length> corner: 10px;
+
+    Grip { edge: north; x: root.corner; y: 0; width: root.width - 2 * root.corner; height: root.side; mouse-cursor: ns-resize; start(e) => { root.start(e); } }
+    Grip { edge: south; x: root.corner; y: root.height - root.side; width: root.width - 2 * root.corner; height: root.side; mouse-cursor: ns-resize; start(e) => { root.start(e); } }
+    Grip { edge: west; x: 0; y: root.corner; width: root.side; height: root.height - 2 * root.corner; mouse-cursor: ew-resize; start(e) => { root.start(e); } }
+    Grip { edge: east; x: root.width - root.side; y: root.corner; width: root.side; height: root.height - 2 * root.corner; mouse-cursor: ew-resize; start(e) => { root.start(e); } }
+    Grip { edge: north-west; x: 0; y: 0; width: root.corner; height: root.corner; mouse-cursor: nwse-resize; start(e) => { root.start(e); } }
+    Grip { edge: north-east; x: root.width - root.corner; y: 0; width: root.corner; height: root.corner; mouse-cursor: nesw-resize; start(e) => { root.start(e); } }
+    Grip { edge: south-west; x: 0; y: root.height - root.corner; width: root.corner; height: root.corner; mouse-cursor: nesw-resize; start(e) => { root.start(e); } }
+    Grip { edge: south-east; x: root.width - root.corner; y: root.height - root.corner; width: root.corner; height: root.corner; mouse-cursor: nwse-resize; start(e) => { root.start(e); } }
+}

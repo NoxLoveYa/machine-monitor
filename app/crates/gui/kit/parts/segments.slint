@@ -1,0 +1,51 @@
+import { Tokens } from "../tokens.slint";
+import { Ground } from "control.slint";
+import { Choice, ChoiceItem } from "choice.slint";
+
+// 2 to 4 short choices, one of them chosen. One Tab stop; the arrows move, Enter and Space choose. The owner keeps
+// `current` bound to its state and changes the state in `picked`.
+export component Segments inherits Rectangle {
+    in property <[Choice]> choices;
+    in property <int> current;
+    in property <string> name;
+    // In a dock: 28 px items.
+    in property <bool> low;
+    in property <Ground> on;
+    callback picked(int);
+
+    // The item Tab goes to, and the one an arrow calls.
+    property <int> called: -1;
+    // The chosen item gets the focus.
+    public function focus-chosen() { root.called = max(0, root.current); }
+
+    accessible-role: radio-group;
+    accessible-label: root.name;
+    height: root.low ? 34px : 40px;
+    preferred-width: row.preferred-width;
+    horizontal-stretch: 0;
+    vertical-stretch: 0;
+    border-radius: Tokens.radius-card;
+    background: root.on == Ground.pop ? Tokens.pop-tone : Tokens.tone;
+
+    row := HorizontalLayout {
+        padding: 3px;
+        spacing: 2px;
+
+        for choice[i] in root.choices: ChoiceItem {
+            choice: choice;
+            chosen: i == root.current;
+            tab-stop: i == max(0, root.current);
+            pad: root.low ? 8px : 13px;
+            min-width: root.low ? 40px : 36px;
+            border-radius: 9px;
+            called: i == root.called;
+            arrived => { root.called = -1; }
+            clicked => { root.picked(i); }
+            key(event) => {
+                if (event.text == Key.LeftArrow && i > 0) { root.called = i - 1; return accept; }
+                if (event.text == Key.RightArrow && i + 1 < root.choices.length) { root.called = i + 1; return accept; }
+                return reject;
+            }
+        }
+    }
+}

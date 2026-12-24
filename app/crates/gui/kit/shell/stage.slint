@@ -1,0 +1,43 @@
+import { Tokens } from "../tokens.slint";
+import { FocusMode } from "../parts/focus.slint";
+import { Shell } from "state.slint";
+
+// A screen with a stage: `Head`, the app's picture in the free area, `Dock`. The children count from the bottom of the
+// bar; the picture is the first of them and goes in at `light-top`, so that its light begins under the head.
+export component StageScreen inherits Rectangle {
+    // The free area between head and dock.
+    out property <length> stage-top: Tokens.head;
+    out property <length> stage-height: root.height - Tokens.bar - Tokens.head - Tokens.dock;
+    // The light begins under the head and is gone just below the edge of the dock.
+    out property <length> over: Tokens.low ? 36px : 90px;
+    out property <length> under: 8px;
+    out property <length> light-top: root.stage-top - root.over;
+    out property <length> light-height: root.stage-height + root.over + root.under;
+    // The screen is there: put the focus on its main content here. An `init` of the view runs before the one below,
+    // which would take the focus away again.
+    callback entered();
+
+    property <int> lost: FocusMode.lost;
+    changed lost => {
+        rest.focus();
+        root.entered();
+    }
+
+    init => {
+        Shell.docked = true;
+        rest.focus();
+        root.entered();
+    }
+
+    // Has the focus until something on the screen takes it, so that Esc and Ctrl+S always work.
+    rest := FocusScope {
+        focus-on-tab-navigation: false;
+    }
+
+    Rectangle {
+        y: Tokens.bar;
+        height: parent.height - Tokens.bar;
+
+        @children
+    }
+}

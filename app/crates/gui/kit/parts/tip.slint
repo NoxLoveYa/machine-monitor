@@ -1,0 +1,24 @@
+import { Tokens } from "../tokens.slint";
+import { Words } from "text.slint";
+
+// What a tooltip shows. Slint allows no component that inherits `Tooltip`, so an element with one writes
+// `if tip != "": Tooltip { TipCard { text: tip; } }`; every control has it as `tip`.
+export component TipCard inherits Rectangle {
+    in property <string> text;
+
+    background: Tokens.ink;
+    border-radius: Tokens.radius-control;
+
+    HorizontalLayout {
+        padding: 6px;
+        padding-left: 10px;
+        padding-right: 10px;
+
+        Words {
+            text: root.text;
+            color: Tokens.on-ink;
+            font-size: Tokens.text-label;
+            font-weight: Tokens.weight-strong;
+        }
+    }
+}

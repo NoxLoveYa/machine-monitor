@@ -1,0 +1,89 @@
+import { Tokens } from "../tokens.slint";
+import { Ground } from "control.slint";
+import { Choice, ChoiceItem } from "choice.slint";
+
+// A filter or a set of keys. Mostly used through `Chips`.
+export component Chip inherits ChoiceItem {
+    in property <Ground> on;
+
+    height: 32px;
+    vertical-stretch: 0;
+    border-radius: Tokens.radius-control;
+    pad: Tokens.narrow ? 10px : 12px;
+    text-size: Tokens.text-body;
+    rest: root.on == Ground.sheet ? Tokens.tone : transparent;
+    over: root.on == Ground.sheet ? Tokens.tone-2 : Tokens.tone;
+}
+
+// A row of chips, one of them chosen (-1: none). One Tab stop; the arrows move, Enter and Space choose. The owner
+// keeps `current` bound to its state and changes the state in `picked`.
+export component Chips inherits HorizontalLayout {
+    in property <[Choice]> choices;
+    in property <int> current;
+    in property <string> name;
+    in property <Ground> on;
+    callback picked(int);
+
+    property <int> called: -1;
+    // The chosen chip gets the focus.
+    public function focus-chosen() { root.called = max(0, root.current); }
+
+    accessible-role: radio-group;
+    accessible-label: root.name;
+    height: 32px;
+    spacing: 4px;
+    alignment: start;
+
+    for choice[i] in root.choices: Chip {
+        choice: choice;
+        on: root.on;
+        chosen: i == root.current;
+        tab-stop: i == max(0, root.current);
+        called: i == root.called;
+        arrived => { root.called = -1; }
+        clicked => { root.picked(i); }
+        key(event) => {
+            if (event.text == Key.LeftArrow && i > 0) { root.called = i - 1; return accept; }
+            if (event.text == Key.RightArrow && i + 1 < root.choices.length) { root.called = i + 1; return accept; }
+            return reject;
+        }
+    }
+}
+
+// Sets that can be on together, each a switch of its own ("Letters", "WASD"). One Tab stop, with arrows, like `Chips`.
+// The owner keeps `on-now` bound to its state, one value per choice, and changes the state in `toggled`.
+export component ToggleChips inherits HorizontalLayout {
+    in property <[Choice]> choices;
+    in property <[bool]> on-now;
+    in property <string> name;
+    in property <Ground> on;
+    callback toggled(int);
+
+    property <int> called: -1;
+    property <int> stop;
+
+    accessible-role: groupbox;
+    accessible-label: root.name;
+    height: 32px;
+    spacing: 4px;
+    alignment: start;
+
+    for choice[i] in root.choices: Chip {
+        accessible-role: checkbox;
+        choice: choice;
+        on: root.on;
+        chosen: root.on-now[i];
+        tab-stop: i == root.stop;
+        called: i == root.called;
+        arrived => { root.called = -1; }
+        clicked => { root.toggled(i); }
+        changed has-focus => {
+            if (self.has-focus) { root.stop = i; }
+        }
+        key(event) => {
+            if (event.text == Key.LeftArrow && i > 0) { root.called = i - 1; return accept; }
+            if (event.text == Key.RightArrow && i + 1 < root.choices.length) { root.called = i + 1; return accept; }
+            return reject;
+        }
+    }
+}

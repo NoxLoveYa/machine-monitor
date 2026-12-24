@@ -1,0 +1,100 @@
+import { Tokens, Curve } from "../tokens.slint";
+import { FocusMode } from "focus.slint";
+
+// Content that scrolls down, with a thin bar at the right edge once it is higher than the area. The wheel scrolls
+// it, a control that Tab or an arrow leads to comes into view, and `reveal` shows any part of it.
+export component ScrollArea inherits Rectangle {
+    out property <bool> bar: flick.content-height > flick.height + 0.5px;
+    // 0 at the top, negative further down. Bound to a global of the screen it is kept for the next visit.
+    in-out property <length> content-y <=> flick.content-y;
+    in-out property <length> content-height <=> flick.content-height;
+    out property <length> visible-height: flick.height;
+    // The bar at rest; on `pop` it is `Tokens.pop-tone`.
+    in property <color> tint: Tokens.tone-2;
+    // What stays in view above a control that Tab leads to: the title of its group.
+    in property <length> above: 8px;
+
+    public function reveal(top: length, span: length) {
+        if (top < -flick.content-y) {
+            flick.content-y = -max(0px, top);
+        } else if (top + span > flick.height - flick.content-y) {
+            flick.content-y = min(0px, flick.height - top - span);
+        }
+    }
+
+    // Only a control that is not whole in view moves the content.
+    function show-focused() {
+        if (FocusMode.focused-y < root.absolute-position.y) {
+            flick.content-y = min(0px, flick.content-y + root.absolute-position.y + root.above - FocusMode.focused-y);
+        } else if (FocusMode.focused-y + FocusMode.focused-height > root.absolute-position.y + flick.height) {
+            flick.content-y -= FocusMode.focused-y + FocusMode.focused-height + 8px - root.absolute-position.y - flick.height;
+        }
+    }
+
+    // Content that got shorter leaves nothing to see at the old place: go to its end.
+    property <length> lowest: min(0px, flick.height - flick.content-height);
+    changed lowest => {
+        if (flick.content-y < root.lowest) { flick.content-y = root.lowest; }
+    }
+
+    property <length> over: max(0px, flick.content-height - flick.height);
+    property <length> track: root.height - 8px;
+    property <length> thumb: max(28px, min(root.track, root.track * flick.height / max(1px, flick.content-height)));
+    property <length> travel: max(1px, root.track - root.thumb);
+    property <length> thumb-y: root.over > 0px ? -flick.content-y / root.over * root.travel : 0px;
+    property <length> grab;
+
+    function drag-to(y: length) {
+        flick.content-y = -max(0px, min(root.over, (y - 4px - root.grab) / root.travel * root.over));
+    }
+
+    clip: true;
+
+    FocusScope {
+        focus-on-click: false;
+        focus-on-tab-navigation: false;
+        key-released => {
+            if (FocusMode.keyboard) { root.show-focused(); }
+            return reject;
+        }
+
+        flick := Flickable {
+            width: parent.width;
+            height: parent.height;
+            interactive: false;
+
+            @children
+        }
+    }
+
+    if root.bar: Rectangle {
+        property <bool> held: area.has-hover || area.pressed;
+        x: parent.width - self.width;
+        width: 12px;
+
+        Rectangle {
+            x: parent.width - self.width - 3px;
+            y: 4px + root.thumb-y;
+            width: parent.held ? 6px : 4px;
+            height: root.thumb;
+            border-radius: self.width / 2;
+            background: parent.held ? Tokens.soft : root.tint;
+            animate background { duration: Tokens.dur-fast; easing: Curve.ease-out; }
+        }
+
+        area := TouchArea {
+            pointer-event(event) => {
+                if (event.kind == PointerEventKind.down) {
+                    root.grab = self.mouse-y - 4px - root.thumb-y;
+                    if (root.grab < 0px || root.grab > root.thumb) {
+                        root.grab = root.thumb / 2;
+                        root.drag-to(self.mouse-y);
+                    }
+                }
+            }
+            moved => {
+                if (self.pressed) { root.drag-to(self.mouse-y); }
+            }
+        }
+    }
+}

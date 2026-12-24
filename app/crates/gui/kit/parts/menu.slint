@@ -1,0 +1,318 @@
+import { Tokens } from "../tokens.slint";
+import { Button, ButtonKind } from "button.slint";
+import { Control, Ground } from "control.slint";
+import { FocusMode, OnOpened } from "focus.slint";
+import { Icon, Icons } from "icon.slint";
+import { ScrollArea } from "scroll.slint";
+import { Words, Label } from "text.slint";
+
+// One row of a menu.
+export struct MenuRow {
+    text: string,
+    // A second line, 13 px.
+    sub: string,
+    icon: string,
+    // Instead of the icon: 44 x 20, unless the menu says otherwise.
+    picture: image,
+    // The chosen one of several.
+    checked: bool,
+    disabled: bool,
+    // Why it is disabled, or its whole name when that is cut.
+    tip: string,
+    // The name of the rows below it, not a choice.
+    heading: bool,
+    // 6 px of space above it, where another app has a line.
+    gap: bool,
+    // The keys that do the same, at the right: "Alt+Left".
+    keys: string,
+}
+
+component MenuItem inherits Control {
+    in property <MenuRow> item;
+    in property <bool> first;
+    in property <bool> called;
+    in property <length> picture-width;
+    in property <length> picture-height;
+    // Under the pointer, or under the focus of the keyboard.
+    out property <bool> pointed: root.hover || root.ring;
+    callback arrived();
+
+    property <bool> has-picture: root.item.picture.width > 0;
+
+    accessible-role: list-item;
+    accessible-checkable: root.item.checked;
+    accessible-checked: root.item.checked;
+    name: root.item.sub != "" ? root.item.text + ". " + root.item.sub : root.item.text;
+    tip: root.item.tip;
+    enabled: !root.item.disabled;
+    ring-offset: -4px;
+    height: max(38px, body.preferred-height);
+    border-radius: 9px;
+    background: root.hover || root.ring ? Tokens.pop-tone : transparent;
+
+    changed called => {
+        if (self.called) {
+            self.focus();
+            root.arrived();
+        }
+    }
+
+    if root.first: OnOpened {
+        opened => { root.focus(); }
+    }
+
+    body := HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        padding-top: 5px;
+        padding-bottom: 5px;
+        spacing: 11px;
+
+        if root.item.icon != "" && !root.has-picture: Icon {
+            cross-axis-self-alignment: center;
+            glyph: root.item.icon;
+            tint: Tokens.soft;
+            opacity: root.enabled ? 1 : 0.45;
+        }
+
+        if root.has-picture: Rectangle {
+            width: root.picture-width;
+
+            Rectangle {
+                y: (parent.height - self.height) / 2;
+                height: root.picture-height;
+                border-radius: 6px;
+                clip: true;
+
+                Image {
+                    width: 100%;
+                    height: 100%;
+                    source: root.item.picture;
+                }
+
+                Rectangle {
+                    border-radius: 6px;
+                    border-width: 1px;
+                    border-color: Tokens.edge;
+                }
+            }
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+
+            Words {
+                text: root.item.text;
+                font-weight: Tokens.weight-strong;
+                overflow: elide;
+                opacity: root.enabled ? 1 : 0.45;
+                accessible-role: none;
+            }
+
+            if root.item.sub != "": Label {
+                text: root.item.sub;
+                wrap: word-wrap;
+                opacity: root.enabled ? 1 : 0.45;
+                accessible-role: none;
+            }
+        }
+
+        if root.item.keys != "": Label {
+            cross-axis-self-alignment: center;
+            horizontal-stretch: 0;
+            text: root.item.keys;
+            opacity: root.enabled ? 1 : 0.45;
+            accessible-role: none;
+        }
+
+        if root.item.checked: Icon {
+            cross-axis-self-alignment: center;
+            glyph: Icons.check;
+            tint: Tokens.soft;
+        }
+    }
+}
+
+// A menu over everything. It hangs under `anchor-width` x `anchor-height` at its own place, or stands on it where
+// there is no room below. The arrows move, Enter and Space choose, Esc or a click beside it closes it, and the focus
+// goes back to what had it. Most menus are a `MenuButton`.
+export component Menu inherits Rectangle {
+    in property <[MenuRow]> rows;
+    in property <string> name;
+    in property <length> anchor-width;
+    in property <length> anchor-height;
+    // How far off that it is.
+    in property <length> apart: 6px;
+    // The row that has the focus first; -1: the first that can be chosen.
+    in property <int> start: -1;
+    in property <length> picture-width: 44px;
+    in property <length> picture-height: 20px;
+    // The widest it gets for its texts.
+    in property <length> most: 330px;
+    out property <bool> showing: popup.is-open;
+    callback picked(int);
+    // The row under the pointer or the focus of the keyboard, to show what it would do; -1 when the menu closes.
+    callback pointed(int);
+    changed showing => {
+        if (!self.showing) { root.pointed(-1); }
+    }
+
+    public function show() {
+        root.called = -1;
+        popup.show();
+        FocusMode.opened += 1;
+    }
+    public function close() { popup.close(); }
+
+    property <int> called: -1;
+    property <length> left: root.absolute-position.x;
+    property <length> top: root.absolute-position.y;
+
+    pure function can(i: int) -> bool {
+        i >= 0 && i < root.rows.length && !root.rows[i].heading && !root.rows[i].disabled
+    }
+    // The next row in a direction that can be chosen (at most four in a row can't), or -1.
+    pure function next(from: int, by: int) -> int {
+        root.can(from + by) ? from + by : root.can(from + 2 * by) ? from + 2 * by : root.can(from + 3 * by) ? from + 3 * by
+            : root.can(from + 4 * by) ? from + 4 * by : root.can(from + 5 * by) ? from + 5 * by : -1
+    }
+
+    width: 0px;
+    height: 0px;
+
+    popup := PopupWindow {
+        property <length> room: Tokens.window-height - 16px;
+
+        close-policy: close-on-click-outside;
+        width: max(224px, min(root.most, content.preferred-width + 12px));
+        height: min(self.room, content.preferred-height + 12px);
+        x: root.left + self.width > Tokens.window-width - 8px ? root.anchor-width - self.width : 0px;
+        y: root.top + root.anchor-height + root.apart + self.height <= Tokens.window-height - 8px ? root.anchor-height + root.apart
+            : max(8px, root.top - root.apart - self.height) - root.top;
+
+        Rectangle {
+            accessible-role: list;
+            accessible-label: root.name;
+            border-radius: Tokens.radius-float;
+            background: Tokens.pop;
+            drop-shadow-offset-y: 10px;
+            drop-shadow-blur: 30px;
+            drop-shadow-color: Tokens.shadow;
+
+            ScrollArea {
+                x: 6px;
+                y: 6px;
+                width: parent.width - 12px;
+                height: parent.height - 12px;
+                tint: Tokens.pop-tone;
+
+                content := VerticalLayout {
+                    for row[i] in root.rows: VerticalLayout {
+                        padding-top: row.gap ? 6px : 0px;
+
+                        if row.heading: HorizontalLayout {
+                            padding: 10px;
+                            padding-top: 8px;
+                            padding-bottom: 4px;
+
+                            Label {
+                                text: row.text;
+                                font-weight: Tokens.weight-strong;
+                            }
+                        }
+
+                        if !row.heading: MenuItem {
+                            item: row;
+                            first: i == (root.start >= 0 ? root.start : root.next(-1, 1));
+                            picture-width: root.picture-width;
+                            picture-height: root.picture-height;
+                            changed pointed => {
+                                if (self.pointed) { root.pointed(i); }
+                            }
+                            called: i == root.called;
+                            arrived => { root.called = -1; }
+                            clicked => {
+                                // Closing first would take this row away, and `i` with it.
+                                root.picked(i);
+                                popup.close();
+                            }
+                            key(event) => {
+                                if (event.text == Key.UpArrow) { root.called = root.next(i, -1); return accept; }
+                                if (event.text == Key.DownArrow) { root.called = root.next(i, 1); return accept; }
+                                if (event.text == Key.Home) { root.called = root.next(-1, 1); return accept; }
+                                if (event.text == Key.End) { root.called = root.next(root.rows.length, -1); return accept; }
+                                return reject;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// A button that opens a menu: with text and a chevron, or a square one with only `icon` (then give it a `tip`).
+export component MenuButton inherits Rectangle {
+    in property <string> text;
+    in property <string> icon;
+    in property <string> tip;
+    in property <ButtonKind> kind: ButtonKind.quiet;
+    in property <bool> small;
+    in property <bool> strong;
+    in property <bool> enabled: true;
+    in property <bool> tab-stop: true;
+    in property <Ground> on;
+    in property <[MenuRow]> rows;
+    // These four are the menu's.
+    in property <int> start: -1;
+    in property <length> picture-width: 44px;
+    in property <length> picture-height: 20px;
+    in property <length> most: 330px;
+    callback pointed(int);
+    callback picked(int);
+    // Before it opens: the time to fill `rows`.
+    callback opening();
+
+    preferred-width: button.preferred-width;
+    height: button.height;
+    horizontal-stretch: 0;
+    vertical-stretch: 0;
+    forward-focus: button;
+
+    button := Button {
+        width: 100%;
+        text: root.text;
+        icon: root.icon;
+        icon-after: root.text != "" ? Icons.chevron-down : "";
+        tip: root.tip;
+        kind: root.kind;
+        small: root.small;
+        strong: root.strong;
+        enabled: root.enabled;
+        tab-stop: root.tab-stop;
+        on: root.on;
+        open: menu.showing;
+        accessible-expandable: true;
+        accessible-expanded: menu.showing;
+        clicked => {
+            root.opening();
+            menu.show();
+        }
+    }
+
+    menu := Menu {
+        x: 0px;
+        y: 0px;
+        name: root.text != "" ? root.text : root.tip;
+        rows: root.rows;
+        anchor-width: root.width;
+        anchor-height: root.height;
+        start: root.start;
+        picture-width: root.picture-width;
+        picture-height: root.picture-height;
+        most: root.most;
+        pointed(i) => { root.pointed(i); }
+        picked(i) => { root.picked(i); }
+    }
+}

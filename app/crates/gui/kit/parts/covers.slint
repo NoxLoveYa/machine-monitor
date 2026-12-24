@@ -1,0 +1,12 @@
+// The groups of pictures on cards. A group is a string the app chooses. A screen gives its cards the group and their
+// place in it, and the picture from its own global; the card tells here where it is, and Rust draws it.
+export global Covers {
+    // The size of the pictures of a group, in physical pixels.
+    callback sized(string, int, int);
+    // A card came into view or left it.
+    callback seen(string, int, bool);
+    // Only the cards from the first to the second place exist now: a list made the others go, without a word.
+    callback kept(string, int, int);
+    // The pointer came to a card or left it.
+    callback hovered(string, int, bool);
+}

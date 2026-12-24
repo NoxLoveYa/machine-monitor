@@ -1,0 +1,77 @@
+import { Tokens, Curve } from "../tokens.slint";
+import { FocusMode } from "../parts/focus.slint";
+import { ScrollArea } from "../parts/scroll.slint";
+import { Shell } from "state.slint";
+
+// A screen without the keyboard: `Head { page: true; }`, a `FilterRow` when it has one, and a `PageBody`, one under
+// the other. It fades in.
+export component PageScreen inherits Rectangle {
+    // The screen is there: put the focus on its main content here. An `init` of the view runs before the one below,
+    // which would take the focus away again.
+    callback entered();
+    property <bool> here;
+    property <int> lost: FocusMode.lost;
+    changed lost => {
+        rest.focus();
+        root.entered();
+    }
+
+    init => {
+        Shell.docked = false;
+        rest.focus();
+        root.here = true;
+        root.entered();
+    }
+
+    // Has the focus until something on the screen takes it, so that Esc and Ctrl+S always work.
+    rest := FocusScope {
+        focus-on-tab-navigation: false;
+    }
+
+    VerticalLayout {
+        padding-top: Tokens.bar;
+
+        @children
+    }
+
+    // Slint fades items one by one, so a sheet of the page's colour fades instead.
+    curtain := Rectangle {
+        y: Tokens.bar;
+        height: parent.height - Tokens.bar;
+        background: root.here ? Tokens.page.with-alpha(0) : Tokens.page;
+        visible: self.background.to-hsv().alpha > 0;
+        animate background { duration: Tokens.dur; easing: Curve.ease-out; }
+    }
+}
+
+// Chips and switches between the head and the content.
+export component FilterRow inherits HorizontalLayout {
+    height: 48px;
+    vertical-stretch: 0;
+    padding-left: Tokens.gutter;
+    padding-right: Tokens.gutter;
+    padding-bottom: 16px;
+    spacing: Tokens.gap;
+}
+
+// The scrolling content of a page: its children one under the other, on the gutters. Bind `content-y` to a
+// property of the area's global and the place is kept for the next visit.
+export component PageBody inherits ScrollArea {
+    // Lists of settings are at most this wide, at the left.
+    in property <length> most: 100000px;
+
+    vertical-stretch: 1;
+
+    VerticalLayout {
+        x: 0px;
+        width: min(root.width, root.most + 2 * Tokens.gutter);
+        padding-left: Tokens.gutter;
+        padding-right: Tokens.gutter;
+        // The ring of a chosen card is 5 px off it.
+        padding-top: 5px;
+        padding-bottom: 32px;
+        alignment: start;
+
+        @children
+    }
+}

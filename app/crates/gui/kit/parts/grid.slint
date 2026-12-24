@@ -1,0 +1,63 @@
+import { Tokens } from "../tokens.slint";
+import { Covers } from "covers.slint";
+
+// Large cards, `columns` beside each other. The owner makes a card only where `shows` says so, so that a long list
+// opens as fast as a short one:
+//
+//     for card[i] in ...: Rectangle {
+//         x: grid.left(i); y: grid.top(i); width: grid.card;
+//         if grid.shows(i): LargeCard { called <=> grid.called; stop <=> grid.stop; ... }
+//     }
+export component CardGrid inherits Rectangle {
+    // Whose covers these are.
+    in property <string> group;
+    in property <int> count;
+    // Narrower than this less the gap, and there is one column less.
+    in property <length> narrowest;
+    // Where the view on the grid begins, and how high it is.
+    in property <length> from;
+    in property <length> room;
+    // Bring this part of the grid into view.
+    callback reveal(length, length);
+
+    public function focus-card(i: int) { root.called = i; }
+
+    out property <int> columns: max(3, floor((root.width + Tokens.gap-large) / root.narrowest));
+    out property <length> card: (root.width - (root.columns - 1) * Tokens.gap-large) / root.columns;
+    out property <length> step: Tokens.large-height + 54px + 22px;
+    property <int> first-row: max(0, floor(root.from / root.step) - 1);
+    property <int> last-row: floor((root.from + root.room) / root.step) + 1;
+    // The card to call, and the one Tab goes to.
+    in-out property <int> called: -1;
+    in-out property <int> stop;
+
+    pure public function left(i: int) -> length { mod(i, root.columns) * (root.card + Tokens.gap-large) }
+    pure public function top(i: int) -> length { floor(i / root.columns) * root.step }
+    // The rows near the view, and the card Tab goes to also when it is scrolled away.
+    pure public function shows(i: int) -> bool {
+        (floor(i / root.columns) >= root.first-row && floor(i / root.columns) <= root.last-row) || i == root.stop
+    }
+
+    // A card that is destroyed cannot say that it left the view.
+    function tell() {
+        Covers.kept(root.group, root.first-row * root.columns, (root.last-row + 1) * root.columns - 1);
+    }
+    changed first-row => { root.tell(); }
+    changed last-row => { root.tell(); }
+    changed columns => { root.tell(); }
+
+    // The called card is made by the scroll when it is not there yet, and then takes the focus.
+    changed called => {
+        if (root.called >= 0) { root.reveal(floor(root.called / root.columns) * root.step, root.step - 14px); }
+    }
+    // Another list: Tab enters it at its first card.
+    changed count => {
+        if (root.stop >= root.count) { root.stop = 0; }
+    }
+
+    height: ceil(root.count / root.columns) * root.step;
+    accessible-role: list;
+    accessible-item-count: root.count;
+
+    @children
+}

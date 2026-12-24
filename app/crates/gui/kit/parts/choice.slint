@@ -1,0 +1,91 @@
+import { Tokens, Curve } from "../tokens.slint";
+import { Control, Ground } from "control.slint";
+import { Icon } from "icon.slint";
+import { LayerRole, RoleMark } from "role.slint";
+import { Words } from "text.slint";
+
+// One choice of a row: its text, or an icon with the text as its tooltip.
+export struct Choice {
+    text: string,
+    icon: string,
+    // The mark of a role before the text.
+    marked: bool,
+    role: LayerRole,
+    // What it does when the text alone does not say it, e.g. why it is disabled.
+    tip: string,
+    disabled: bool,
+}
+
+// One item of `Segments` or `Chips`. The space for the bold text is always kept, so nothing moves when another one
+// is chosen.
+export component ChoiceItem inherits Control {
+    in property <Choice> choice;
+    in property <bool> chosen;
+    // Chips on a sheet have a fill; segments and chips on the page have none.
+    in property <color> rest: transparent;
+    in property <color> over: transparent;
+    in property <length> pad: 13px;
+    in property <length> text-size: Tokens.text-small;
+    // Bumped by the row to give this item the focus.
+    in property <bool> called;
+    callback arrived();
+
+    accessible-role: radio-button;
+    accessible-checkable: true;
+    accessible-checked: root.chosen;
+    name: root.choice.text;
+    tip: root.choice.tip != "" ? root.choice.tip : root.choice.icon != "" ? root.choice.text : "";
+    enabled: !root.choice.disabled;
+    opacity: root.enabled ? 1 : 0.45;
+    preferred-width: max(root.min-width, (root.choice.icon != "" ? 18px : root.lead + bold.preferred-width) + 2 * root.pad);
+    horizontal-stretch: 0;
+    background: root.chosen ? Tokens.ink : root.hover ? root.over : root.rest;
+    animate background { duration: Tokens.dur-fast; easing: Curve.ease-out; }
+
+    // The mark and the space after it.
+    property <length> lead: root.choice.marked ? 23px : 0px;
+
+    function answer() {
+        if (root.called) {
+            root.focus();
+            root.arrived();
+        }
+    }
+    changed called => { root.answer(); }
+    // Called before it was there: the first focus of a screen.
+    init => { root.answer(); }
+
+    bold := Words {
+        visible: false;
+        text: root.choice.text;
+        font-size: root.text-size;
+        font-weight: Tokens.weight-title;
+    }
+
+    if root.choice.marked: RoleMark {
+        x: (parent.width - root.lead - bold.preferred-width) / 2;
+        y: (parent.height - self.height) / 2;
+        role: root.choice.role;
+        tint: root.chosen ? Tokens.on-ink : root.hover ? Tokens.ink : Tokens.soft;
+    }
+
+    if root.choice.icon == "": Words {
+        x: root.lead;
+        width: parent.width - root.lead;
+        height: 100%;
+        horizontal-alignment: center;
+        text: root.choice.text;
+        color: root.chosen ? Tokens.on-ink : root.hover ? Tokens.ink : Tokens.soft;
+        font-size: root.text-size;
+        font-weight: root.chosen ? Tokens.weight-title : Tokens.weight-strong;
+        accessible-role: none;
+        animate color { duration: Tokens.dur-fast; easing: Curve.ease-out; }
+    }
+
+    if root.choice.icon != "": Icon {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        glyph: root.choice.icon;
+        tint: root.chosen ? Tokens.on-ink : root.hover ? Tokens.ink : Tokens.soft;
+    }
+}

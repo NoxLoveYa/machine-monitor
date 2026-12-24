@@ -1,0 +1,83 @@
+import { Tokens } from "../tokens.slint";
+
+export global FocusMode {
+    // True once a key moved the focus, false after a click: a focus ring shows only then, like CSS
+    // `:focus-visible`. Code that moves the focus (a new screen, a dialog that opens or closes) leaves it as it is.
+    in-out property <bool> keyboard;
+    // A text field has the focus: letters are text there, not shortcuts.
+    in-out property <bool> typing;
+    // Counts the menus and dialogs opened. What has `first` inside one takes the focus then: `init` is too early,
+    // the popup is not on screen yet.
+    in-out property <int> opened;
+    // A control that had the focus is gone, and with it the focus: no key reaches anything then, not even Esc. Count up
+    // and the screen takes the focus again, as when it opened.
+    in-out property <int> lost;
+    // Dialogs on screen now.
+    in-out property <int> dialogs;
+    // Where the control with the focus is in the window, told when a key goes up: a `ScrollArea` shows it then.
+    in-out property <length> focused-y;
+    in-out property <length> focused-height;
+}
+
+// A focus scope that knows whether to show its ring. Every control draws its ring from `ring`, never from
+// `has-focus`.
+export component KeyScope inherits FocusScope {
+    out property <bool> ring: self.has-focus && FocusMode.keyboard;
+
+    focus-gained(reason) => {
+        if (reason == FocusReason.pointer-click) {
+            FocusMode.keyboard = false;
+        } else if (reason == FocusReason.tab-navigation) {
+            FocusMode.keyboard = true;
+        }
+    }
+    capture-key-pressed(event) => {
+        if (event.text == Key.UpArrow || event.text == Key.DownArrow || event.text == Key.LeftArrow || event.text == Key.RightArrow) {
+            FocusMode.keyboard = true;
+        }
+        return reject;
+    }
+    // The innermost scope tells last. What is around it reads the place in `key-released`.
+    capture-key-released => {
+        FocusMode.focused-y = self.absolute-position.y;
+        FocusMode.focused-height = self.height;
+        return reject;
+    }
+}
+
+// Tells its owner once that the menu or dialog around it is open.
+export component OnOpened inherits Rectangle {
+    callback opened();
+    property <bool> told;
+    property <int> count: FocusMode.opened;
+
+    width: 0px;
+    height: 0px;
+    changed count => {
+        if (!root.told) {
+            root.told = true;
+            root.opened();
+        }
+    }
+}
+
+// The ring around the control it lies in: `offset` off its edge (negative: inside it). Put it last in the control.
+// Pictures of lighting have a ring of their own (`Picture.focused`).
+export component FocusRing inherits Rectangle {
+    in property <bool> shown;
+    // Corner radius of the control.
+    in property <length> radius: Tokens.radius-control;
+    in property <length> offset: Tokens.focus-offset;
+    in property <color> tint: Tokens.ink;
+    property <length> out-by: root.offset + Tokens.focus-width;
+
+    if root.shown: Rectangle {
+        x: -root.out-by;
+        y: -root.out-by;
+        width: root.width + 2 * root.out-by;
+        height: root.height + 2 * root.out-by;
+        border-radius: max(0px, root.radius + root.out-by);
+        border-width: Tokens.focus-width;
+        border-color: root.tint;
+    }
+}

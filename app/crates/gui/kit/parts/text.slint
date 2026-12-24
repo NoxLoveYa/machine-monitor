@@ -1,0 +1,49 @@
+import { Tokens } from "../tokens.slint";
+
+// The styles of text (docs/DESIGN.md 2). `Words` is the body; the others are named after their use.
+export component Words inherits Text {
+    color: Tokens.ink;
+    font-family: Tokens.font;
+    font-size: Tokens.text-body;
+    font-weight: Tokens.weight-text;
+    vertical-alignment: center;
+}
+
+// Second-level text: sentences under a title, values.
+export component Soft inherits Words {
+    color: Tokens.soft;
+}
+
+// Names of groups and facts.
+export component Label inherits Words {
+    color: Tokens.soft;
+    font-size: Tokens.text-label;
+}
+
+// Name of the look or the page.
+export component H1 inherits Words {
+    font-size: Tokens.text-h1;
+    font-weight: Tokens.weight-title;
+    letter-spacing: Tokens.track-h1;
+    overflow: elide;
+}
+
+// Title of a dialog or an empty state.
+export component H2 inherits Words {
+    font-size: Tokens.text-h2;
+    font-weight: Tokens.weight-title;
+    letter-spacing: Tokens.track-h2;
+}
+
+// A group of rows or cards on a page.
+export component GroupTitle inherits H2 {
+    font-size: Tokens.text-group;
+    letter-spacing: self.font-size * -0.02;
+}
+
+// Title of a dock, name on a large card.
+export component H3 inherits Words {
+    font-size: Tokens.text-h3;
+    font-weight: Tokens.weight-title;
+    letter-spacing: Tokens.track-h3;
+}

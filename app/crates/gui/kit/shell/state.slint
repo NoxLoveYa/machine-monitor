@@ -1,0 +1,38 @@
+// What the frame of the window and its one message share with Rust (docs/ARCHITECTURE.md, "The contract").
+
+import { ResizeEdge } from "../resize-edges.slint";
+
+// The frame of the window. Rust: `src/frame.rs`.
+export global Frame {
+    // The app draws the frame itself. Set before the window shows.
+    in property <bool> custom;
+    // Only called when `custom` is true.
+    callback drag();
+    callback menu(length, length);
+    callback resize(ResizeEdge);
+    callback minimise();
+    callback toggle-maximise();
+    callback close();
+}
+
+export global Shell {
+    // The screen has a dock: the toast stands on it. `StageScreen` and `PageScreen` set it.
+    in-out property <bool> docked;
+
+    // The back button: out of a task inside the screen, else to the parent of the screen.
+    callback back();
+    // Esc that nothing on the screen used: the app may close something of its own, else it is `back`.
+    callback escape();
+    // Ctrl+S, on every screen.
+    callback save();
+    // Told by the window: a dialog is open or closed, the theme changed.
+    callback veiled(bool);
+    callback theme-changed();
+
+    // The message. Rust: `src/toast.rs`.
+    in property <bool> toast-open;
+    in property <string> toast-text;
+    in property <string> toast-action;
+    in property <bool> toast-error;
+    callback toast-clicked();
+}

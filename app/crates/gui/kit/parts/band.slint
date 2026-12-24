@@ -1,0 +1,87 @@
+import { Tokens } from "../tokens.slint";
+import { Button, ButtonKind } from "button.slint";
+import { Icon, Icons } from "icon.slint";
+import { Ground } from "control.slint";
+import { FocusMode } from "focus.slint";
+import { Words } from "text.slint";
+
+// A sentence about the page over its content: offline, loading, a file that could not be read, an update. It can have
+// a second action before the main one, and a way to close it. Its buttons mostly end it, so the focus goes to the screen.
+export component Band inherits Rectangle {
+    in property <string> icon;
+    in property <string> text;
+    in property <string> action;
+    // The action is the one thing to do on the page.
+    in property <bool> main;
+    in property <string> other;
+    // Something just went wrong: assistive technology says it at once.
+    in property <bool> urgent;
+    in property <bool> closable;
+    callback clicked();
+    callback other-clicked();
+    callback closed();
+
+    vertical-stretch: 0;
+    border-radius: Tokens.radius-card;
+    background: Tokens.tone;
+    accessible-role: AccessibleRole.text;
+    accessible-label: root.text;
+    accessible-live-region: root.urgent ? AccessibleLiveness.assertive : AccessibleLiveness.polite;
+
+    HorizontalLayout {
+        padding: 8px;
+        padding-left: 16px;
+        spacing: Tokens.gap;
+
+        if root.icon != "": Icon {
+            cross-axis-self-alignment: center;
+            glyph: root.icon;
+            tint: Tokens.ink;
+        }
+
+        Words {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            text: root.text;
+            wrap: word-wrap;
+            min-height: 32px;
+            accessible-role: none;
+        }
+
+        if root.other != "": Button {
+            cross-axis-self-alignment: center;
+            text: root.other;
+            kind: ButtonKind.quiet;
+            on: Ground.sheet;
+            clicked => {
+                root.other-clicked();
+                FocusMode.lost += 1;
+            }
+        }
+
+        if root.action != "": Button {
+            cross-axis-self-alignment: center;
+            text: root.action;
+            kind: root.main ? ButtonKind.main : ButtonKind.plain;
+            small: true;
+            lifted: true;
+            clicked => {
+                root.clicked();
+                FocusMode.lost += 1;
+            }
+        }
+
+        if root.closable: Button {
+            cross-axis-self-alignment: center;
+            icon: Icons.close;
+            tip: "Close this message";
+            kind: ButtonKind.quiet;
+            on: Ground.sheet;
+            small: true;
+            clicked => {
+                root.closed();
+                FocusMode.lost += 1;
+            }
+        }
+    }
+}

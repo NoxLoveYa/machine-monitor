@@ -1,0 +1,54 @@
+import { Tokens, Curve } from "../tokens.slint";
+import { Control } from "control.slint";
+import { Words } from "text.slint";
+
+// On or off, applied at once. `text` stands left of it; without one, `name` says what it switches. The owner keeps
+// `checked` bound to its state and changes the state in `toggled`.
+export component Switch inherits Control {
+    in property <bool> checked;
+    in property <string> text;
+    callback toggled(bool);
+
+    accessible-role: switch;
+    accessible-checkable: true;
+    accessible-checked: root.checked;
+    name: root.text;
+    height: 32px;
+    preferred-width: 38px + (root.text != "" ? label.preferred-width + 10px : 0px);
+    horizontal-stretch: 0;
+    vertical-stretch: 0;
+    border-radius: Tokens.radius-control;
+    opacity: root.enabled ? 1 : 0.45;
+    clicked => { root.toggled(!root.checked); }
+
+    label := Words {
+        x: 0px;
+        width: max(0px, parent.width - 48px);
+        height: 100%;
+        text: root.text;
+        font-size: Tokens.text-small;
+        font-weight: Tokens.weight-strong;
+        accessible-role: none;
+    }
+
+    Rectangle {
+        x: parent.width - self.width;
+        y: (parent.height - self.height) / 2;
+        width: 38px;
+        height: 22px;
+        border-radius: 11px;
+        background: root.checked ? Tokens.ink : Tokens.tone-2;
+        animate background { duration: Tokens.dur-fast; easing: Curve.ease-out; }
+
+        Rectangle {
+            x: root.checked ? 19px : 3px;
+            y: 3px;
+            width: 16px;
+            height: 16px;
+            border-radius: 8px;
+            background: root.checked ? Tokens.on-ink : Tokens.soft;
+            animate x { duration: Tokens.dur; easing: Curve.ease-out; }
+            animate background { duration: Tokens.dur-fast; easing: Curve.ease-out; }
+        }
+    }
+}

@@ -1,0 +1,109 @@
+import { Tokens, Curve } from "../tokens.slint";
+import { Control, Ground } from "control.slint";
+import { OnOpened } from "focus.slint";
+import { Icon } from "icon.slint";
+import { Words } from "text.slint";
+
+// `main` is the one thing to do here: at most one per head or dialog. `quiet` has no fill.
+export enum ButtonKind { plain, main, quiet }
+
+// A button of 40 px, `small` 32 px. With an icon and no text it is square; give it a `tip` then, which is its name.
+export component Button inherits Control {
+    in property <string> text;
+    in property <string> icon;
+    // An icon after the text: a chevron for a menu.
+    in property <string> icon-after;
+    in property <ButtonKind> kind;
+    in property <bool> small;
+    in property <Ground> on;
+    // Its menu is open: it stays as under the pointer.
+    in property <bool> open;
+    // Text of a quiet button that is not second-level (the keyboard name in the bar).
+    in property <bool> strong;
+    // It lies on `tone`: one step lighter than that.
+    in property <bool> lifted;
+    // Takes the focus when the dialog around it opens (with `own-focus` of the dialog).
+    in property <bool> first;
+
+    property <bool> lit: root.hover || root.open;
+    property <bool> square: root.text == "";
+    property <bool> low: root.small || (root.kind == ButtonKind.quiet && !root.square);
+    property <length> side: root.square ? (root.height - glyph-size) / 2 : root.kind == ButtonKind.quiet ? 10px : root.low ? 13px : 18px;
+    property <length> glyph-size: 18px;
+    property <color> on-it: root.kind == ButtonKind.main ? Tokens.on-ink
+        : root.kind == ButtonKind.quiet && !root.lit && !root.strong ? Tokens.soft
+        : Tokens.ink;
+
+    accessible-role: button;
+    name: root.text != "" ? root.text : root.tip;
+    height: root.low ? 32px : 40px;
+    min-width: root.height;
+    preferred-width: row.preferred-width;
+    horizontal-stretch: 0;
+    vertical-stretch: 0;
+    border-radius: root.low ? Tokens.radius-control : Tokens.radius-card;
+    background: root.kind == ButtonKind.main ? (root.hover ? Tokens.ink.with-alpha(0.86) : Tokens.ink)
+        : root.kind == ButtonKind.quiet ? (!root.lit ? transparent : root.on == Ground.page ? Tokens.tone : root.on == Ground.sheet ? Tokens.tone-2 : Tokens.pop-tone)
+        : root.on == Ground.pop ? (root.lit ? Tokens.tone-2 : Tokens.pop-tone)
+        : root.lifted ? (root.lit ? Tokens.page : Tokens.tone-2)
+        : root.lit ? Tokens.tone-2 : Tokens.tone;
+    opacity: root.enabled ? 1 : 0.45;
+    animate background { duration: Tokens.dur-fast; easing: Curve.ease-out; }
+
+    if root.first: OnOpened {
+        opened => { root.focus(); }
+    }
+
+    row := HorizontalLayout {
+        padding-left: root.side;
+        padding-right: root.icon-after != "" && !root.square ? root.side - 2px : root.side;
+        spacing: 8px;
+        alignment: center;
+
+        if root.icon != "": Icon {
+            cross-axis-self-alignment: center;
+            glyph: root.icon;
+            tint: root.on-it;
+        }
+
+        if root.text != "": Words {
+            text: root.text;
+            color: root.on-it;
+            font-size: root.low ? Tokens.text-small : Tokens.text-body;
+            font-weight: root.kind == ButtonKind.quiet && !root.strong ? Tokens.weight-strong : Tokens.weight-title;
+            overflow: elide;
+            accessible-role: none;
+            animate color { duration: Tokens.dur-fast; easing: Curve.ease-out; }
+        }
+
+        if root.icon-after != "": Icon {
+            cross-axis-self-alignment: center;
+            glyph: root.icon-after;
+            tint: root.on-it;
+        }
+    }
+}
+
+// Underlined text that acts, inside a sentence. Slint has no underline, so it is a line under the text.
+export component Link inherits Control {
+    in property <string> text;
+
+    accessible-role: button;
+    name: root.text;
+    height: 24px;
+    width: label.preferred-width;
+    border-radius: 4px;
+    ring-offset: 2px;
+
+    label := Words {
+        text: root.text;
+        font-weight: Tokens.weight-title;
+        accessible-role: none;
+    }
+
+    Rectangle {
+        y: parent.height - 4px;
+        height: 1px;
+        background: root.hover ? Tokens.ink : Tokens.soft;
+    }
+}

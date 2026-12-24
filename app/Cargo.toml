@@ -1,0 +1,55 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+rust-version = "1.88" # let-chains
+
+[workspace.dependencies]
+gui = { path = "crates/gui" }
+log = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[package]
+name = "machine-monitor"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+gui.workspace = true
+log.workspace = true
+
+[lints]
+workspace = true
+
+[workspace.lints.clippy]
+all = "warn"
+
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+strip = true
+panic = "abort"
+
+# The drawing of every frame.
+[profile.release.package.gui]
+opt-level = 3
+
+[profile.release.package.i-slint-core]
+opt-level = 3
+
+# The off-screen tests draw many pictures.
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.dev.package.gui]
+opt-level = 1

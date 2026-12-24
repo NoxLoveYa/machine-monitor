@@ -1,0 +1,170 @@
+import { Tokens } from "../tokens.slint";
+import { Ground } from "control.slint";
+import { FocusMode, FocusRing, OnOpened } from "focus.slint";
+import { Icon, Icons } from "icon.slint";
+import { Words, Label } from "text.slint";
+
+// One line of text on a tone. The base of `Field` and `Search`.
+component Input inherits Rectangle {
+    in-out property <string> text;
+    in property <string> name;
+    in property <string> hint;
+    in property <length> left: 14px;
+    in property <length> right: 14px;
+    in property <Ground> on;
+    in property <bool> enabled: true;
+    callback edited(string);
+    callback accepted(string);
+
+    public function select-all() { input.select-all(); }
+
+    forward-focus: input;
+    border-radius: Tokens.radius-card;
+    background: root.on == Ground.pop ? Tokens.pop-tone : Tokens.tone;
+    opacity: root.enabled ? 1 : 0.45;
+
+    if root.text == "" && input.preedit-text == "": Words {
+        x: root.left;
+        width: parent.width - root.left - root.right;
+        height: 100%;
+        text: root.hint;
+        color: Tokens.soft;
+        overflow: elide;
+        accessible-role: none;
+    }
+
+    // Long text scrolls inside the field.
+    Rectangle {
+        x: root.left;
+        width: parent.width - root.left - root.right;
+        clip: true;
+
+        input := TextInput {
+            x: min(0px, max(parent.width - self.width, parent.width - self.cursor-at - 1px));
+            property <length> cursor-at: self.text-cursor-width + self.preferred-width;
+            width: max(parent.width, self.preferred-width + 2px);
+            height: 100%;
+            text <=> root.text;
+            enabled: root.enabled;
+            color: Tokens.ink;
+            selection-background-color: Tokens.ink;
+            selection-foreground-color: Tokens.on-ink;
+            font-family: Tokens.font;
+            font-size: Tokens.text-body;
+            vertical-alignment: center;
+            accessible-role: text-input;
+            accessible-label: root.name;
+            accessible-placeholder-text: root.hint;
+            edited => { root.edited(self.text); }
+            accepted => { root.accepted(self.text); }
+            changed has-focus => { FocusMode.typing = self.has-focus; }
+        }
+    }
+
+    FocusRing {
+        shown: input.has-focus;
+        radius: root.border-radius;
+        offset: 0px;
+    }
+}
+
+// A text field, 40 px high and 44 in a dialog (`tall`). `error` stands below it in words.
+export component Field inherits VerticalLayout {
+    in-out property <string> text;
+    in property <string> name;
+    in property <string> hint;
+    in property <string> error;
+    in property <bool> tall;
+    // Takes the focus, all its text selected, when the dialog around it opens (with `own-focus` of the dialog).
+    in property <bool> first;
+    in property <Ground> on;
+    in property <bool> enabled: true;
+    callback edited(string);
+    callback accepted(string);
+
+    public function select-all() { input.select-all(); }
+
+    spacing: 6px;
+    forward-focus: input;
+
+    input := Input {
+        height: root.tall ? 44px : 40px;
+        text <=> root.text;
+        name: root.error != "" ? root.name + ". " + root.error : root.name;
+        hint: root.hint;
+        on: root.on;
+        enabled: root.enabled;
+        edited(t) => { root.edited(t); }
+        accepted(t) => { root.accepted(t); }
+    }
+
+    if root.first: OnOpened {
+        opened => {
+            root.focus();
+            root.select-all();
+        }
+    }
+
+    if root.error != "": HorizontalLayout {
+        spacing: 6px;
+        alignment: start;
+
+        Icon {
+            cross-axis-self-alignment: center;
+            size: 15px;
+            glyph: Icons.alert;
+            tint: Tokens.ink;
+        }
+
+        Label {
+            text: root.error;
+            color: Tokens.ink;
+            accessible-role: AccessibleRole.text;
+            accessible-live-region: AccessibleLiveness.assertive;
+        }
+    }
+}
+
+// Filters while typing. Esc empties it first, then it is the screen's.
+export component Search inherits Rectangle {
+    in-out property <string> text;
+    in property <string> hint: "Search";
+    in property <Ground> on;
+    callback edited(string);
+
+    forward-focus: input;
+    width: Tokens.narrow ? 150px : 200px;
+    height: 40px;
+    horizontal-stretch: 0;
+    vertical-stretch: 0;
+
+    FocusScope {
+        focus-on-click: false;
+        focus-on-tab-navigation: false;
+        key-pressed(event) => {
+            if (event.text == Key.Escape && root.text != "") {
+                root.text = "";
+                root.edited("");
+                return accept;
+            }
+            return reject;
+        }
+
+        input := Input {
+            text <=> root.text;
+            name: root.hint;
+            hint: root.hint;
+            on: root.on;
+            left: 38px;
+            right: 12px;
+            edited(t) => { root.edited(t); }
+        }
+    }
+
+    Icon {
+        x: 12px;
+        y: 11px;
+        glyph: Icons.search;
+        tint: Tokens.soft;
+    }
+}

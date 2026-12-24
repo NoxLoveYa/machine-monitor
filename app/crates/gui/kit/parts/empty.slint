@@ -1,0 +1,48 @@
+import { Tokens } from "../tokens.slint";
+import { Button, ButtonKind } from "button.slint";
+import { Soft, H2 } from "text.slint";
+
+// What a page says when it has nothing to show, and what to do about it.
+export component Empty inherits VerticalLayout {
+    in property <string> title;
+    in property <string> text;
+    in property <string> main;
+    in property <string> other;
+    callback main-clicked();
+    callback other-clicked();
+
+    padding-top: Tokens.low ? 48px : 84px;
+    padding-bottom: 48px;
+    alignment: start;
+
+    H2 {
+        horizontal-alignment: center;
+        text: root.title;
+        wrap: word-wrap;
+    }
+
+    Rectangle { height: 8px; }
+
+    Soft {
+        horizontal-alignment: center;
+        text: root.text;
+        wrap: word-wrap;
+    }
+
+    if root.main != "" || root.other != "": HorizontalLayout {
+        padding-top: 20px;
+        spacing: 8px;
+        alignment: center;
+
+        if root.other != "": Button {
+            text: root.other;
+            clicked => { root.other-clicked(); }
+        }
+
+        if root.main != "": Button {
+            text: root.main;
+            kind: ButtonKind.main;
+            clicked => { root.main-clicked(); }
+        }
+    }
+}

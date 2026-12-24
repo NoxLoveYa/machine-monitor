@@ -1,0 +1,101 @@
+// Design tokens of the screens: warm neutrals, no accent colour and no borders; the keyboard is the colour.
+// `src/draw/material.rs` of the app holds the same page and text colours for the drawn
+// keyboard (a test compares them).
+
+import "fonts/HankenGrotesk.ttf";
+
+export global Tokens {
+    in-out property <bool> dark: true;
+    // The OS asks for no animation: every duration below is 0.
+    in-out property <bool> reduced-motion: false;
+    // The size of the window, set by it. Narrow and low windows get smaller titles, margins and cards.
+    in-out property <length> window-width: 1100px;
+    in-out property <length> window-height: 700px;
+    // What the bands under the bar take of it, set by the window.
+    in-out property <length> notices-height;
+    out property <bool> narrow: root.window-width <= 1000px;
+    out property <bool> low: root.window-height <= 640px;
+
+    // Surfaces. `tone` is a control or a chosen row on the page or a sheet, `tone-2` the same under the pointer.
+    out property <color> page: root.dark ? #171614 : #f1eee9;
+    out property <color> sheet: root.dark ? #201e1c : #faf8f5;
+    out property <color> tone: root.dark ? #2b2926 : #e9e5de;
+    out property <color> tone-2: root.dark ? #3a3733 : #d8d3ca;
+    // A card that lies on `tone`, and the same under the pointer.
+    out property <color> lifted: root.dark ? #3a3733 : #ffffff;
+    out property <color> lifted-2: root.dark ? #484540 : #f4f1ec;
+    // Menus and popovers.
+    out property <color> pop: root.dark ? #2b2926 : #ffffff;
+    out property <color> pop-tone: root.dark ? #3a3733 : #f0ede8;
+    // Behind a dialog, and under what floats.
+    out property <color> veil: root.dark ? #0a09089e : #28221a61;
+    out property <color> shadow: root.dark ? #00000080 : #3c322433;
+
+    // Text. `ink` also fills the main button, with `on-ink` on it. On the light of a keyboard `ink` is readable
+    // everywhere, `soft` from one key away from the case.
+    out property <color> ink: root.dark ? #f6f3ee : #1d1b19;
+    out property <color> on-ink: root.dark ? #171614 : #faf8f5;
+    out property <color> soft: root.dark ? #bdb7af : #534d46;
+
+    // Type: Hanken Grotesk, embedded above. Characters it lacks come from the fonts of the system.
+    out property <string> font: "Hanken Grotesk";
+    out property <length> text-h1: root.low ? 36px : root.narrow ? 38px : 44px;
+    out property <length> text-h2: 24px;
+    // A group of rows on a page.
+    out property <length> text-group: 19px;
+    out property <length> text-h3: 17px;
+    out property <length> text-sub: 16px;
+    out property <length> text-body: 15px;
+    out property <length> text-small: 14px;
+    out property <length> text-label: 13px;
+    // Names under tools and blocks, badges. Nothing is smaller.
+    out property <length> text-tiny: 12px;
+    out property <int> weight-text: 400;
+    out property <int> weight-strong: 500;
+    out property <int> weight-title: 600;
+    // Letter spacing of h1, h2 and h3.
+    out property <length> track-h1: root.text-h1 * -0.035;
+    out property <length> track-h2: root.text-h2 * -0.02;
+    out property <length> track-h3: root.text-h3 * -0.01;
+
+    // Shape.
+    out property <length> radius-control: 8px;
+    out property <length> radius-card: 12px;
+    out property <length> radius-float: 14px;
+    out property <length> radius-sheet: 18px;
+    // The one line around a thing: the inner edge of a swatch.
+    out property <color> edge: #80786e4d;
+
+    // Space: left and right of a screen, between controls, between small and large cards.
+    out property <length> gutter: root.narrow ? 32px : 40px;
+    out property <length> gap: 8px;
+    out property <length> gap-card: 14px;
+    out property <length> gap-large: 20px;
+
+    // Frame: the bar, the head of a stage screen and of a page, the dock.
+    out property <length> bar: 52px;
+    out property <length> head: root.low ? 64px : 80px;
+    out property <length> head-page: root.head + 16px;
+    out property <length> dock: root.low ? 172px : 196px;
+    out property <length> dock-pad: root.low ? 14px : 20px;
+
+    // Pictures: a card of the strip, of the effect picker, and a large one.
+    out property <length> card-width: root.narrow ? 144px : 164px;
+    out property <length> card-height: root.low ? 74px : 84px;
+    out property <length> effect-height: root.low ? 78px : 92px;
+    out property <length> large-height: root.low ? 142px : 172px;
+
+    // Focus: a ring of `ink`, this wide and this far off the control.
+    out property <length> focus-width: 2px;
+    out property <length> focus-offset: 3px;
+
+    // Motion.
+    out property <duration> dur-fast: root.reduced-motion ? 0ms : 120ms;
+    out property <duration> dur: root.reduced-motion ? 0ms : 200ms;
+    out property <duration> dur-slow: root.reduced-motion ? 0ms : 280ms;
+}
+
+// The one easing of every animation. Not in Tokens, which Rust sees: an easing can't be exposed.
+export global Curve {
+    out property <easing> ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+}

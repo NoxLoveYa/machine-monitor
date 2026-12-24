@@ -1,0 +1,95 @@
+import { Tokens } from "../tokens.slint";
+import { Icons } from "icon.slint";
+import { Label } from "text.slint";
+
+// What a layer is in its look, from the ground up. `src/roles.rs` says which one and gives the word.
+export enum LayerRole { base, animated, colour, reactive, painted }
+
+export struct RoleWord {
+    role: LayerRole,
+    word: string,
+}
+
+// The marks drawn once into images (`src/draw/icon_mask.rs`): a `Path` would be rasterised at every repaint.
+export global RoleArt {
+    pure callback mask(string, float, bool) -> image;
+}
+
+// The mark of a role: the ground is a solid tile, what lies on it is drawn in lines.
+export component RoleMark inherits Rectangle {
+    in property <LayerRole> role;
+    in property <length> size: 16px;
+    in property <color> tint: Tokens.soft;
+
+    width: root.size;
+    height: root.size;
+
+    Image {
+        x: 0;
+        y: 0;
+        width: self.source.width * 1phx;
+        height: self.source.height * 1phx;
+        source: RoleArt.mask(root.role == LayerRole.base ? Icons.role-base
+                : root.role == LayerRole.animated ? Icons.role-animated
+                : root.role == LayerRole.colour ? Icons.role-colour
+                : root.role == LayerRole.reactive ? Icons.role-reactive
+                : Icons.brush,
+            root.size / 1phx,
+            root.role == LayerRole.base);
+        colorize: root.tint;
+    }
+}
+
+// What a look is made of: "Base + Reactive", each word with its mark, or the marks alone. The words are for the eye:
+// the card it stands on says them in its name.
+export component RoleRow inherits HorizontalLayout {
+    in property <[RoleWord]> parts;
+    in property <bool> marks-only;
+    in property <color> tint: Tokens.soft;
+
+    horizontal-stretch: 0;
+    spacing: root.marks-only ? 3px : 5px;
+
+    for part[i] in root.parts: HorizontalLayout {
+        spacing: 4px;
+
+        if i > 0 && !root.marks-only: Label {
+            text: "+";
+            color: root.tint;
+            accessible-role: none;
+        }
+
+        RoleMark {
+            cross-axis-self-alignment: center;
+            role: part.role;
+            size: 14px;
+            tint: root.tint;
+        }
+
+        if !root.marks-only: Label {
+            text: part.word;
+            color: root.tint;
+            accessible-role: none;
+        }
+    }
+}
+
+// What a look is made of, on its picture. Of more than three parts only the marks fit.
+export component RolePill inherits Rectangle {
+    in property <[RoleWord]> parts;
+
+    width: row.preferred-width;
+    height: 24px;
+    border-radius: 12px;
+    background: Tokens.page;
+
+    row := HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 10px;
+
+        RoleRow {
+            parts: root.parts;
+            marks-only: root.parts.length > 3;
+        }
+    }
+}

@@ -1,0 +1,261 @@
+import { Tokens, Curve } from "../tokens.slint";
+import { Button, ButtonKind } from "../parts/button.slint";
+import { Control } from "../parts/control.slint";
+import { FocusMode } from "../parts/focus.slint";
+import { Icon, Icons } from "../parts/icon.slint";
+import { Menu, MenuRow } from "../parts/menu.slint";
+import { H1, Soft } from "../parts/text.slint";
+import { Shell } from "state.slint";
+
+// The title of a screen that opens a menu.
+component TitleButton inherits Control {
+    in property <string> text;
+    in property <[MenuRow]> rows;
+    callback opening();
+    callback picked(int);
+
+    accessible-role: button;
+    accessible-expandable: true;
+    accessible-expanded: menu.showing;
+    name: root.text;
+    tip: title.preferred-width > title.width + 0.5px ? root.text : "";
+    border-radius: Tokens.radius-control;
+    preferred-width: title.preferred-width + 30px;
+    clicked => {
+        root.opening();
+        menu.show();
+    }
+
+    title := H1 {
+        x: 0px;
+        width: min(root.width - 30px, self.preferred-width);
+        text: root.text;
+        accessible-role: none;
+    }
+
+    Icon {
+        x: title.width + 8px;
+        y: (parent.height - self.height) / 2 + 4px;
+        size: 22px;
+        glyph: Icons.chevron-down;
+        tint: root.hover || menu.showing ? Tokens.ink : Tokens.soft;
+        animate tint { duration: Tokens.dur-fast; easing: Curve.ease-out; }
+    }
+
+    menu := Menu {
+        x: 0px;
+        y: 0px;
+        name: root.text;
+        rows: root.rows;
+        anchor-width: root.width;
+        anchor-height: root.height;
+        picked(i) => { root.picked(i); }
+    }
+}
+
+// The sub-line when it leads somewhere ("Candy wave, layer 2 of 3").
+component SubButton inherits Control {
+    in property <string> text;
+    // The end of the line: never cut, `text` before it is.
+    in property <string> rest;
+
+    property <length> tail-width: root.rest == "" ? 0px : tail.preferred-width;
+
+    accessible-role: button;
+    name: root.text + root.rest;
+    tip: words.preferred-width > words.width + 0.5px ? root.name : "";
+    border-radius: 6px;
+    ring-offset: 1px;
+    preferred-width: words.preferred-width + root.tail-width + 20px;
+    min-width: root.tail-width + 40px;
+    horizontal-stretch: 0;
+
+    words := Soft {
+        x: 0px;
+        width: min(root.width - root.tail-width - 20px, self.preferred-width);
+        height: 100%;
+        text: root.text;
+        color: root.hover ? Tokens.ink : Tokens.soft;
+        font-size: Tokens.text-sub;
+        overflow: elide;
+        accessible-role: none;
+        animate color { duration: Tokens.dur-fast; easing: Curve.ease-out; }
+    }
+
+    tail := Soft {
+        x: words.width;
+        width: root.tail-width;
+        height: 100%;
+        text: root.rest;
+        color: words.color;
+        font-size: Tokens.text-sub;
+        accessible-role: none;
+    }
+
+    Icon {
+        x: words.width + root.tail-width + 5px;
+        y: (parent.height - self.height) / 2;
+        size: 15px;
+        glyph: Icons.chevron-right;
+        tint: words.color;
+    }
+}
+
+// The top of a screen: the name with a line under it at the left, the actions (its children) at the right.
+export component Head inherits Rectangle {
+    in property <string> title;
+    // With rows the title opens a menu.
+    in property <[MenuRow]> rows;
+    // A button before the title: out of what is open on the screen, else to its parent (`Shell.back`).
+    in property <bool> back;
+    in property <string> back-tip: "Back";
+    // Set it in `entered` of a screen that has nothing else to focus.
+    in property <bool> back-focused;
+    in property <string> sub;
+    // Before the line, when it is a state: trouble, "Not saved".
+    in property <string> sub-icon;
+    // Trouble is in `ink`.
+    in property <bool> sub-strong;
+    // The end of a line that leads somewhere, kept whole when the line is cut.
+    in property <string> sub-rest;
+    // The line leads somewhere: `sub-clicked`.
+    in property <bool> sub-leads;
+    // The one thing to do about what the line says, a small button after it: "Try again".
+    in property <string> sub-action;
+    // A screen without a dock has a little more room.
+    in property <bool> page;
+    callback menu-opening();
+    callback picked(int);
+    callback sub-clicked();
+    callback sub-action-clicked();
+
+    // Told before the button goes: `has-focus` of what is gone changes no more.
+    property <bool> action-focused;
+    changed sub-action => {
+        if (root.sub-action == "" && root.action-focused) {
+            root.action-focused = false;
+            FocusMode.lost += 1;
+        }
+    }
+
+    height: root.page ? Tokens.head-page : Tokens.head;
+    vertical-stretch: 0;
+
+    HorizontalLayout {
+        padding-left: Tokens.gutter;
+        padding-right: Tokens.gutter;
+        padding-top: 6px;
+        spacing: 12px;
+
+        if root.back: VerticalLayout {
+            // Its icon, not its fill, stands on the gutter.
+            width: 30px;
+            alignment: start;
+            padding-top: 4px;
+
+            Rectangle {
+                property <bool> asked: root.back-focused;
+                height: 40px;
+                init => { if (self.asked) { back.focus(); } }
+                changed asked => { if (self.asked) { back.focus(); } }
+
+                back := Button {
+                    x: -10px;
+                    width: 40px;
+                    kind: ButtonKind.quiet;
+                    icon: Icons.left;
+                    tip: root.back-tip;
+                    clicked => { Shell.back(); }
+                }
+            }
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: start;
+
+            if root.rows.length == 0: H1 {
+                height: root.title-height;
+                text: root.title;
+                accessible-role: AccessibleRole.text;
+            }
+
+            // Not a layout: the button is as wide as its text, at most as wide as there is room.
+            if root.rows.length > 0: Rectangle {
+                height: root.title-height;
+
+                TitleButton {
+                    x: 0px;
+                    width: min(parent.width, self.preferred-width);
+                    height: 100%;
+                    text: root.title;
+                    rows: root.rows;
+                    opening => { root.menu-opening(); }
+                    picked(i) => { root.picked(i); }
+                }
+            }
+
+            if root.sub != "" || root.sub-action != "": HorizontalLayout {
+                height: 24px;
+                spacing: 5px;
+
+                if root.sub-icon != "": Icon {
+                    cross-axis-self-alignment: center;
+                    size: 15px;
+                    glyph: root.sub-icon;
+                    tint: root.sub-strong ? Tokens.ink : Tokens.soft;
+                }
+
+                if root.sub-leads: SubButton {
+                    text: root.sub;
+                    rest: root.sub-rest;
+                    clicked => { root.sub-clicked(); }
+                }
+
+                if !root.sub-leads: Soft {
+                    min-width: 0px;
+                    horizontal-stretch: root.sub-action != "" ? 0 : 1;
+                    text: root.sub;
+                    color: root.sub-strong ? Tokens.ink : Tokens.soft;
+                    font-size: Tokens.text-sub;
+                    overflow: elide;
+                    accessible-live-region: AccessibleLiveness.polite;
+                }
+
+                // Higher than the line, which keeps its place.
+                if root.sub-action != "": Rectangle {
+                    width: action.preferred-width + 7px;
+
+                    action := Button {
+                        x: 7px;
+                        y: -4px;
+                        width: self.preferred-width;
+                        text: root.sub-action;
+                        small: true;
+                        changed has-focus => { root.action-focused = self.has-focus; }
+                        clicked => { root.sub-action-clicked(); }
+                    }
+                }
+
+                Rectangle { horizontal-stretch: root.sub-leads || root.sub-action != "" ? 1 : 0; }
+            }
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 0;
+            alignment: start;
+            padding-top: 5px;
+            // Together with the spacing 24 px from the title.
+            padding-left: 12px;
+
+            HorizontalLayout {
+                height: 40px;
+                spacing: Tokens.gap;
+
+                @children
+            }
+        }
+    }
+
+    property <length> title-height: round(Tokens.text-h1 / 1px * 1.12) * 1px;
+}
