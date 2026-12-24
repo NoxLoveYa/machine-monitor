@@ -1,8 +1,9 @@
 import { AboutSlint, Palette } from "std-widgets.slint";
 import {
-    Button, ButtonKind, Head, Icon, Icons, Label, PageBody, PageScreen, Segments, Soft, Switch, Tokens, Words,
+    Button, ButtonKind, Head, Icon, Icons, Label, PageBody, PageScreen, ScrollArea, Segments, Soft, Switch, Tokens,
+    Words,
 } from "@nuk/nuk.slint";
-import { Columns, Group, Reading, Setting } from "../page.slint";
+import { Columns, Group, ReadingKeys, Setting } from "../page.slint";
 import { LicenceLine, SettingsUi } from "state.slint";
 
 // The key of the window: a button that shows it and records another one, and a line about it that may need more room
@@ -255,36 +256,51 @@ export component SettingsScreen inherits PageScreen {
 // The licences of everything in the app: a text to read.
 export component LicencesScreen inherits PageScreen {
     // Only the lines in view exist, because the licences of all libraries have thousands.
-    property <int> first: max(0, floor(-text.content-y / text.line) - 1);
-    property <int> count: min(SettingsUi.licence-lines.length - root.first, ceil(text.visible-height / text.line) + 2);
+    property <int> first: max(0, floor(-text.content-y / keys.line) - 1);
+    property <int> count: min(SettingsUi.licence-lines.length - root.first, ceil(text.visible-height / keys.line) + 2);
 
-    entered => { text.take-focus(); }
-
-    Head {
-        page: true;
-        back: true;
-        back-tip: "Back to Settings";
-        title: "Licences";
-        sub: "machine-monitor is built on the work of others.";
+    entered => {
+        // The button asks for the focus once only; after that the keys still scroll.
+        keys.focus();
+        head.back-focused = true;
     }
 
-    text := Reading {
-        name: "Licences";
-        content-height: (SettingsUi.licence-lines.length + 2) * self.line;
+    keys := ReadingKeys {
+        visible-height: text.visible-height;
+        content-height: text.content-height;
+        content-y <=> text.content-y;
 
-        for i in root.count: Words {
-            property <LicenceLine> entry: SettingsUi.licence-lines[root.first + i];
+        VerticalLayout {
+            head := Head {
+                page: true;
+                back: true;
+                back-tip: "Back to Settings";
+                title: "Licences";
+                sub: "machine-monitor is built on the work of others.";
+            }
 
-            x: Tokens.gutter;
-            y: (root.first + i) * text.line;
-            width: root.width - 2 * Tokens.gutter;
-            height: text.line;
-            text: self.entry.text;
-            color: self.entry.heading ? Tokens.ink : Tokens.soft;
-            font-size: self.entry.heading ? Tokens.text-h3 : Tokens.text-small;
-            font-weight: self.entry.heading ? Tokens.weight-title : Tokens.weight-text;
-            letter-spacing: self.entry.heading ? Tokens.track-h3 : 0px;
-            overflow: elide;
+            // The first line begins as far under the head as on the settings.
+            Rectangle { height: 6px; }
+
+            text := ScrollArea {
+                vertical-stretch: 1;
+                content-height: (SettingsUi.licence-lines.length + 2) * keys.line;
+
+                for i in root.count: Words {
+                    property <LicenceLine> entry: SettingsUi.licence-lines[root.first + i];
+
+                    x: Tokens.gutter;
+                    y: (root.first + i) * keys.line;
+                    width: root.width - 2 * Tokens.gutter;
+                    height: keys.line;
+                    text: self.entry.text;
+                    color: self.entry.heading ? Tokens.ink : Tokens.soft;
+                    font-size: self.entry.heading ? Tokens.text-h3 : Tokens.text-small;
+                    font-weight: self.entry.heading ? Tokens.weight-title : Tokens.weight-text;
+                    letter-spacing: self.entry.heading ? Tokens.track-h3 : 0px;
+                    overflow: elide;
+                }
+            }
         }
     }
 }

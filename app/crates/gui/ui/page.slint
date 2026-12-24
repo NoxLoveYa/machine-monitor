@@ -69,41 +69,60 @@ export component Setting inherits Rectangle {
     }
 }
 
-// Something to read that has no control in it: Tab leads to it, and the keys scroll it.
-export component Reading inherits ScrollArea {
+// Around something to read that has no control in it: the keys scroll it from wherever the focus is inside.
+export component ReadingKeys inherits FocusScope {
     // The height of a line: the keys go by whole ones.
     in property <length> line: 21px;
-    in property <string> name;
+    in property <length> visible-height;
+    in property <length> content-height;
+    in-out property <length> content-y;
     property <length> page: max(1, floor(root.visible-height / root.line) - 2) * root.line;
 
     function scroll(by: length) {
         root.content-y = max(min(0px, root.visible-height - root.content-height), min(0px, root.content-y - by));
     }
-    public function take-focus() { scope.focus(); }
+
+    focus-on-click: false;
+    focus-on-tab-navigation: false;
+    vertical-stretch: 1;
+    key-pressed(event) => {
+        if (event.text == Key.DownArrow) { root.scroll(3 * root.line); return accept; }
+        if (event.text == Key.UpArrow) { root.scroll(-3 * root.line); return accept; }
+        if (event.text == Key.PageDown || event.text == " ") { root.scroll(root.page); return accept; }
+        if (event.text == Key.PageUp) { root.scroll(-root.page); return accept; }
+        if (event.text == Key.Home) { root.scroll(-root.content-height); return accept; }
+        if (event.text == Key.End) { root.scroll(root.content-height); return accept; }
+        return reject;
+    }
+
+    @children
+}
+
+// A small text to read beside other things: Tab leads to it, with a ring around it. A whole page has the ring on its
+// head instead, inside `ReadingKeys`: around everything it looks like an error.
+export component Reading inherits ScrollArea {
+    in property <string> name;
 
     vertical-stretch: 1;
 
-    scope := KeyScope {
+    ReadingKeys {
         // In the content, which moves: it stays on the part in view.
         y: -root.content-y;
         width: root.width;
         height: root.visible-height;
-        focus-on-click: false;
-        accessible-role: AccessibleRole.region;
-        accessible-label: root.name;
-        key-pressed(event) => {
-            if (event.text == Key.DownArrow) { root.scroll(3 * root.line); return accept; }
-            if (event.text == Key.UpArrow) { root.scroll(-3 * root.line); return accept; }
-            if (event.text == Key.PageDown || event.text == " ") { root.scroll(root.page); return accept; }
-            if (event.text == Key.PageUp) { root.scroll(-root.page); return accept; }
-            if (event.text == Key.Home) { root.scroll(-root.content-height); return accept; }
-            if (event.text == Key.End) { root.scroll(root.content-height); return accept; }
-            return reject;
-        }
+        visible-height: root.visible-height;
+        content-height: root.content-height;
+        content-y <=> root.content-y;
 
-        FocusRing {
-            shown: scope.ring;
-            offset: -6px;
+        scope := KeyScope {
+            focus-on-click: false;
+            accessible-role: AccessibleRole.region;
+            accessible-label: root.name;
+
+            FocusRing {
+                shown: scope.ring;
+                offset: -6px;
+            }
         }
     }
 

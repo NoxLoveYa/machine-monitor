@@ -1,12 +1,15 @@
 //! The figures: the words of the engine as sentences for a person.
 
-use gui::{FigureBlock, FiguresUi, Screen};
+use gui::{FigureBlock, FiguresUi, Screen, SettingsUi};
 use slint::{
-    ComponentHandle, Model, ModelRc,
+    ComponentHandle, Model, ModelRc, Rgb8Pixel,
     platform::Key::{Escape, PageDown, Tab},
 };
 
-use crate::support::{Ctx, press, resize, samples, settle, spoken::focused};
+use crate::support::{
+    Ctx, press, render, resize, samples, settle,
+    spoken::{AccessibleRole::Region, focused},
+};
 
 fn blocks(rows: &ModelRc<FigureBlock>) -> Vec<(String, String, usize)> {
     let of = |b: FigureBlock| (b.title.into(), b.sentence.into(), b.lines.row_count());
@@ -74,8 +77,39 @@ fn figures_are_read_with_the_keys_alone() {
     assert_eq!(focused(&c.window), "Figures");
     press(&c, &[PageDown]);
     assert!(ui.get_place() < 0.0, "it scrolls");
+    // The ring is on the head: not around the page, and not scrolled away.
+    let [_, top, _, bottom] = c.named(Region, "Figures").place;
+    assert!(top >= 52.0 && bottom < 132.0, "{top} to {bottom}");
     press(&c, &[Tab, Tab, Tab]);
     assert_eq!(focused(&c.window), "Figures", "its place in the bar");
     press(&c, &[Escape]);
     assert_eq!(c.screen(), Screen::Now);
+}
+
+/// The first row of the window under the head of the page that has something on it.
+fn first_line(head: u32) -> u32 {
+    let picture = render();
+    let width = picture.width() as usize;
+    // The frame of the window is at its edges.
+    let empty = |row: &[Rgb8Pixel]| row[8..width - 8].iter().all(|p| *p == row[8]);
+    let mut rows = picture.as_slice().chunks(width).skip(head as usize);
+    head + u32::try_from(rows.position(|row| !empty(row)).unwrap()).unwrap()
+}
+
+#[test]
+fn the_first_line_has_the_room_it_has_on_the_settings() {
+    let c = on_figures();
+    // The text of the licences is there from the first visit on.
+    c.window.global::<SettingsUi<'_>>().invoke_open_licences();
+    for (width, height, head) in [(1100, 720, 148), (760, 520, 132)] {
+        resize(width, height);
+        c.app.go(Screen::Settings);
+        settle();
+        let settings = first_line(head);
+        for page in [Screen::Figures, Screen::Licences] {
+            c.app.go(page);
+            settle();
+            assert_eq!(first_line(head), settings, "{page:?} {width}x{height}");
+        }
+    }
 }
