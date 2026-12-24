@@ -1,0 +1,79 @@
+import { MenuRow } from "@nuk/nuk.slint";
+
+// The first screen: its head, the strip of jobs and the figures of a machine. Rust: `src/app/now.rs`, `machine.rs`.
+
+export struct JobCard {
+    title: string,
+    // How far it is, or its state: "55 %", "Waiting", "Failed".
+    word: string,
+    // How long it runs or waits, or how long ago it ended.
+    time: string,
+    // Where it runs, or what it waits for.
+    place: string,
+    spoken: string,
+    // The project it stands under, counted from 0.
+    part: int,
+    failed: bool,
+}
+
+// A project over its cards.
+export struct Part {
+    name: string,
+    first: int,
+    count: int,
+}
+
+export struct Gauge {
+    name: string,
+    value: string,
+    // What there is of it: "16 cores".
+    of: string,
+}
+
+export struct Fact {
+    label: string,
+    value: string,
+}
+
+export global NowUi {
+    in property <string> title;
+    // With a machine on the stage: the others.
+    in property <[MenuRow]> rows;
+    callback title-picked(int);
+    in property <string> sub;
+    in property <string> sub-icon;
+    in property <bool> sub-strong;
+    in property <bool> sub-leads;
+    callback sub-clicked();
+    in property <bool> back;
+    in property <string> back-tip;
+
+    // A job is chosen: what its menu holds.
+    in property <bool> has-job;
+    in property <[MenuRow]> job-rows;
+    callback job-picked(int);
+    callback details();
+
+    // The strip. `chosen` is a card or -1.
+    in property <[JobCard]> cards;
+    in property <[image]> covers;
+    in property <[Part]> parts;
+    in property <int> chosen: -1;
+    in property <string> all-text;
+    in property <string> all-line;
+    // How far it is scrolled.
+    in-out property <length> strip-at;
+    in-out property <int> called: -1;
+    callback card-clicked(int);
+    callback all-clicked();
+
+    // The machine on the stage.
+    in property <[Gauge]> gauges;
+    in property <[image]> graphs;
+    in property <[Fact]> facts;
+    in property <string> no-gauges;
+    callback graph-sized(int, int);
+
+    // The screen is there and has no focus yet.
+    callback entered();
+}

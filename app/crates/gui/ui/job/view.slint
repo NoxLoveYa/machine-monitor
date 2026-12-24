@@ -1,0 +1,269 @@
+import {
+    Button, GroupTitle, Head, Icon, Icons, Label, MenuButton, PageScreen, ScrollArea, Soft, Tokens, Words,
+} from "@nuk/nuk.slint";
+import { Fact } from "../now/state.slint";
+import { Mono, Plate } from "../type.slint";
+import { LogView } from "log.slint";
+import { JobUi, Moment } from "state.slint";
+
+component FactRow inherits VerticalLayout {
+    in property <Fact> fact;
+
+    spacing: 1px;
+
+    Label {
+        height: 18px;
+        text: root.fact.label;
+    }
+
+    Words {
+        text: root.fact.value;
+        font-weight: Tokens.weight-strong;
+        wrap: word-wrap;
+    }
+}
+
+component MomentRow inherits HorizontalLayout {
+    in property <Moment> moment;
+
+    spacing: 12px;
+
+    Label {
+        width: 62px;
+        vertical-alignment: top;
+        height: 20px;
+        text: root.moment.time;
+        overflow: elide;
+    }
+
+    VerticalLayout {
+        horizontal-stretch: 1;
+        spacing: 1px;
+
+        HorizontalLayout {
+            spacing: 6px;
+
+            if root.moment.failed: Icon {
+                cross-axis-self-alignment: center;
+                size: 15px;
+                glyph: Icons.alert;
+                tint: Tokens.ink;
+            }
+
+            Words {
+                horizontal-stretch: 1;
+                min-width: 0px;
+                vertical-alignment: top;
+                text: root.moment.title;
+                font-weight: root.moment.failed ? Tokens.weight-title : Tokens.weight-strong;
+                wrap: word-wrap;
+            }
+        }
+
+        if root.moment.text != "": Label {
+            text: root.moment.text;
+            wrap: word-wrap;
+        }
+    }
+}
+
+// How far it is, on the dark of a screen as on the stage.
+component Progress inherits Rectangle {
+    height: 44px;
+    border-radius: Tokens.radius-card;
+    background: Plate.ground;
+
+    keys := Rectangle {
+        property <int> px-width: floor(self.width / 1phx);
+        property <int> px-height: floor(self.height / 1phx);
+        x: 14px;
+        y: 12px;
+        width: parent.width - 28px - 56px;
+        height: 20px;
+        init => { JobUi.keys-sized(self.px-width, self.px-height); }
+        changed px-width => { JobUi.keys-sized(self.px-width, self.px-height); }
+        changed px-height => { JobUi.keys-sized(self.px-width, self.px-height); }
+
+        Image {
+            x: 0px;
+            y: 0px;
+            width: JobUi.keys.width * 1phx;
+            height: JobUi.keys.height * 1phx;
+            source: JobUi.keys;
+            image-rendering: pixelated;
+        }
+    }
+
+    Words {
+        x: parent.width - self.width - 14px;
+        width: 50px;
+        horizontal-alignment: right;
+        text: JobUi.percent;
+        color: Plate.ink;
+        font-weight: Tokens.weight-title;
+        accessible-label: "Progress " + JobUi.percent;
+    }
+}
+
+// The command of a job: a line to read whole and to copy.
+component Command inherits Rectangle {
+    height: body.preferred-height;
+    border-radius: Tokens.radius-card;
+    background: Tokens.tone;
+
+    body := HorizontalLayout {
+        padding: 6px;
+        padding-left: 14px;
+        spacing: 8px;
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+
+            Text {
+                min-width: 0px;
+                text: JobUi.command;
+                color: Tokens.ink;
+                font-family: Mono.font;
+                font-size: Mono.size;
+                wrap: char-wrap;
+                accessible-label: "Command. " + JobUi.command;
+            }
+        }
+
+        VerticalLayout {
+            alignment: start;
+
+            Button {
+                icon: Icons.copy;
+                tip: "Copy the command";
+                small: true;
+                lifted: true;
+                clicked => { JobUi.copy-command(); }
+            }
+        }
+    }
+}
+
+// What went wrong, before anything else.
+component Failures inherits Rectangle {
+    property <length> most: Tokens.low ? 96px : 168px;
+
+    height: min(root.most, text.preferred-height) + 52px + 16px;
+    vertical-stretch: 0;
+    border-radius: Tokens.radius-sheet;
+    background: Tokens.tone;
+
+    HorizontalLayout {
+        x: 18px;
+        y: 0px;
+        height: 52px;
+        spacing: 9px;
+
+        Icon {
+            cross-axis-self-alignment: center;
+            glyph: Icons.alert;
+            tint: Tokens.ink;
+        }
+
+        Words {
+            text: JobUi.failures-title;
+            font-size: Tokens.text-h3;
+            font-weight: Tokens.weight-title;
+        }
+    }
+
+    ScrollArea {
+        x: 18px;
+        y: 50px;
+        width: parent.width - 26px;
+        height: parent.height - 50px - 14px;
+        content-height: text.preferred-height;
+
+        text := Text {
+            x: 0px;
+            y: 0px;
+            width: root.width - 52px;
+            height: self.preferred-height;
+            text: JobUi.failures;
+            color: Tokens.ink;
+            font-family: Mono.font;
+            font-size: Mono.size;
+            wrap: char-wrap;
+        }
+    }
+}
+
+// One job: about it at the left, what it says at the right, what failed above that.
+export component JobScreen inherits PageScreen {
+    entered => {
+        JobUi.entered();
+        log.focus();
+    }
+
+    Head {
+        page: true;
+        back: true;
+        back-tip: JobUi.back-tip;
+        title: JobUi.title;
+        sub: JobUi.sub;
+        sub-icon: JobUi.sub-icon;
+        sub-strong: JobUi.sub-strong;
+
+        MenuButton {
+            icon: Icons.dots;
+            tip: "More for this job";
+            rows: JobUi.rows;
+            picked(i) => { JobUi.picked(i); }
+        }
+    }
+
+    HorizontalLayout {
+        vertical-stretch: 1;
+        padding-left: Tokens.gutter;
+        padding-right: Tokens.gutter;
+        padding-bottom: Tokens.low ? 20px : 28px;
+        spacing: Tokens.narrow ? 24px : 36px;
+
+        about := ScrollArea {
+            width: Tokens.narrow ? 220px : max(280px, min(420px, Tokens.window-width * 0.27));
+            content-y <=> JobUi.place;
+
+            VerticalLayout {
+                width: about.width;
+                padding-right: 14px;
+                padding-bottom: 12px;
+                alignment: start;
+                spacing: 12px;
+
+                for note in JobUi.notes: Soft {
+                    text: note;
+                    wrap: word-wrap;
+                }
+
+                for fact in JobUi.facts: FactRow { fact: fact; }
+
+                if JobUi.moments.length > 0: VerticalLayout {
+                    padding-top: 10px;
+
+                    GroupTitle { text: "What happened"; }
+                }
+
+                for moment in JobUi.moments: MomentRow { moment: moment; }
+            }
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 12px;
+
+            if JobUi.percent != "": Progress { }
+
+            if JobUi.failures != "": Failures { }
+
+            if JobUi.command != "": Command { }
+
+            log := LogView { vertical-stretch: 1; }
+        }
+    }
+}

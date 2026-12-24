@@ -1,0 +1,72 @@
+import { MenuRow } from "@nuk/nuk.slint";
+import { Fact } from "../now/state.slint";
+
+// One job with all there is to know about it. Rust: `src/app/job.rs`, the log in `src/app/log.rs`.
+
+export struct Moment {
+    // Since the first one: "+4m 12s".
+    time: string,
+    title: string,
+    text: string,
+    failed: bool,
+}
+
+export global JobUi {
+    in property <string> title;
+    in property <string> sub;
+    in property <string> sub-icon;
+    in property <bool> sub-strong;
+    in property <string> back-tip;
+    // How far it is, in words and as keys on a screen. Empty when nobody knows.
+    in property <string> percent;
+    in property <image> keys;
+    callback keys-sized(int, int);
+    in property <string> command;
+    callback copy-command();
+    in property <[MenuRow]> rows;
+    callback picked(int);
+
+    // What went wrong, line by line.
+    in property <string> failures;
+    in property <string> failures-title;
+    in property <[string]> notes;
+    in property <[Fact]> facts;
+    in property <[Moment]> moments;
+    in-out property <length> place;
+    callback entered();
+}
+
+export struct LogRow {
+    text: string,
+    // It tells of trouble.
+    strong: bool,
+}
+
+export global LogUi {
+    // Lines cut to the width of the view.
+    in property <[LogRow]> rows;
+    in property <string> title;
+    in property <string> line;
+    // Instead of the log.
+    in property <string> none;
+    in-out property <length> place;
+    // The button that leads to the end.
+    in property <string> to-end;
+    // It stays at the end while lines come.
+    in-out property <bool> following: true;
+    // How many letters fit in a line.
+    callback resized(int);
+    // The marked part, first row and letter to last row and letter; nothing while both are the same.
+    in property <int> from-row;
+    in property <int> from-letter;
+    in property <int> to-row;
+    in property <int> to-letter;
+    // Row, letter, and whether the marked part grows from where it began.
+    callback marked(int, int, bool);
+    callback mark-line(int);
+    callback mark-all();
+    callback copy();
+    in property <bool> has-folder;
+    in property <string> folder-tip;
+    callback open-folder();
+}

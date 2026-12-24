@@ -1,3 +1,184 @@
-import { Tokens } from "@nuk/nuk.slint";
-export { Tokens }
-export component MainWindow inherits Window { background: Tokens.page; }
+import {
+    Band, Bar, ButtonKind, CardMenu, Covers, FocusMode, Frame, Icons, Menu, MenuButton, MenuRow, ResizeEdge, ResizeEdges,
+    Shell, Toast, Tokens,
+} from "@nuk/nuk.slint";
+import { JobScreen } from "job/view.slint";
+import { JobUi, LogUi } from "job/state.slint";
+import { JobsUi } from "jobs/state.slint";
+import { JobsScreen } from "jobs/view.slint";
+import { NowUi } from "now/state.slint";
+import { NowScreen } from "now/view.slint";
+import { StageUi } from "stage/state.slint";
+import { StartScreen } from "start/view.slint";
+import { AppUi, Glyphs, Screen } from "state.slint";
+import { Mono } from "type.slint";
+
+export { AppUi, Glyphs, Screen, NowUi, StageUi, JobsUi, JobUi, LogUi, Mono }
+export { CardMenu, Covers, FocusMode, Frame, Icons, MenuRow, ResizeEdge, Shell, Tokens }
+
+export component MainWindow inherits Window {
+    property <bool> dialog-open: FocusMode.dialogs > 0;
+    changed dialog-open => { Shell.veiled(self.dialog-open); }
+    property <Screen> screen: AppUi.screen;
+    // The field that had the focus went with its screen, without a word.
+    changed screen => { FocusMode.typing = false; }
+    property <bool> dark: Tokens.dark;
+    changed dark => { Shell.theme-changed(); }
+
+    property <int> menu-opens: CardMenu.opens;
+    changed menu-opens => { card-menu.show(); }
+    property <bool> menu-showing: card-menu.showing;
+    changed menu-showing => {
+        CardMenu.showing = self.menu-showing;
+        if (!self.menu-showing) { AppUi.menu-closed(); }
+    }
+    public function close-card-menu() { card-menu.close(); }
+
+    // Text into the clipboard: only a text field can.
+    public function copy-text(text: string) {
+        clipboard.text = text;
+        clipboard.select-all();
+        clipboard.copy();
+        clipboard.text = "";
+    }
+
+    function set-size() {
+        Tokens.window-width = root.width;
+        Tokens.window-height = root.height;
+        Tokens.notices-height = root.notices-height;
+    }
+    property <length> notices-height: notices.height;
+    changed notices-height => { root.set-size(); }
+
+    title: "machine-monitor";
+    no-frame: Frame.custom;
+    background: Tokens.page;
+    default-font-family: Tokens.font;
+    min-width: 760px;
+    min-height: 520px;
+    preferred-width: 1100px;
+    preferred-height: 720px;
+    init => { root.set-size(); }
+    changed width => { root.set-size(); }
+    changed height => { root.set-size(); }
+
+    clipboard := TextInput {
+        visible: false;
+        width: 0px;
+        height: 0px;
+        single-line: false;
+        accessible-role: none;
+    }
+
+    // Keys that work on every screen. What a screen, its controls or its text fields use never gets here.
+    FocusScope {
+        focus-on-click: false;
+        focus-on-tab-navigation: false;
+        key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                // A held Esc goes one step back only.
+                if (!event.repeat) { Shell.escape(); }
+                return accept;
+            }
+            return reject;
+        }
+
+        // Tab goes from the bar to the screen.
+        Rectangle {
+            z: 1;
+            y: 0px;
+            height: Tokens.bar;
+
+            Bar {
+                word-mark: "machine-monitor";
+                places: ["Now", "Jobs"];
+                here: AppUi.place;
+                go(i) => { AppUi.go(i); }
+                framed: Frame.custom;
+                maximised: root.maximized;
+                drag-requested => { Frame.drag(); }
+                menu-requested(x, y) => { Frame.menu(x, y); }
+                minimise => { Frame.minimise(); }
+                toggle-maximise => { Frame.toggle-maximise(); }
+                close-window => { Frame.close(); }
+
+                // On the other pages it would look like a filter.
+                if AppUi.ready && AppUi.screen == Screen.now: MenuButton {
+                    cross-axis-self-alignment: center;
+                    text: AppUi.machine;
+                    icon: AppUi.machine-icon;
+                    strong: true;
+                    rows: AppUi.machines;
+                    picked(i) => { AppUi.machine-picked(i); }
+                }
+            }
+        }
+
+        notices := VerticalLayout {
+            z: 1;
+            y: Tokens.bar;
+            width: root.width;
+            height: self.preferred-height;
+
+            if AppUi.trouble != "": VerticalLayout {
+                padding-left: Tokens.gutter;
+                padding-right: Tokens.gutter;
+                padding-bottom: 8px;
+
+                Band {
+                    icon: Icons.alert;
+                    text: AppUi.trouble;
+                    action: AppUi.trouble-action;
+                    clicked => { AppUi.trouble-clicked(); }
+                }
+            }
+        }
+
+        // Only the screen on show exists; what it keeps for the next visit is in its global. It lies under the bar too:
+        // the light of the work begins there.
+        Rectangle {
+            y: notices.height;
+            height: root.height - notices.height;
+
+            if !AppUi.ready: StartScreen { }
+            if AppUi.ready && AppUi.screen == Screen.now: NowScreen { }
+            if AppUi.ready && AppUi.screen == Screen.jobs: JobsScreen { }
+            if AppUi.ready && AppUi.screen == Screen.job: JobScreen { }
+        }
+
+        // Here, because Tab goes from the screen to its button before it goes to the bar.
+        Toast {
+            x: (root.width - self.width) / 2;
+            y: root.height - self.height - (Shell.docked ? Tokens.dock + 10px : 24px);
+            most: root.width - 2 * Tokens.gutter;
+            open: Shell.toast-open;
+            text: Shell.toast-text;
+            action: Shell.toast-action;
+            error: Shell.toast-error;
+            clicked => { Shell.toast-clicked(); }
+        }
+    }
+
+    card-menu := Menu {
+        x: CardMenu.at-x;
+        y: CardMenu.at-y;
+        name: CardMenu.name;
+        rows: CardMenu.rows;
+        anchor-width: CardMenu.at-width;
+        anchor-height: CardMenu.at-height;
+        apart: CardMenu.at-height > 0px ? 6px : 0px;
+        picked(i) => { CardMenu.picked(i); }
+    }
+
+    // Without a native frame the window has this line; the OS rounds the corners. Maximised, it would sit off the
+    // edge.
+    if Frame.custom && !root.maximized: Rectangle {
+        border-width: 1px;
+        border-color: Tokens.tone;
+        border-radius: 8px;
+    }
+
+    if Frame.custom && !root.maximized: ResizeEdges {
+        start(edge) => { Frame.resize(edge); }
+    }
+}

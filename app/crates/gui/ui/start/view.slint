@@ -1,0 +1,15 @@
+import { Empty, PageScreen } from "@nuk/nuk.slint";
+import { AppUi } from "../state.slint";
+
+// Before there is anything to show: the engine starts, or it cannot work and says why.
+export component StartScreen inherits PageScreen {
+    Empty {
+        vertical-stretch: 1;
+        title: AppUi.start-title;
+        text: AppUi.start-text;
+        main: AppUi.start-main;
+        other: AppUi.start-other;
+        main-clicked => { AppUi.start-main-clicked(); }
+        other-clicked => { AppUi.start-other-clicked(); }
+    }
+}

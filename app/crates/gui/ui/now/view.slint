@@ -1,0 +1,60 @@
+import { Button, ButtonKind, Dock, Head, Icons, MenuButton, StageScreen, Tokens } from "@nuk/nuk.slint";
+import { StageFocus, StageUi } from "../stage/state.slint";
+import { MachineStage } from "../stage/view.slint";
+import { MachineDock } from "machine.slint";
+import { NowUi } from "state.slint";
+import { Strip } from "strip.slint";
+
+// Now: the machines with their work, and the jobs under them. A machine or a job that is chosen is on the stage alone.
+export component NowScreen inherits StageScreen {
+    entered => { NowUi.entered(); }
+
+    MachineStage {
+        y: root.light-top;
+        height: root.light-height;
+        free-top: root.over + (Tokens.low ? 8px : 16px);
+        free-bottom: root.light-height - root.under - 6px;
+    }
+
+    VerticalLayout {
+        alignment: start;
+
+        Head {
+            title: NowUi.title;
+            rows: NowUi.rows;
+            picked(i) => { NowUi.title-picked(i); }
+            back: NowUi.back;
+            back-tip: NowUi.back-tip;
+            sub: NowUi.sub;
+            sub-icon: NowUi.sub-icon;
+            sub-strong: NowUi.sub-strong;
+            sub-leads: NowUi.sub-leads;
+            sub-clicked => { NowUi.sub-clicked(); }
+
+            if NowUi.has-job: MenuButton {
+                icon: Icons.dots;
+                tip: "More for this job";
+                rows: NowUi.job-rows;
+                picked(i) => { NowUi.job-picked(i); }
+            }
+
+            if NowUi.has-job: Button {
+                text: "Details";
+                kind: ButtonKind.main;
+                clicked => { NowUi.details(); }
+            }
+        }
+    }
+
+    if StageUi.focus != StageFocus.machine: Dock {
+        bare: true;
+
+        Strip { }
+    }
+
+    if StageUi.focus == StageFocus.machine: Dock {
+        sheet: true;
+
+        MachineDock { }
+    }
+}

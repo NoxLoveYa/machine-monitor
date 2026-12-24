@@ -1,0 +1,247 @@
+import { CardMenu, Curve, FocusMode, GroupCard, Label, MenuArea, Tokens, Words } from "@nuk/nuk.slint";
+import { Mono, Plate } from "../type.slint";
+import { Lane, Spot, StageFocus, StageUi } from "state.slint";
+
+// The words under a machine: its name, and its state with the reason.
+component SpotWords inherits VerticalLayout {
+    in property <Spot> spot;
+    in property <bool> lit;
+
+    alignment: start;
+    padding-top: 10px;
+
+    Words {
+        height: 20px;
+        horizontal-alignment: center;
+        text: root.spot.name;
+        color: root.lit || !root.spot.asleep ? Tokens.ink : Tokens.soft;
+        font-weight: Tokens.weight-title;
+        overflow: elide;
+        accessible-role: none;
+        animate color { duration: Tokens.dur-fast; easing: Curve.ease-out; }
+    }
+
+    Label {
+        max-height: 36px;
+        horizontal-alignment: center;
+        vertical-alignment: top;
+        text: root.spot.words;
+        wrap: word-wrap;
+        overflow: elide;
+        accessible-role: none;
+    }
+}
+
+// The line over the keys of a job, on the dark of a screen in both themes.
+component LaneWords inherits HorizontalLayout {
+    in property <Lane> lane;
+    in property <bool> lit;
+    in property <length> size: Tokens.text-tiny;
+
+    spacing: 8px;
+    padding-left: 1px;
+    padding-right: 1px;
+
+    Words {
+        horizontal-stretch: 1;
+        min-width: 0px;
+        text: root.lane.name;
+        color: root.lit || root.lane.strong ? Plate.ink : Plate.soft;
+        font-size: root.size;
+        font-weight: Tokens.weight-strong;
+        overflow: elide;
+        accessible-role: none;
+    }
+
+    Words {
+        horizontal-stretch: 0;
+        text: root.lane.value;
+        color: root.lit || root.lane.strong ? Plate.ink : Plate.soft;
+        font-size: root.size;
+        font-weight: Tokens.weight-title;
+        accessible-role: none;
+    }
+}
+
+// The machines with the light of their work (`src/draw`). A click on one puts it on the stage alone, a click on a job
+// chooses the job. The picture is shown pixel for pixel; it ends as the page at its edges.
+export component MachineStage inherits Rectangle {
+    // Where machines may stand, words included.
+    in property <length> free-top;
+    in property <length> free-bottom;
+
+    property <int> px-width: floor(root.width / 1phx + 0.5);
+    property <int> px-height: floor(root.height / 1phx + 0.5);
+    property <int> px-top: floor(root.free-top / 1phx + 0.5);
+    property <int> px-bottom: floor(root.free-bottom / 1phx + 0.5);
+    function tell() {
+        if (root.px-width > 0 && root.px-height > 0) {
+            StageUi.resized(root.px-width, root.px-height, root.px-top, root.px-bottom);
+        }
+    }
+    init => { root.tell(); }
+    changed px-width => { root.tell(); }
+    changed px-height => { root.tell(); }
+    changed px-top => { root.tell(); }
+    changed px-bottom => { root.tell(); }
+
+    // The machine Tab goes to.
+    property <int> stop;
+    // A large machine has larger words; a line of the usual ones is 16 px high.
+    pure function zoomed(size: length, line: int) -> length { size * max(1, line * 1phx / 16px) }
+
+    Image {
+        x: 0px;
+        y: 0px;
+        width: StageUi.picture.width * 1phx;
+        height: StageUi.picture.height * 1phx;
+        source: StageUi.picture;
+        image-rendering: pixelated;
+    }
+
+    for picture[i] in StageUi.rows: Image {
+        x: StageUi.lanes[i].x * 1phx;
+        y: StageUi.lanes[i].y * 1phx;
+        width: picture.width * 1phx;
+        height: picture.height * 1phx;
+        source: picture;
+        image-rendering: pixelated;
+    }
+
+    // Above the ground of the machines, below their jobs.
+    for spot[i] in StageUi.spots: GroupCard {
+        x: spot.x * 1phx - 8px;
+        y: spot.y * 1phx - 8px;
+        width: spot.w * 1phx + 16px;
+        height: spot.h * 1phx + (StageUi.focus == StageFocus.all ? 74px : 16px);
+        group: "machines";
+        index: i;
+        count: StageUi.spots.length;
+        called <=> StageUi.called;
+        tab-stop: i == min(root.stop, StageUi.spots.length - 1);
+        border-radius: Tokens.radius-sheet;
+        ring-offset: -2px;
+        accessible-role: button;
+        name: spot.spoken;
+        focus-moved(on) => {
+            if (on) { root.stop = i; }
+        }
+        clicked => { StageUi.machine-clicked(i); }
+
+        if StageUi.focus == StageFocus.all: SpotWords {
+            y: spot.h * 1phx + 8px;
+            height: 66px;
+            spot: spot;
+            lit: parent.hover || parent.ring;
+        }
+    }
+
+    for lane[i] in StageUi.lanes: GroupCard {
+        property <length> above: 3px;
+        x: lane.x * 1phx - 4px;
+        y: lane.text-y * 1phx - self.above;
+        width: lane.w * 1phx + 8px;
+        height: (lane.y + lane.h - lane.text-y) * 1phx + 2 * self.above;
+        visible: StageUi.focus != StageFocus.job;
+        enabled: StageUi.focus != StageFocus.job;
+        group: "lanes";
+        index: i;
+        count: StageUi.lanes.length;
+        columns: 1;
+        called <=> StageUi.called-lane;
+        // The jobs of all machines are cards in the strip; here they would be a second way through the same ones.
+        tab-stop: i == 0 && StageUi.focus == StageFocus.machine;
+        border-radius: 6px;
+        ring-offset: 0px;
+        ring-tint: Plate.ink;
+        accessible-role: button;
+        name: lane.spoken;
+        tip: lane.text-h == 0 ? lane.name + (lane.value != "" ? ", " + lane.value : "") : "";
+        clicked => { StageUi.lane-clicked(i); }
+
+        Rectangle {
+            border-radius: parent.border-radius;
+            background: Plate.ink;
+            opacity: parent.hover ? 0.10 : 0;
+            animate opacity { duration: Tokens.dur-fast; easing: Curve.ease-out; }
+        }
+    }
+
+    // Over the lit ground of a lane, so that the light does not change its words.
+    for lane in StageUi.lanes: Rectangle {
+        x: lane.x * 1phx;
+        y: lane.text-y * 1phx;
+        width: lane.w * 1phx;
+        height: lane.text-h * 1phx;
+
+        if lane.text-h > 0: LaneWords {
+            lane: lane;
+            size: root.zoomed(StageUi.focus == StageFocus.all ? Tokens.text-tiny : Tokens.text-label, lane.text-h);
+        }
+    }
+
+    for more in StageUi.more: Words {
+        x: more.x * 1phx + 1px;
+        y: more.y * 1phx;
+        width: more.w * 1phx;
+        height: more.h * 1phx;
+        text: more.text;
+        color: Plate.soft;
+        font-size: root.zoomed(Tokens.text-tiny, more.h);
+        overflow: elide;
+    }
+
+    // A job on its machine: what it does, and the end of its log. The newest line stands at the bottom.
+    if StageUi.focus == StageFocus.job: rest := Rectangle {
+        x: StageUi.rest-x * 1phx;
+        y: StageUi.rest-y * 1phx;
+        width: StageUi.rest-w * 1phx;
+        height: StageUi.rest-h * 1phx;
+        clip: true;
+        property <int> line: StageUi.lanes.length > 0 ? StageUi.lanes[0].text-h : 0;
+        property <length> log-size: root.zoomed(Tokens.text-tiny, self.line);
+
+        sentence := Words {
+            x: 1px;
+            y: 2px;
+            width: parent.width - 2px;
+            height: min(self.preferred-height, parent.height);
+            vertical-alignment: top;
+            text: StageUi.rest-words;
+            color: Plate.ink;
+            font-size: root.zoomed(Tokens.text-small, parent.line);
+            font-weight: Tokens.weight-strong;
+            wrap: word-wrap;
+            overflow: elide;
+        }
+
+        if StageUi.rest-log != "": Rectangle {
+            // Whole lines: no half one at the top.
+            y: sentence.y + sentence.height + 8px;
+            height: max(0px, floor((parent.height - self.y) / max(1px, self.line-height)) * self.line-height);
+            property <length> line-height: ruler.preferred-height / 10;
+            clip: true;
+
+            ruler := Text {
+                visible: false;
+                // One line alone is rounded up.
+                text: "0\n0\n0\n0\n0\n0\n0\n0\n0\n0";
+                font-family: Mono.font;
+                font-size: log.font-size;
+                accessible-role: none;
+            }
+
+            log := Text {
+                x: 1px;
+                y: min(0px, parent.height - self.preferred-height);
+                width: parent.width - 2px;
+                text: StageUi.rest-log;
+                color: Plate.soft;
+                font-family: Mono.font;
+                font-size: rest.log-size;
+                overflow: clip;
+                accessible-role: none;
+            }
+        }
+    }
+}

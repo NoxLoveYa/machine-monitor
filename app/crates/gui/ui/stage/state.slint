@@ -1,0 +1,68 @@
+// What is on the stage, in pixels of its picture. Rust: `src/app/stage.rs`.
+
+// All machines, one with all its work, or the one a job is on.
+export enum StageFocus { all, machine, job }
+
+export struct Spot {
+    x: int,
+    y: int,
+    w: int,
+    h: int,
+    name: string,
+    // Its state in words, with the reason.
+    words: string,
+    // Everything about it for assistive technology.
+    spoken: string,
+    asleep: bool,
+}
+
+// A job on a screen: its name over its keys. The keys are a picture of their own (`StageUi.rows`).
+export struct Lane {
+    x: int,
+    y: int,
+    w: int,
+    h: int,
+    text-y: int,
+    text-h: int,
+    name: string,
+    // How far it is, or how long it runs.
+    value: string,
+    spoken: string,
+    // A name that counts: it runs or failed.
+    strong: bool,
+}
+
+// Jobs that found no place: "3 more".
+export struct More {
+    x: int,
+    y: int,
+    w: int,
+    h: int,
+    text: string,
+}
+
+export global StageUi {
+    in property <StageFocus> focus;
+    in property <image> picture;
+    in property <[Spot]> spots;
+    in property <[Lane]> lanes;
+    in property <[image]> rows;
+    in property <[More]> more;
+
+    // The free part of the screen when a job is on the stage: a sentence, and the end of its log.
+    in property <int> rest-x;
+    in property <int> rest-y;
+    in property <int> rest-w;
+    in property <int> rest-h;
+    in property <string> rest-words;
+    in property <string> rest-log;
+
+    // The machine or the lane to give the focus, or -1.
+    in-out property <int> called: -1;
+    in-out property <int> called-lane: -1;
+
+    // The size of the picture and the part of it where machines may stand, top and bottom.
+    callback resized(int, int, int, int);
+    callback machine-clicked(int);
+    callback lane-clicked(int);
+}

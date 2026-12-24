@@ -1,0 +1,235 @@
+import { Button, Card, Curve, FocusMode, GroupCard, Icons, Label, PictureRing, Tokens, Words } from "@nuk/nuk.slint";
+import { NowUi } from "state.slint";
+
+// The last card: every job, on its own page.
+component AllCard inherits GroupCard {
+    has-menu: false;
+    accessible-role: button;
+    name: NowUi.all-text + ". " + NowUi.all-line;
+    height: Tokens.card-height + 32px;
+    vertical-stretch: 0;
+    border-radius: Tokens.radius-card;
+    ring-tint: transparent;
+
+    Rectangle {
+        y: 0px;
+        height: Tokens.card-height;
+        border-radius: Tokens.radius-card;
+        background: root.hover ? Tokens.tone-2 : Tokens.tone;
+        animate background { duration: Tokens.dur-fast; easing: Curve.ease-out; }
+
+        Words {
+            x: 14px;
+            y: parent.height - self.height - 11px;
+            width: parent.width - 28px;
+            text: NowUi.all-text;
+            font-weight: Tokens.weight-title;
+            overflow: elide;
+            accessible-role: none;
+        }
+
+        PictureRing { shown: root.ring; }
+    }
+
+    Words {
+        x: 3px;
+        y: Tokens.card-height + 6px;
+        width: parent.width - 6px;
+        height: 26px;
+        text: NowUi.all-line;
+        color: root.hover ? Tokens.ink : Tokens.soft;
+        font-size: Tokens.text-label;
+        overflow: elide;
+        accessible-role: none;
+        animate color { duration: Tokens.dur-fast; easing: Curve.ease-out; }
+    }
+}
+
+// What runs, waits and just ended, project after project, in one row that scrolls sideways: the wheel, the two
+// buttons, the arrow keys. Tab enters the row once, at the card that had the focus last.
+export component Strip inherits Rectangle {
+    property <int> count: NowUi.cards.length + 1;
+    property <int> at: -1;
+    property <int> stop: root.at >= 0 && root.at < root.count ? root.at : max(0, NowUi.chosen);
+
+    property <length> step: Tokens.card-width + Tokens.gap-card;
+    property <length> apart: 32px - Tokens.gap-card;
+    property <length> cards-top: Tokens.low ? 40px : 48px;
+    property <length> end: root.card-x(root.count - 1, NowUi.parts.length) + Tokens.card-width + Tokens.gutter;
+    property <length> over: max(0px, root.end - root.width);
+    property <length> place: max(0px, min(root.over, NowUi.strip-at));
+    // The wheel follows the hand; the buttons and the keys glide.
+    property <duration> glide: Tokens.dur-fast;
+
+    pure function card-x(i: int, part: int) -> length {
+        Tokens.gutter + i * root.step + part * root.apart
+    }
+
+    pure function x-of(i: int) -> length {
+        root.card-x(i, i < NowUi.cards.length ? NowUi.cards[i].part : NowUi.parts.length)
+    }
+
+    function scroll-to(to: length, time: duration) {
+        root.glide = time;
+        NowUi.strip-at = max(0px, min(root.over, to));
+    }
+
+    function reveal(i: int) {
+        if (root.x-of(i) - Tokens.gutter < root.place) {
+            root.scroll-to(root.x-of(i) - Tokens.gutter, Tokens.dur-slow);
+        } else if (root.x-of(i) + Tokens.card-width + Tokens.gutter > root.place + root.width) {
+            root.scroll-to(root.x-of(i) + Tokens.card-width + Tokens.gutter - root.width, Tokens.dur-slow);
+        }
+    }
+
+    function focus-moved(i: int, on: bool) {
+        if (on) {
+            root.at = i;
+            if (FocusMode.keyboard) { root.reveal(i); }
+        }
+    }
+
+    property <int> chosen: NowUi.chosen;
+    changed chosen => {
+        if (self.chosen >= 0) { root.reveal(self.chosen); }
+    }
+
+    accessible-role: radio-group;
+    accessible-label: "Jobs by project";
+
+    TouchArea {
+        scroll-event(event) => {
+            root.scroll-to(root.place - 2 * event.delta-y - event.delta-x, Tokens.dur-fast);
+            return accept;
+        }
+
+        Rectangle {
+            property <length> shift: root.place;
+            x: -self.shift;
+            width: root.end;
+            animate shift { duration: root.glide; easing: Curve.ease-out; }
+
+            for card[i] in NowUi.cards: Rectangle {
+                x: root.card-x(i, card.part);
+                y: root.cards-top;
+                width: Tokens.card-width;
+                height: Tokens.card-height + 32px;
+
+                item := Card {
+                    width: Tokens.card-width;
+                    group: "cards";
+                    index: i;
+                    count: root.count;
+                    picture: NowUi.covers[i];
+                    text: card.title;
+                    chosen: i == NowUi.chosen;
+                    // Its words, for assistive technology.
+                    made-text: card.spoken;
+                    tab-stop: i == root.stop;
+                    called <=> NowUi.called;
+                    clicked => { NowUi.card-clicked(i); }
+                    focus-moved(on) => { root.focus-moved(i, on); }
+                }
+
+                HorizontalLayout {
+                    x: 14px;
+                    y: 9px;
+                    width: parent.width - 28px;
+                    height: 18px;
+                    spacing: 6px;
+
+                    Words {
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                        text: card.word;
+                        font-size: Tokens.text-small;
+                        font-weight: Tokens.weight-title;
+                        overflow: elide;
+                        accessible-role: none;
+                    }
+
+                    Label {
+                        text: card.time;
+                        accessible-role: none;
+                    }
+                }
+
+                Label {
+                    x: 14px;
+                    y: Tokens.card-height - self.height - 8px;
+                    width: parent.width - 28px;
+                    height: 16px;
+                    text: card.place;
+                    font-size: Tokens.text-tiny;
+                    overflow: elide;
+                    accessible-role: none;
+                }
+            }
+
+            AllCard {
+                x: root.card-x(root.count - 1, NowUi.parts.length);
+                y: root.cards-top;
+                width: Tokens.card-width;
+                group: "cards";
+                index: root.count - 1;
+                count: root.count;
+                tab-stop: root.stop == root.count - 1;
+                called <=> NowUi.called;
+                clicked => { NowUi.all-clicked(); }
+                focus-moved(on) => { root.focus-moved(root.count - 1, on); }
+            }
+        }
+    }
+
+    // The names of the projects. One stays at the left while its cards scroll by, and never lies under the arrows.
+    Rectangle {
+        y: Tokens.low ? 8px : 14px;
+        width: arrows.x - 12px;
+        x: 0px;
+        height: 24px;
+        clip: true;
+
+        for part[i] in NowUi.parts: Label {
+            property <length> from: root.card-x(part.first, i);
+            property <length> to: root.card-x(part.first + part.count - 1, i) + Tokens.card-width;
+            property <length> wide: min(self.preferred-width, self.to - self.from);
+            x: max(self.from - root.place, min(Tokens.gutter, self.to - root.place - self.wide));
+            // Under the arrows it ends early, and is not there at all when only a scrap of it would be.
+            property <length> free: parent.width - self.x;
+            visible: self.free >= min(self.wide, 64px);
+            width: max(0px, min(self.wide, self.free));
+            height: 24px;
+            text: part.name;
+            font-weight: Tokens.weight-strong;
+            overflow: elide;
+        }
+    }
+
+    arrows := HorizontalLayout {
+        x: root.width - Tokens.gutter - self.width;
+        y: Tokens.low ? 6px : 12px;
+        width: root.over > 0px ? 68px : 0px;
+        height: 28px;
+        spacing: 4px;
+
+        if root.over > 0px: Button {
+            small: true;
+            width: 32px;
+            height: 28px;
+            icon: Icons.left;
+            tip: "Back in the strip";
+            enabled: root.place > 0px;
+            clicked => { root.scroll-to(root.place - max(root.step, root.width - 200px), Tokens.dur-slow); }
+        }
+
+        if root.over > 0px: Button {
+            small: true;
+            width: 32px;
+            height: 28px;
+            icon: Icons.right;
+            tip: "Further in the strip";
+            enabled: root.place < root.over;
+            clicked => { root.scroll-to(root.place + max(root.step, root.width - 200px), Tokens.dur-slow); }
+        }
+    }
+}

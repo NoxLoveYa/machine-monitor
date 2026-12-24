@@ -1,0 +1,41 @@
+import { Choice, MenuRow } from "@nuk/nuk.slint";
+
+// Every job, filtered. Rust: `src/app/jobs.rs`.
+
+export struct JobRow {
+    title: string,
+    // Its project, its folder and why it is where it is.
+    sub: string,
+    // Its state in words, with the reason.
+    words: string,
+    time: string,
+    failed: bool,
+    // Runs or failed: what counts is in `ink`.
+    strong: bool,
+}
+
+export global JobsUi {
+    in property <string> sub;
+    in property <[Choice]> states;
+    in property <int> state;
+    callback state-picked(int);
+    in property <string> project;
+    in property <[MenuRow]> projects;
+    callback project-picked(int);
+    in-out property <string> search;
+    callback searched(string);
+
+    in property <[JobRow]> rows;
+    in property <[image]> marks;
+    in property <string> none-title;
+    in property <string> none-text;
+    in property <bool> filtered;
+    callback show-all();
+
+    in-out property <length> place;
+    // The row to give the focus, or -1; the one Tab goes to.
+    in-out property <int> called: -1;
+    in-out property <int> stop;
+    callback row-clicked(int);
+    callback entered();
+}

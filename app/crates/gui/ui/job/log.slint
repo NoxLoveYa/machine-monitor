@@ -1,0 +1,209 @@
+import {
+    Button, ButtonKind, FocusMode, FocusRing, Ground, H3, Icons, KeyScope, Label, ScrollArea, Soft, Tokens,
+} from "@nuk/nuk.slint";
+import { Glyphs } from "../state.slint";
+import { Mono } from "../type.slint";
+import { LogRow, LogUi } from "state.slint";
+
+// The log of a job. Only the lines in view exist, because a log has thousands. It follows its end until the reader
+// scrolls up, and again once the end is reached. The pointer marks text, Ctrl+A all of it, Ctrl+C copies.
+export component LogView inherits Rectangle {
+    property <length> pad: 18px;
+    property <length> letter: ruler.preferred-width / 50;
+    property <int> columns: max(20, floor((root.width - 2 * root.pad) / max(1px, root.letter)));
+    property <int> count: LogUi.rows.length;
+    property <int> first: max(0, floor((-area.content-y) / Mono.line) - 1);
+    property <int> shown: max(0, min(root.count - root.first, ceil(area.visible-height / Mono.line) + 3));
+    property <length> lowest: min(0px, area.visible-height - area.content-height);
+    // A page of the keys: whole lines.
+    property <length> page: max(1, floor(area.visible-height / Mono.line) - 2) * Mono.line;
+
+    function scroll(by: length) {
+        area.content-y = max(root.lowest, min(0px, area.content-y - by));
+    }
+
+    function to-end() {
+        LogUi.following = true;
+        area.content-y = root.lowest;
+    }
+
+    changed columns => { LogUi.resized(root.columns); }
+    init => { LogUi.resized(root.columns); }
+    // More lines, or another height.
+    changed lowest => {
+        if (LogUi.following) { area.content-y = root.lowest; }
+    }
+    property <length> at: area.content-y;
+    changed at => { LogUi.following = self.at <= root.lowest + 2px; }
+
+    forward-focus: keys;
+    border-radius: Tokens.radius-sheet;
+    background: Tokens.sheet;
+
+    // The width of a letter.
+    ruler := Text {
+        visible: false;
+        text: "00000000000000000000000000000000000000000000000000";
+        font-family: Mono.font;
+        font-size: Mono.size;
+        accessible-role: none;
+    }
+
+    HorizontalLayout {
+        y: 0px;
+        height: 52px;
+        padding-left: root.pad;
+        padding-right: 10px;
+        spacing: 10px;
+
+        H3 { text: LogUi.title; }
+
+        Label {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            text: LogUi.line;
+            overflow: elide;
+        }
+
+        if root.count > 0 && !LogUi.following: Button {
+            cross-axis-self-alignment: center;
+            text: Tokens.narrow ? "" : LogUi.to-end;
+            icon: Icons.down;
+            tip: Tokens.narrow ? LogUi.to-end : "";
+            small: true;
+            on: Ground.sheet;
+            clicked => {
+                root.to-end();
+                keys.focus();
+            }
+        }
+
+        if LogUi.has-folder: Button {
+            cross-axis-self-alignment: center;
+            icon: Glyphs.folder;
+            tip: LogUi.folder-tip;
+            kind: ButtonKind.quiet;
+            small: true;
+            on: Ground.sheet;
+            clicked => { LogUi.open-folder(); }
+        }
+
+        if root.count > 0: Button {
+            cross-axis-self-alignment: center;
+            icon: Icons.copy;
+            tip: LogUi.from-row == LogUi.to-row && LogUi.from-letter == LogUi.to-letter ? "Copy the log" : "Copy the marked lines";
+            kind: ButtonKind.quiet;
+            small: true;
+            on: Ground.sheet;
+            clicked => { LogUi.copy(); }
+        }
+    }
+
+    if root.count == 0: Soft {
+        x: root.pad;
+        y: 52px;
+        width: parent.width - 2 * root.pad;
+        height: self.preferred-height;
+        text: LogUi.none;
+        wrap: word-wrap;
+    }
+
+    keys := KeyScope {
+        y: 52px;
+        height: max(0px, parent.height - 52px - 12px);
+        enabled: root.count > 0;
+        accessible-role: AccessibleRole.text;
+        accessible-label: LogUi.title + ". " + LogUi.line;
+        key-pressed(event) => {
+            if (event.modifiers.control && (event.text == "c" || event.text == "C" || event.text == "\u{3}")) {
+                LogUi.copy();
+                return accept;
+            }
+            if (event.modifiers.control && (event.text == "a" || event.text == "A" || event.text == "\u{1}")) {
+                LogUi.mark-all();
+                return accept;
+            }
+            if (event.modifiers.control || event.modifiers.alt) { return reject; }
+            if (event.text == Key.DownArrow) { root.scroll(3 * Mono.line); return accept; }
+            if (event.text == Key.UpArrow) { root.scroll(-3 * Mono.line); return accept; }
+            if (event.text == Key.PageDown) { root.scroll(root.page); return accept; }
+            if (event.text == Key.PageUp) { root.scroll(-root.page); return accept; }
+            if (event.text == Key.Home) { root.scroll(-area.content-height); return accept; }
+            if (event.text == Key.End) { root.to-end(); return accept; }
+            return reject;
+        }
+
+        area := ScrollArea {
+            content-y <=> LogUi.place;
+            content-height: root.count * Mono.line;
+
+            Rectangle {
+                x: root.pad;
+                y: 0px;
+                width: root.width - 2 * root.pad;
+                height: root.count * Mono.line;
+
+                TouchArea {
+                    mouse-cursor: text;
+                    function row-at() -> int { max(0, min(root.count - 1, floor(self.mouse-y / Mono.line))) }
+                    function letter-at() -> int {
+                        self.mouse-y < 0px ? 0 : max(0, floor(self.mouse-x / root.letter + 0.4))
+                    }
+                    pointer-event(event) => {
+                        if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
+                            FocusMode.keyboard = false;
+                            keys.focus();
+                            LogUi.marked(self.row-at(), self.letter-at(), event.modifiers.shift);
+                        }
+                    }
+                    moved => {
+                        if (self.pressed) {
+                            LogUi.marked(self.row-at(), self.letter-at(), true);
+                            // Out of the view it takes the lines along.
+                            area.reveal(self.row-at() * Mono.line, Mono.line);
+                        }
+                    }
+                    double-clicked => { LogUi.mark-line(self.row-at()); }
+                }
+
+                for i in root.shown: Rectangle {
+                    property <int> place: root.first + i;
+                    property <LogRow> line: LogUi.rows[self.place];
+                    property <bool> marked: self.place >= LogUi.from-row && self.place <= LogUi.to-row
+                        && !(LogUi.from-row == LogUi.to-row && LogUi.from-letter == LogUi.to-letter);
+                    property <int> from: self.place == LogUi.from-row ? LogUi.from-letter : 0;
+                    property <int> to: self.place == LogUi.to-row ? LogUi.to-letter : self.line.text.character-count + 1;
+
+                    x: 0px;
+                    y: self.place * Mono.line;
+                    height: Mono.line;
+
+                    if self.marked: Rectangle {
+                        x: parent.from * root.letter;
+                        width: max(0, parent.to - parent.from) * root.letter;
+                        background: Tokens.tone-2;
+                    }
+
+                    Text {
+                        x: 0px;
+                        width: 100%;
+                        height: 100%;
+                        vertical-alignment: center;
+                        text: parent.line.text;
+                        color: parent.line.strong ? Tokens.ink : Tokens.soft;
+                        font-family: Mono.font;
+                        font-size: Mono.size;
+                        font-weight: parent.line.strong ? 700 : 400;
+                        accessible-role: none;
+                    }
+                }
+            }
+        }
+
+        FocusRing {
+            shown: keys.ring;
+            radius: Tokens.radius-control;
+            offset: -2px;
+        }
+    }
+}

@@ -1,0 +1,44 @@
+import { MenuRow } from "@nuk/nuk.slint";
+
+// The screens. A new place gets a value here, a view in a folder of its own and a line in `main.slint`.
+export enum Screen { now, jobs, job }
+
+// What the window as a whole shares with Rust (`src/app/shell.rs`, `src/app/link.rs`).
+export global AppUi {
+    in property <Screen> screen;
+    // The place of the bar that is lit.
+    in property <int> place;
+    callback go(int);
+
+    // The machines in the bar: what is on the stage, and the menu to put another one there.
+    in property <string> machine;
+    in property <string> machine-icon;
+    in property <[MenuRow]> machines;
+    callback machine-picked(int);
+
+    // The engine told of the machines once. Until then the start page is on show.
+    in property <bool> ready;
+    in property <string> start-title;
+    in property <string> start-text;
+    in property <string> start-main;
+    in property <string> start-other;
+    callback start-main-clicked();
+    callback start-other-clicked();
+
+    // The menu of a card went, with or without a choice.
+    callback menu-closed();
+
+    // Trouble while there is something to see: a band under the bar.
+    in property <string> trouble;
+    in property <string> trouble-action;
+    callback trouble-clicked();
+}
+
+// Stroke icons the kit has not, on its 24 x 24 grid.
+export global Glyphs {
+    out property <string> desktop: "M4.5 4.5h15a1.5 1.5 0 0 1 1.5 1.5v9a1.5 1.5 0 0 1-1.500 1.500h-15A1.500 1.500 0 0 1 3 15V6A1.500 1.500 0 0 1 4.500 4.500zM12 16.500v3.500M8.500 20h7";
+    out property <string> laptop: "M6.500 5h11A1.500 1.500 0 0 1 19 6.500V15H5V6.500A1.500 1.500 0 0 1 6.500 5zM2.500 18.500h19";
+    out property <string> machines: "M4.500 4.500h9A1.500 1.500 0 0 1 15 6v1.500M3 13.500V6a1.500 1.500 0 0 1 1.500-1.500M3 13.500A1.500 1.500 0 0 0 4.500 15H8M8 19H5.500M12.500 10.500h6A1.500 1.500 0 0 1 20 12v5.500h-9V12a1.500 1.500 0 0 1 1.500-1.500zM9.500 20h12";
+    out property <string> folder: "M3.500 7A1.500 1.500 0 0 1 5 5.500h4l2 2.500h8A1.500 1.500 0 0 1 20.500 9.500v8A1.500 1.500 0 0 1 19 19H5a1.500 1.500 0 0 1-1.500-1.500z";
+    out property <string> list: "M8.500 6.500h11M8.500 12h11M8.500 17.500h11M4.500 6.500v.1M4.500 12v.1M4.500 17.500v.1";
+}
