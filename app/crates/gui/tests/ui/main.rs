@@ -3,6 +3,7 @@
 mod alerts;
 mod contrast;
 mod figures;
+mod icons;
 mod job;
 mod jobs;
 mod link;

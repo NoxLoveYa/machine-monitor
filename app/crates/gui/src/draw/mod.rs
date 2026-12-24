@@ -5,6 +5,7 @@ pub mod canvas;
 pub mod contrast;
 pub mod graph;
 pub mod hues;
+pub mod icon;
 pub mod light;
 pub mod machine;
 pub mod material;
