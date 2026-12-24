@@ -190,6 +190,8 @@ fn run_once<F: Fn(EngineEvent) + Send + Sync + 'static>(
     let failed = |e: io::Error| Some(StopReason::Failed(e.to_string()));
     let spawned = Command::new(&config.program)
         .args(&config.args)
+        // Node commits about 8 MB for each thread of its pool; a machine may ask for many, the engine needs few.
+        .env("UV_THREADPOOL_SIZE", "4")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
