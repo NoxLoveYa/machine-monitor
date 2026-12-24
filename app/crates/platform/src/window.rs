@@ -174,7 +174,12 @@ pub fn show(window: isize) -> bool {
         if IsWindowVisible(window) == 0 {
             ShowWindow(window, command);
         }
-        SetForegroundWindow(window) != 0
+        let taken = SetForegroundWindow(window) != 0;
+        if !taken {
+            // Input after the key, the click or the second start takes the right away again.
+            log::warn!("Windows kept the focus elsewhere");
+        }
+        taken
     }
 }
 
