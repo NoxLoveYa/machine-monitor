@@ -27,7 +27,7 @@ function liveSource(file, { config, registry }, since, log) {
   return {
     state: () => ({ ...reloader.view(), ...poller.state() }),
     history: () => poller.history(),
-    pace: (n) => (poller.pace = n),
+    pace: (n) => poller.setPace(n),
     stop: () => {
       reloader.stop();
       poller.stop();

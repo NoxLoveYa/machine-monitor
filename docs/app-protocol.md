@@ -48,7 +48,7 @@ All fields of the job in `view`, plus `command`, `facts[]`, `timeline[]` (`at`, 
 |---|---|---|
 | `open` | `id` | Send `job` for it until another is opened |
 | `close` | | Stop sending `job` |
-| `visible` | `on` | `false`: the window is hidden. Poll slower, keep the notices, send `status` but no `view` until `on` is true again; then send one at once |
+| `visible` | `on` | `false`: the window is hidden. Poll slower, keep the notices, send `status` but no `view` until `on` is true again; then send one at once and poll the machines that were waiting longer |
 | `read` | `id` or `"all"` | Mark alerts as read |
 | `mute` | `target`, `until` | No `notice` for what `target` covers until `until` (Unix seconds; a past time lifts it). A job, a machine or a project covers the alerts about its jobs; `{ "kind": "alerts" }` covers all, with an `id` that one alert. Muted alerts stay listed and counted |
 | `quit` | | End |

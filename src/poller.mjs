@@ -131,6 +131,12 @@ export class Poller {
     if (this.started && !this.stopped) for (const m of started) if (!m.cfg.paused) this.run(m);
   }
 
+  // n: the intervals between two polls. Back at 1, a machine that was waiting longer is polled at once.
+  setPace(n) {
+    this.pace = n;
+    if (n === 1) for (const m of this.machines) m.wake?.();
+  }
+
   async loop(m) {
     while (!this.stopped && !m.stopped) {
       const started = this.now();
@@ -141,9 +147,13 @@ export class Poller {
         m.status = 'offline';
         m.error = String(err?.message || err).slice(0, 160);
       }
+      m.paced = 1; // how many intervals this wait has grown to
       await this.sleep(Math.max(200, m.cfg.intervalMs - (this.now() - started)));
-      // one interval at a time, so that a faster pace applies within one. shortcut: a persistent session keeps its own pace
-      for (let i = 1; i < this.pace && !this.stopped && !m.stopped; i++) await this.sleep(m.cfg.intervalMs);
+      // one interval at a time, and setPace(1) ends the wait at once. shortcut: a persistent session keeps its own pace
+      for (let i = 1; i < this.pace && !this.stopped && !m.stopped; i++) {
+        m.paced = i + 1;
+        await Promise.race([this.sleep(m.cfg.intervalMs), new Promise((wake) => (m.wake = wake))]);
+      }
     }
   }
 
@@ -409,7 +419,8 @@ export class Poller {
         updatedAt: m.updatedAt,
         ageMs: m.updatedAt ? t - m.updatedAt : null,
         intervalMs: m.cfg.intervalMs,
-        timeoutMs: m.cfg.timeoutMs,
+        // the waits a hidden window added are not silence: the staleness rule (public/model.js) must not count them
+        timeoutMs: m.cfg.timeoutMs + ((m.paced || 1) - 1) * m.cfg.intervalMs,
         collectorErrors: m.collectorErrors,
         ...(queue ? { queue } : {}),
         ...m.view,
