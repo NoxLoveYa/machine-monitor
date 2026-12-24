@@ -111,6 +111,18 @@ test('a config that is missing or wrong is a problem line with its path', { time
   }
 });
 
+test('it waits for a config that is missing: a wrong one is told, and a good one starts it', { timeout: 60_000 }, async (t) => {
+  const file = path.join(mkdtempSync(path.join(dir, 'late-')), 'config.json');
+  const e = start(['--config', file], t);
+  assert.equal((await e.next('problem')).title, 'No config');
+  writeFileSync(file, '{');
+  assert.equal((await e.next('problem')).title, 'Config not usable');
+  writeFileSync(file, JSON.stringify({ version: 2, machines: [{ id: 'here', paused: true, collectors: [{ id: 'health' }] }] }));
+  assert.deepEqual((await e.next('view')).machines.map((m) => m.id), ['here']);
+  e.send('{"type":"quit"}\n');
+  assert.equal(await e.exit, 0);
+});
+
 test('with no config, the words say that the machine files of the machine queue are not read', () => {
   const home = mkdtempSync(path.join(dir, 'home-'));
   const file = path.join(home, 'config.json');

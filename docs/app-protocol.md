@@ -16,7 +16,7 @@ elapsed times itself, so a quiet moment needs no message.
 | `view` | At start and after a change, at most once per second | below |
 | `job` | After `open`, then on each change while it is open | `id`, `found`, and the detail below |
 | `notice` | Something needs a look now (the rules of the notifications) | `id`, `tone`, `title`, `text`, `target` |
-| `problem` | The engine cannot work (no config, a config error) | `title`, `text`, `path` |
+| `problem` | The engine cannot work (no config, a config error). It waits for the file and starts by itself once it is good | `title`, `text`, `path` |
 
 `tone` is one of `running`, `waiting`, `failed`, `done`, `quiet`, `warn`. A `target` is `{ "kind": "job" \| "machine" \|
 "project" \| "alerts", "id": "..." }`. For `alerts` the `id` is the alert's own; a `job` target can be a job that `view.jobs` no longer lists (`open` still answers it).

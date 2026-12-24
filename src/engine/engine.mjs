@@ -130,6 +130,19 @@ export function createEngine({ writer, source = null, problem = null, book, demo
     every();
   }
 
+  // The config that was missing or wrong has changed: its monitor, or what is wrong with it now.
+  function attach(next) {
+    if (stopped) return next.stop();
+    source = next;
+    source.pace(visible ? 1 : HIDDEN_PACE);
+    tick();
+    every();
+  }
+
+  function report(next) {
+    if (!stopped) writer.send(tidy({ type: 'problem', ...next }));
+  }
+
   function stop() {
     if (stopped) return;
     stopped = true;
@@ -139,5 +152,5 @@ export function createEngine({ writer, source = null, problem = null, book, demo
     finish();
   }
 
-  return { start, command, tick, stop, done };
+  return { start, command, tick, attach, report, stop, done };
 }

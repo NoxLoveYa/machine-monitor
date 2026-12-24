@@ -7,7 +7,7 @@ import path from 'node:path';
 import { defaultConfigPath } from '../config.mjs';
 import { demoHistory, demoState } from '../demo.mjs';
 import { Poller } from '../poller.mjs';
-import { createReloader, fileStamp } from '../reload.mjs';
+import { createReloader, fileStamp, watchConfig } from '../reload.mjs';
 import { killAll } from '../runner.mjs';
 import { createAlertBook } from './alerts.mjs';
 import { createEngine } from './engine.mjs';
@@ -53,18 +53,21 @@ export async function runEngine({ file, scenario = null, load }) {
   const demo = scenario !== null;
   let source = null;
   let problem = null;
-  if (demo) source = demoSource(scenario);
-  else {
-    const since = fileStamp(file); // before the read: a save after this point is applied by the first watch
+  let since = null;
+  const open = async () => {
+    since = fileStamp(file); // before the read: a save after this point is applied by the first watch
     try {
       const loaded = await load(file);
       for (const w of loaded.config.warnings) log(`warning: ${w}`);
-      source = liveSource(file, loaded, since, log);
+      return { source: liveSource(file, loaded, since, log) };
     } catch (err) {
-      problem = problemOf(file, err);
-      log(problem.text);
+      const why = problemOf(file, err);
+      log(why.text);
+      return { problem: why };
     }
-  }
+  };
+  if (demo) source = demoSource(scenario);
+  else ({ source = null, problem = null } = await open());
   const { version } = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
   const book = createAlertBook({ file: demo ? null : path.join(path.dirname(defaultConfigPath()), 'engine-state.json'), log });
   let engine;
@@ -78,7 +81,22 @@ export async function runEngine({ file, scenario = null, load }) {
   process.on('SIGTERM', engine.stop);
   engine.start();
 
+  // No usable config: the same watch as the hot reload, until there is one. One try at a time.
+  let stopWaiting = () => {};
+  if (problem) {
+    let trying = Promise.resolve();
+    const retry = async () => {
+      if (JSON.stringify(fileStamp(file)) === JSON.stringify(since)) return; // nothing new (a missing file is reported once at the start)
+      const next = await open();
+      if (next.problem) return engine.report(next.problem);
+      stopWaiting();
+      engine.attach(next.source);
+    };
+    stopWaiting = watchConfig(file, () => (trying = trying.then(retry, retry)), { since });
+  }
+
   await engine.done;
+  stopWaiting();
   killAll(); // the polls run in their own process group
   await exitAfterFlush(writer);
 }
