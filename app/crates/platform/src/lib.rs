@@ -14,6 +14,7 @@ pub mod hotkey;
 pub mod paths;
 pub mod settings;
 pub mod url;
+pub mod window;
 
 /// `text` as a NUL-terminated UTF-16 string for Win32.
 fn wide(text: &str) -> Vec<u16> {
