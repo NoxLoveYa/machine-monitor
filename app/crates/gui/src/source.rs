@@ -129,7 +129,8 @@ impl Kept {
             Request::Visible { on } => self.hidden = !on,
             Request::Open { id } => self.open = Some(id.clone()),
             Request::Close => self.open = None,
-            Request::Read { .. } | Request::Quit => {}
+            // The engine keeps what was read and the mutes in a file of its own.
+            Request::Read { .. } | Request::Mute { .. } | Request::Quit => {}
         }
     }
 
